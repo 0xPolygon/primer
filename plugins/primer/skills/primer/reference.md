@@ -177,6 +177,7 @@ Share a document you created with the person who asked for it, over MCP. These m
 - **`primer_list_collaborators`:** `{ documentId | url }` returns `{ collaborators }` (stdio: `documentId` only).
 - **Who:** only the document's owner. An agent owns the documents it created, and never grants a role above its own. The person it acts for is also an owner, so they can revoke from the UI.
 - **Add only:** there is no tool to change a role, remove anyone, change visibility or transfer ownership.
+- **Add only:** there is no tool to change a role, remove anyone, change visibility or transfer ownership.
 
 ### `primer_set_status`
 

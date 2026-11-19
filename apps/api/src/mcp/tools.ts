@@ -8,7 +8,7 @@ import { db } from '../db/client.ts';
 import { actorName, actorNameOf, authorColumns } from '../lib/actors.ts';
 import { documents, versions, threads, threadPlacements, comments, users } from '../db/schema.ts';
 import { replyToThread } from '../routes/comments.ts';
-import { addCollaborator, listCollaborators, lookupUserByEmail, type CollaboratorFailure } from '../routes/collaborators.ts';
+import { addCollaborator, listCollaborators, lookupUserByEmail } from '../routes/collaborators.ts';
 import { resolveThread } from '../routes/threads.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
 import { publishDocument } from '../lib/publish.ts';
@@ -69,12 +69,6 @@ function err(code: PrimerErrorCode, message: string): ToolResult {
 function refusalErr(refusal: Refusal): ToolResult {
   const { code, message, fix } = refusal;
   return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message, fix }) }] };
-}
-
-/** A collaborator refusal as a tool error: the REST error code, message and fix. */
-function collaboratorErr(f: CollaboratorFailure): ToolResult {
-  const { error: code, message, fix } = f;
-  return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message: message ?? code, fix }) }] };
 }
 
 /** The target document of a tool call: `documentId`, or a Primer `url`. */
@@ -1010,14 +1004,14 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         return err('forbidden', 'adding by email needs the users:read scope; pass userId instead');
       }
       const out = await addCollaborator(user, doc.id, { userId, email, role: args.role }, deps.notifier);
-      return out.ok ? ok(out.value) : collaboratorErr(out);
+      return out.ok ? ok(out.value) : refusalErr({ code: out.error, message: out.message ?? out.error, fix: out.fix });
     },
 
     primer_list_collaborators: async (args, user) => {
       const doc = documentIdArg(args);
       if ('error' in doc) return doc.error;
       const out = await listCollaborators(user, doc.id);
-      return out.ok ? ok({ collaborators: out.value }) : collaboratorErr(out);
+      return out.ok ? ok({ collaborators: out.value }) : refusalErr({ code: out.error, message: out.message ?? out.error, fix: out.fix });
     },
   };
 }
