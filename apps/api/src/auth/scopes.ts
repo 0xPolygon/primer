@@ -24,6 +24,9 @@ export interface ScopedRoute {
 export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/me', scope: null },
   { method: 'POST', path: '/mcp', scope: null },
+  // 405 for every token (mcp/routes.ts), so an MCP client opens no event stream.
+  { method: 'GET', path: '/mcp', scope: null },
+  { method: 'DELETE', path: '/mcp', scope: null },
 
   { method: 'GET', path: '/api/library', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId', scope: 'documents:read' },
@@ -32,6 +35,8 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/versions/:versionId/threads', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events/stream', scope: 'documents:read' },
+  { method: 'GET', path: '/api/events/stream', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:documentId/status', scope: 'documents:read' },
 
   { method: 'POST', path: '/api/upload', scope: 'documents:write' },
   { method: 'POST', path: '/api/documents/:docId/versions', scope: 'documents:write' },
@@ -50,6 +55,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'POST', path: '/api/comments/:commentId/restore', scope: 'comments:write' },
 
   { method: 'POST', path: '/api/documents/:documentId/events', scope: 'events:write' },
+  { method: 'POST', path: '/api/documents/:documentId/status', scope: 'events:write' },
 
   { method: 'GET', path: '/api/documents/:docId/collaborators', scope: 'collaborators:manage' },
   { method: 'POST', path: '/api/documents/:docId/collaborators', scope: 'collaborators:manage' },
@@ -83,9 +89,10 @@ export const NOT_GRANTABLE: readonly { method: Method; path: string; reason: str
   { method: 'GET', path: '/api/tokens', reason: 'token management' },
   { method: 'POST', path: '/api/tokens', reason: 'token management (session-only)' },
   { method: 'DELETE', path: '/api/tokens/:id', reason: 'token management' },
-  { method: 'GET', path: '/api/service-tokens', reason: 'token management (session-only)' },
-  { method: 'POST', path: '/api/service-tokens', reason: 'token management (session-only)' },
-  { method: 'DELETE', path: '/api/service-tokens/:id', reason: 'token management (session-only)' },
+  { method: 'GET', path: '/api/agents', reason: 'agent management (session-only)' },
+  { method: 'POST', path: '/api/agents', reason: 'agent management (session-only)' },
+  { method: 'POST', path: '/api/agents/:agentId/tokens', reason: 'token management (session-only)' },
+  { method: 'DELETE', path: '/api/agents/:agentId/tokens/:tokenId', reason: 'token management (session-only)' },
   { method: 'GET', path: '/api/device/pending', reason: 'device login is for humans' },
   { method: 'POST', path: '/api/device/approve', reason: 'device login (session-only)' },
   { method: 'POST', path: '/api/device/deny', reason: 'device login (session-only)' },
@@ -102,6 +109,13 @@ function compile(path: string): RegExp {
 }
 
 const COMPILED = ROUTE_SCOPES.map((r) => ({ ...r, re: compile(r.path) }));
+const COMPILED_NOT_GRANTABLE = NOT_GRANTABLE.map((r) => ({ ...r, re: compile(r.path) }));
+
+/** True when a request targets a NOT_GRANTABLE route (HEAD matched as GET). */
+function isNotGrantable(method: string, path: string): boolean {
+  const m = method === 'HEAD' ? 'GET' : method;
+  return COMPILED_NOT_GRANTABLE.some((r) => r.method === m && r.re.test(path));
+}
 
 /**
  * Looks up the scoped-route entry for a request. HEAD is matched as GET,
@@ -143,13 +157,25 @@ export function tokenScopes(c: Context<{ Variables: AppVariables }>): readonly A
 
 /**
  * Enforces token scopes. Requests without scopes (browser sessions, mock
- * auth, unrestricted tokens, public paths) pass through untouched. A scoped
- * token may only call routes in ROUTE_SCOPES whose scope it holds; everything
- * else is 403 `insufficient_scope` — default deny.
+ * auth, unrestricted tokens, public paths) pass through untouched, except
+ * that an agent without scopes (an OAuth client) is refused the
+ * NOT_GRANTABLE routes: the same boundary a scoped agent token gets, so
+ * owning a document (an upload, a fork) never lets an agent delete or
+ * externally share it. A scoped token may only call routes in ROUTE_SCOPES
+ * whose scope it holds; everything else is 403 `insufficient_scope` —
+ * default deny.
  */
 export const scopeMiddleware: MiddlewareHandler<{ Variables: AppVariables }> = async (c, next) => {
   const scopes = tokenScopes(c);
-  if (scopes === null) return next();
+  if (scopes === null) {
+    if (c.get('user')?.kind === 'agent' && isNotGrantable(c.req.method, c.req.path)) {
+      return c.json(
+        { error: 'forbidden', message: 'Agents cannot call this endpoint.' },
+        403,
+      );
+    }
+    return next();
+  }
 
   const route = findScopedRoute(c.req.method, c.req.path);
   if (route && (route.scope === null || scopes.includes(route.scope))) return next();

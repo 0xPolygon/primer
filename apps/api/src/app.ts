@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { logger as appLogger } from './logger.ts';
 import { authMiddleware } from './middleware/auth.ts';
 import { csrfMiddleware } from './auth/csrf.ts';
+import { proxyUnauthorizedPage } from './auth/proxy.ts';
 import { scopeMiddleware } from './auth/scopes.ts';
 import { mockResolver, type UserResolver } from './auth/resolver.ts';
 import { registerUploadRoute } from './routes/upload.ts';
@@ -26,7 +27,7 @@ import { registerMeRoute } from './routes/me.ts';
 import { registerUserRoutes } from './routes/users.ts';
 import { registerDeviceRoutes } from './routes/device.ts';
 import { registerTokenRoutes } from './routes/tokens.ts';
-import { registerServiceTokenRoutes } from './routes/serviceTokens.ts';
+import { registerAgentRoutes } from './routes/agents.ts';
 import { parseAdminEmails } from './auth/admin.ts';
 import { registerCollaboratorRoutes } from './routes/collaborators.ts';
 import { registerExternalShareAdminRoutes } from './routes/externalShareAdmin.ts';
@@ -41,8 +42,18 @@ import type { Notifier } from './notifications/notifier.ts';
 import type { OktaAdapter } from './auth/okta.ts';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 
+/** Who is making a request. An agent acts via a person (`viaUserId`); see
+ *  lib/permissions.ts for how its role is derived. */
+export type AuthUser = {
+  id: string;
+  email: string;
+  displayName: string;
+  kind: 'person' | 'agent';
+  viaUserId: string | null;
+};
+
 export type AppVariables = {
-  user: { id: string; email: string; displayName: string };
+  user: AuthUser;
   authMethod?: 'bearer' | 'cookie' | 'mock';
   /** Set only for scoped API tokens; absent = unrestricted. See auth/scopes.ts. */
   tokenScopes?: readonly ApiTokenScope[];
@@ -53,6 +64,8 @@ export interface AppDeps {
   notifier: Notifier;
   userResolver?: UserResolver;     // defaults to mockResolver (tests + dev)
   oktaAdapter?: OktaAdapter;            // NEW
+  proxySignIn?: UserResolver;           // AUTH_MODE=proxy: the proxy-only resolver (no bearer), for OAuth authorize/consent
+  proxyAuth?: boolean;                  // AUTH_MODE=proxy: no login flow, 401 page instead
   authCookieName?: string;              // NEW; defaults to 'primer_sid'
   authStateCookieName?: string;         // NEW; defaults to 'primer_auth_state'
   authBaseUrl?: string;                 // NEW; base URL used in device verification links
@@ -71,7 +84,13 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   ).replace(/\/$/, '');
 
   const resolver = deps.userResolver ?? mockResolver;
-  app.use('*', authMiddleware(resolver, issuer.length > 0 ? { issuer } : undefined));
+  app.use(
+    '*',
+    authMiddleware(resolver, {
+      ...(issuer.length > 0 ? { issuer } : {}),
+      ...(deps.proxyAuth ? { unauthenticatedPage: proxyUnauthorizedPage } : {}),
+    }),
+  );
   app.use('*', scopeMiddleware);
   app.use('*', csrfMiddleware);
 
@@ -102,7 +121,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerMermaidAssetRoute(app);
   registerThreadRoutes(app, deps);
   registerCommentRoutes(app, deps);
-  registerEventRoutes(app);
+  registerEventRoutes(app, { resolver });
   registerFolderRoutes(app);
   registerDocumentFolderRoutes(app);
   registerLibraryRoute(app);
@@ -114,12 +133,25 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerUserRoutes(app);
   registerDeviceRoutes(app, { baseUrl: deps.authBaseUrl ?? process.env.AUTH_BASE_URL ?? '' });
   registerTokenRoutes(app);
-  registerServiceTokenRoutes(app, { adminEmails });
+  registerAgentRoutes(app);
 
   if (issuer.length > 0) {
     registerOAuthRoutes(app, {
       issuer,
       sessionCookieName: deps.authCookieName ?? 'primer_sid',
+      // Proxy deployments have no session cookie: the verified proxy identity
+      // (never a bearer token) signs the person in for authorize and consent.
+      ...(deps.proxySignIn
+        ? {
+            proxy: {
+              origin: new URL(issuer).origin,
+              user: async (c) => {
+                const u = await deps.proxySignIn!(c);
+                return u?.kind === 'person' ? u : null;
+              },
+            },
+          }
+        : {}),
     });
     registerMcpRoute(app, {
       storage: deps.storage,

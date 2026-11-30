@@ -4,50 +4,23 @@ import { createApp } from './app.ts';
 import { parseAdminEmails } from './auth/admin.ts';
 import { logger } from './logger.ts';
 import { storageFromEnv } from './storage/fromEnv.ts';
-import { NoopNotifier } from './notifications/notifier.ts';
-import { MailgunNotifier } from './notifications/mailgun.ts';
-import type { Notifier } from './notifications/notifier.ts';
+import { notifierFromEnv } from './notifications/fromEnv.ts';
 import { startPurgeInterval } from './jobs/purge.ts';
+import { startEventWakePoller } from './lib/events.ts';
 import { mockResolver, makeOktaResolver, type UserResolver } from './auth/resolver.ts';
 import { OpenIdClientAdapter, makeDisabledOktaAdapter, type OktaAdapter } from './auth/okta.ts';
+import { makeProxyResolver, parseMaxTokenAgeSec } from './auth/proxy.ts';
 import { makeBearerResolver, composeResolvers } from './auth/bearer.ts';
 import { makeOAuthBearerResolver } from './auth/oauth/bearer.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 const { storage, description: storageDescription } = storageFromEnv();
-function deriveDomain(fromAddress: string): string | undefined {
-  // Accepts "primer@domain" or "Primer <primer@domain>" — returns the host part.
-  const match = fromAddress.match(/<?[^<\s@]+@([^>\s]+)>?\s*$/);
-  return match?.[1];
-}
-
-function buildNotifier(): Notifier {
-  const apiKey = process.env.MAILGUN_API_KEY;
-  const fromAddress = process.env.EMAIL_FROM;
-  const appBaseUrl = process.env.AUTH_BASE_URL;
-  const domain = process.env.MAILGUN_DOMAIN ?? (fromAddress ? deriveDomain(fromAddress) : undefined);
-  const apiBaseUrl = process.env.MAILGUN_API_BASE_URL;
-  if (apiKey && fromAddress && appBaseUrl && domain) {
-    logger.info({ fromAddress, domain, apiBaseUrl }, 'notifier: Mailgun enabled');
-    return new MailgunNotifier({ apiKey, domain, fromAddress, appBaseUrl, apiBaseUrl });
-  }
-  logger.warn(
-    {
-      hasApiKey: !!apiKey,
-      hasFromAddress: !!fromAddress,
-      hasAppBaseUrl: !!appBaseUrl,
-      hasDomain: !!domain,
-    },
-    'notifier: Mailgun env incomplete, falling back to NoopNotifier',
-  );
-  return new NoopNotifier();
-}
-const notifier = buildNotifier();
+const notifier = notifierFromEnv();
 
 const rawAuthMode = process.env.AUTH_MODE;
-if (!rawAuthMode || !['mock', 'okta'].includes(rawAuthMode.toLowerCase())) {
+if (!rawAuthMode || !['mock', 'okta', 'proxy'].includes(rawAuthMode.toLowerCase())) {
   throw new Error(
-    "AUTH_MODE must be explicitly set to 'mock' or 'okta'. " +
+    "AUTH_MODE must be explicitly set to 'mock', 'okta' or 'proxy'. " +
       "Refusing to start with an implicit default. " +
       'For local dev, set AUTH_MODE=mock in your .env file.',
   );
@@ -57,7 +30,7 @@ const authMode = rawAuthMode.toLowerCase();
 if (authMode === 'mock' && process.env.NODE_ENV === 'production') {
   throw new Error(
     'AUTH_MODE=mock is not permitted when NODE_ENV=production. ' +
-      'Set AUTH_MODE=okta and provide OKTA_ISSUER, OKTA_CLIENT_ID, OKTA_CLIENT_SECRET, AUTH_BASE_URL.',
+      'Set AUTH_MODE=okta (or proxy) and provide OKTA_ISSUER, OKTA_CLIENT_ID, OKTA_CLIENT_SECRET, AUTH_BASE_URL.',
   );
 }
 if (authMode === 'mock') {
@@ -89,6 +62,29 @@ if (authMode === 'okta') {
     redirectUri: `${authBaseUrl.replace(/\/$/, '')}/auth/callback`,
     scope: 'openid profile email',
   });
+} else if (authMode === 'proxy') {
+  const header = process.env.PROXY_AUTH_HEADER;
+  const publicKeyPem = process.env.PROXY_AUTH_PUBLIC_KEY;
+  const jwksUrl = process.env.PROXY_AUTH_JWKS_URL;
+  const proxyIssuer = process.env.PROXY_AUTH_ISSUER;
+  const audience = process.env.PROXY_AUTH_AUDIENCE;
+  const maxTokenAge = process.env.PROXY_AUTH_MAX_TOKEN_AGE_SEC;
+  if (!header || !proxyIssuer || !audience || (!publicKeyPem && !jwksUrl) || (publicKeyPem && jwksUrl)) {
+    throw new Error(
+      'AUTH_MODE=proxy needs PROXY_AUTH_HEADER, PROXY_AUTH_ISSUER, PROXY_AUTH_AUDIENCE and exactly one of ' +
+        'PROXY_AUTH_PUBLIC_KEY (PEM) or PROXY_AUTH_JWKS_URL.',
+    );
+  }
+  userResolver = makeProxyResolver({
+    header,
+    // Env files often carry PEMs on one line with literal \n.
+    publicKeyPem: publicKeyPem?.replace(/\\n/g, '\n'),
+    jwksUrl,
+    issuer: proxyIssuer,
+    audience,
+    maxTokenAgeSec: parseMaxTokenAgeSec(maxTokenAge),
+  });
+  oktaAdapter = makeDisabledOktaAdapter();
 } else {
   userResolver = mockResolver;
   oktaAdapter = makeDisabledOktaAdapter();
@@ -96,10 +92,11 @@ if (authMode === 'okta') {
 
 // OAuth bearer runs first (primer_oat_ tokens), then PAT bearer (primer_pat_),
 // then the session/mock resolver as fallback.
+const proxySignIn = authMode === 'proxy' ? userResolver : undefined;
 userResolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver(), userResolver);
 
 // Count only — never log the emails themselves. Zero admins means the
-// service-token endpoints are unreachable (fail closed).
+// admin endpoints are unreachable (fail closed).
 const adminEmails = parseAdminEmails(process.env.ADMIN_EMAILS);
 logger.info({ adminCount: adminEmails.length }, 'admin allowlist loaded');
 
@@ -108,6 +105,8 @@ const app = createApp({
   notifier,
   userResolver,
   oktaAdapter,
+  proxyAuth: authMode === 'proxy',
+  ...(proxySignIn ? { proxySignIn } : {}),
   authCookieName: sessionCookieName,
   authBaseUrl: process.env.AUTH_BASE_URL,
   adminEmails,
@@ -117,15 +116,21 @@ const purgeIntervalMs = process.env.PURGE_INTERVAL_MS
   ? Number(process.env.PURGE_INTERVAL_MS)
   : undefined;
 const stopPurge = startPurgeInterval({ storage, intervalMs: purgeIntervalMs });
+// Streams on this replica wake for events committed by any replica.
+const stopEventWakes = startEventWakePoller();
 
 const server = serve({ fetch: app.fetch, port }, () => {
   logger.info({ port, storage: storageDescription, authMode }, 'primer api listening');
 });
 
 const shutdown = async () => {
+  stopEventWakes();
   await stopPurge();
   if ('close' in server) {
-    (server as { close: (cb?: () => void) => void }).close(() => process.exit(0));
+    const http = server as { close: (cb?: () => void) => void; closeAllConnections?: () => void };
+    http.close(() => process.exit(0));
+    // Open event streams would otherwise hold the exit; browsers reconnect.
+    http.closeAllConnections?.();
   } else {
     process.exit(0);
   }
