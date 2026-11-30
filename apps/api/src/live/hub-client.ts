@@ -73,7 +73,7 @@ function attributions(by: HubAttribution): { k: string; v: string }[] {
   return out;
 }
 
-/** The current gc'd document, as one Yjs v14 update. */
+/** The current gc'd document, as one Yjs v14 update (v1 encoding: `Y.applyUpdate`). */
 export async function getDocState(documentId: string): Promise<Uint8Array> {
   const res = await call(requireHub(), 'GET', `/api/ydoc/v1/${hubRoom(documentId)}`);
   const { doc } = (await res.json()) as { doc: string };
@@ -81,7 +81,7 @@ export async function getDocState(documentId: string): Promise<Uint8Array> {
 }
 
 /**
- * Appends `update` (send a delta against getDocState, not the whole document)
+ * Appends `update` (v1 encoding: `Y.encodeStateAsUpdate`) (send a delta against getDocState, not the whole document)
  * as `by`. It merges with whatever humans typed meanwhile: there is no
  * revision guard.
  */
@@ -127,4 +127,19 @@ export async function recheckAccess(documentId: string): Promise<void> {
   } catch (err) {
     logger.warn({ documentId, error: String(err) }, 'live: access recheck failed');
   }
+}
+
+/**
+ * Live documents changed after `since` (y/hub's stream clock, unix ms; 0 for
+ * everything), by any writer: humans over the socket, agents through patchDoc,
+ * and deletions. One page, oldest first; a document may repeat across pages,
+ * never be missed. Store `cursor` and pass it back as the next `since`; you
+ * are caught up when it comes back unchanged.
+ */
+export async function listUpdatedDocs(since: number): Promise<{ documentIds: string[]; cursor: number }> {
+  const org = process.env.HUB_ORG || 'primer';
+  const res = await call(requireHub(), 'GET', `/api/updated/v1/${org}?since=${since}`);
+  const { docs, next } = (await res.json()) as { docs: { docid: string; branch: string; t: number }[]; next: number };
+  const documentIds = [...new Set(docs.filter((d) => d.branch === 'main').map((d) => d.docid))];
+  return { documentIds, cursor: next };
 }

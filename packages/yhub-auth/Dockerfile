@@ -3,13 +3,13 @@
 # entry script. Build context: this directory.
 
 # y/hub depends on uWebSockets.js from GitHub (pinned to a commit in the
-# lockfile), so the install stage needs git.
-FROM node:24 AS deps
+# lockfile), so the install stage needs git. uWS needs glibc 2.38+ (trixie).
+FROM node:24-trixie AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
-FROM node:24-slim
+FROM node:24-trixie-slim
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./

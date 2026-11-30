@@ -50,8 +50,10 @@ export default defineConfig(
           include: ['src/**/*.test.ts'],
           // The real-browser tier needs an installed Chrome and runs via
           // `pnpm test:browser` (vitest.browser.config.ts) — see that file for
-          // why it exists and why it is not part of the default run.
-          exclude: [...configDefaults.exclude, 'src/**/*.browser.test.ts'],
+          // why it exists and why it is not part of the default run. The
+          // live tier needs y/hub running: `pnpm test:live`
+          // (vitest.live.config.ts).
+          exclude: [...configDefaults.exclude, 'src/**/*.browser.test.ts', 'src/**/*.live.test.ts'],
           setupFiles: ['src/testing/setup.ts'],
           coverage: { enabled: false },
           // Force every test against the separate test database (see design spec).
