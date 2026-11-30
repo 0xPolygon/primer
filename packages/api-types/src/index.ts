@@ -47,7 +47,25 @@ export interface ElementPathAnchor {
   innerText?: string;
 }
 
-export type AnchorData = TextRangeAnchor | ElementPathAnchor;
+/** A relative position in the live Yjs document, as the JSON form of
+ *  `Y.RelativePosition` (the one the cursor plugin publishes). Opaque to the
+ *  server: only browsers read it. */
+export type LivePosition = Record<string, unknown>;
+
+/** Anchor of a thread on a live document: the quoted text plus start and end
+ *  as Yjs relative positions. The thread outlives the quoted text; a browser
+ *  finds the range empty and shows the thread as orphaned until it is
+ *  resolved. */
+export interface LiveRangeAnchor {
+  type: 'live-range';
+  quote: string;
+  anchor: LivePosition;
+  head: LivePosition;
+}
+
+/** Every anchor a thread can carry: text ranges and picked elements on an
+ *  immutable version, live ranges on a live document. */
+export type AnchorData = TextRangeAnchor | ElementPathAnchor | LiveRangeAnchor;
 
 // ───────────────────── Validation helpers ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts, along with the
@@ -80,6 +98,17 @@ export function isTextRangeAnchor(v: unknown): v is TextRangeAnchor {
   return hasPosition || hasLegacy;
 }
 
+export function isLiveRangeAnchor(v: unknown): v is LiveRangeAnchor {
+  return (
+    isObject(v) &&
+    v.type === 'live-range' &&
+    isString(v.quote) &&
+    v.quote.length > 0 &&
+    isObject(v.anchor) &&
+    isObject(v.head)
+  );
+}
+
 export function isElementPathAnchor(v: unknown): v is ElementPathAnchor {
   return (
     isObject(v) &&
@@ -87,6 +116,11 @@ export function isElementPathAnchor(v: unknown): v is ElementPathAnchor {
     isString(v.path) &&
     isString(v.innerHash)
   );
+}
+
+/** The one validator for an untrusted thread anchor. */
+export function isAnchorData(v: unknown): v is AnchorData {
+  return isTextRangeAnchor(v) || isElementPathAnchor(v) || isLiveRangeAnchor(v);
 }
 
 // ───────────────────── REST API DTOs ─────────────────────
@@ -114,6 +148,8 @@ export interface UploadErrorResponse {
   message: string;
 }
 
+export type DocumentMode = 'live' | 'immutable';
+
 export interface DocumentSummary {
   id: string;
   title: string;
@@ -121,6 +157,10 @@ export interface DocumentSummary {
   uploaderId: string;             // NEW in SP5
   uploaderDisplayName: string;
   visibility: 'org' | 'private';
+  /** How the document is edited. Fixed at creation. `live` is edited in the
+   *  browser by several people at once; `immutable` only gains uploaded
+   *  versions. */
+  mode: DocumentMode;
   createdAt: string;          // ISO timestamp
 }
 

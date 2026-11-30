@@ -14,7 +14,7 @@
 // version's threads.
 import { eq, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import type { PublishFormat, Refusal } from '@polygonlabs/primer-api-types';
+import type { DocumentMode, PublishFormat, Refusal } from '@polygonlabs/primer-api-types';
 import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { documents, versions } from '../db/schema.ts';
@@ -25,6 +25,7 @@ import { MAX_BYTES, MAX_DESCRIPTION, MAX_TITLE } from '../upload/validate.ts';
 import { transactionWithEvents } from './events.ts';
 import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissions.ts';
 import { carryOpenThreads, loadCarryOrigins } from './threadCarry.ts';
+import { parseDocumentMode } from './documentMode.ts';
 
 export const MAX_VERSION_NOTE = 500;
 
@@ -41,6 +42,9 @@ export interface PublishInput {
   /** The version the caller read. When set and the document has moved on,
    *  the publish is refused with `stale_base`. */
   baseVersionNumber?: number;
+  /** New documents only: the mode the caller asked for, unparsed
+   *  (`parseDocumentMode`). Fixed at creation. */
+  mode?: unknown;
 }
 
 export type PublishResult =
@@ -90,7 +94,11 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
 
   let title: string | undefined;
   let description: string | null = null;
+  let mode: DocumentMode = 'immutable';
   if (existingId === undefined) {
+    const parsed = parseDocumentMode(input.mode, input.format);
+    if (!parsed.ok) return refuse(400, 'bad_request', parsed.message, "Pass mode 'immutable', or publish Markdown.", 'validation_failed');
+    mode = parsed.mode;
     title = (input.title ?? '').trim();
     if (title.length === 0 || title.length > MAX_TITLE) {
       return refuse(400, 'bad_request', `Title must be 1–${MAX_TITLE} characters.`, 'Pass a non-empty title.', 'missing_title');
@@ -154,6 +162,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
           title: title!,
           description,
           uploaderId: actor.id,
+          mode,
           ...(actor.kind === 'agent' ? { visibility: 'private' as const } : {}),
         });
       } else {

@@ -248,6 +248,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           deletedAt: documents.deletedAt,
           uploaderDisplayName: actorName,
@@ -297,6 +298,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: doc.uploaderId,
           uploaderDisplayName: doc.uploaderDisplayName,
           visibility: doc.visibility,
+          mode: doc.mode,
           createdAt: doc.createdAt.toISOString(),
         },
         latestVersion: {
@@ -518,6 +520,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         content: new TextEncoder().encode(content),
         filename: `content.${FORMAT_EXTENSION[format]}`,
         format,
+        mode: args.mode,
       });
       if (!result.ok) return refusalErr(result.refusal);
       return ok({
@@ -597,6 +600,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           uploaderDisplayName: actorName,
         })
@@ -616,6 +620,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderId: r.uploaderId,
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
+        mode: r.mode,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -669,6 +674,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           uploaderDisplayName: actorName,
         })
@@ -688,6 +694,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderId: r.uploaderId,
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
+        mode: r.mode,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -1196,12 +1203,13 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
     inputSchema: { versionId: z.string().optional(), documentId: z.string().optional() },
   },
   primer_create_document: {
-    description: 'Create a new Primer document and upload the initial version. Returns the doc URL.',
+    description: "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default for markdown; html is immutable for now) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards.",
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),
       content: z.string(),
       format: z.enum(['html', 'markdown', 'text']),
+      mode: z.enum(['live', 'immutable']).optional(),
     },
   },
   primer_add_version: {

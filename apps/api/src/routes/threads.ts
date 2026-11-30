@@ -3,7 +3,7 @@ import { placeReopened } from '../lib/threadCarry.ts';
 import { eq, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
-import { isTextRangeAnchor, isElementPathAnchor, type Refusal } from '@polygonlabs/primer-api-types';
+import { isAnchorData, type Refusal } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AppDeps, AuthUser } from '../app.ts';
 import { logger } from '../logger.ts';
 import type { CommentDTO, CreateThreadRequest, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
@@ -166,9 +166,7 @@ function validateBody(raw: unknown): { ok: true; body: string } | { ok: false } 
   return { ok: true, body: trimmed };
 }
 
-function validateAnchor(raw: unknown): boolean {
-  return isTextRangeAnchor(raw) || isElementPathAnchor(raw);
-}
+
 
 async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
   const [row] = (await db
@@ -339,9 +337,9 @@ export function registerThreadRoutes(
       return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
     }
 
-    if (!validateAnchor(payload.anchor)) {
+    if (!isAnchorData(payload.anchor)) {
       return c.json(
-        { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor or ElementPathAnchor.' },
+        { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor, ElementPathAnchor or LiveRangeAnchor.' },
         400
       );
     }

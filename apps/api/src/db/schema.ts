@@ -13,7 +13,7 @@ import {
   index,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { AnchorData } from '@polygonlabs/primer-api-types';
+import type { DocumentMode, AnchorData } from '@polygonlabs/primer-api-types';
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(),                                       // Okta sub (Phase 2) or "mock-user-1" (Phase 1)
@@ -35,6 +35,9 @@ export const documents = pgTable('documents', {
   description: text('description'),
   uploaderId: text('uploader_id').notNull().references(() => users.id),
   visibility: text('visibility', { enum: ['org', 'private'] }).notNull().default('org'),
+  // Fixed at creation. Documents that predate the column are immutable; new
+  // documents are created live unless the caller asks for immutable.
+  mode: text('mode').$type<DocumentMode>().notNull().default('immutable'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
 });

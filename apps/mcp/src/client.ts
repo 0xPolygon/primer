@@ -67,6 +67,8 @@ export interface CreateDocumentInput {
   description?: string;
   content: string | Uint8Array;
   format: DocumentFormat;
+  /** 'live' (the server's default) or 'immutable'. Fixed at creation. */
+  mode?: 'live' | 'immutable';
 }
 
 export interface AddVersionInput {
@@ -194,6 +196,9 @@ export class PrimerClient {
     fd.append('title', input.title);
     if (input.description !== undefined) {
       fd.append('description', input.description);
+    }
+    if (input.mode !== undefined) {
+      fd.append('mode', input.mode);
     }
     return this.request<UploadResponse>({
       method: 'POST',

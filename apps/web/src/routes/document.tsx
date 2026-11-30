@@ -31,6 +31,7 @@ import { CommentSidebar } from '../components/CommentSidebar.tsx';
 import { EditableField } from '../components/EditableField.tsx';
 import { HeaderActions, type ActionFeedback } from '../components/HeaderActions.tsx';
 import { PrivateLockIcon } from '../components/PrivateLockIcon.tsx';
+import { LiveDocumentPage } from './liveDocument.tsx';
 import { AddVersionModal } from '../components/AddVersionModal.tsx';
 import { ShareModal } from '../components/ShareModal.tsx';
 import { NotebookLmModal } from '../components/NotebookLmModal.tsx';
@@ -130,6 +131,14 @@ export function DocumentPage() {
       : `/d/${canonicalDocId}`;
     return <Navigate to={target} replace />;
   }
+  return <DocumentModeSwitch docId={canonicalDocId ?? ''} />;
+}
+
+/** Live documents have their own page; immutable ones render exactly as before. */
+function DocumentModeSwitch({ docId }: { docId: string }) {
+  const docQuery = useDocument(docId);
+  if (docQuery.isPending) return <p className="p-6 text-sm text-neutral-600 dark:text-neutral-400">Loading…</p>;
+  if (docQuery.data?.document.mode === 'live') return <LiveDocumentPage docId={docId} />;
   return <DocumentPageInner />;
 }
 
@@ -226,7 +235,7 @@ function DocumentPageInner() {
   const anchorsForCompanion = useMemo(
     () =>
       threads
-        .filter((t) => hasAnyComments(t) && !t.contextChanged)
+        .filter((t) => hasAnyComments(t) && !t.contextChanged && t.anchor.type !== 'live-range')
         .map((t) => ({ id: t.id, data: t.anchor })),
     [threads]
   );
