@@ -22,6 +22,8 @@ export type LivePageProps = {
   canRespond: boolean;
   viewer: StoreViewer & { name: string };
   theme: 'light' | 'dark';
+  /** Told the page's connection as it opens and closes (the header's presence row reads its awareness). */
+  onProvider?: (provider: LiveConnection['provider'] | null) => void;
 };
 
 /** Threads change on the server without a socket event; the list is re-read this often. */
@@ -40,6 +42,7 @@ export default function LivePage(props: LivePageProps) {
   const [synced, setSynced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const { onProvider } = props;
 
   useEffect(() => {
     let cancelled = false;
@@ -53,15 +56,17 @@ export default function LivePage(props: LivePageProps) {
         if (created.provider.synced) setSynced(true);
         setInfo(pageInfo);
         setLive(created);
+        onProvider?.(created.provider);
       })
       .catch((e: Error) => !cancelled && setError(e.message));
     return () => {
       cancelled = true;
       setSynced(false);
       setLive(null);
+      onProvider?.(null);
       created?.destroy();
     };
-  }, [props.documentId, attempt]);
+  }, [props.documentId, attempt, onProvider]);
 
   if (error) {
     return (

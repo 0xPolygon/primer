@@ -13,6 +13,8 @@ export function useLibraryQuery() {
       return res.json();
     },
     staleTime: 30_000,
+    // Live documents show who is in them now: keep that fresh while the library is open.
+    refetchInterval: 60_000,
   });
 }
 

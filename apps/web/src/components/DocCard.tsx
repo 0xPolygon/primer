@@ -6,6 +6,7 @@ import { DocFolderChip } from './DocFolderChip.tsx';
 import { hashHue } from '../lib/library.ts';
 import { useMe } from '../queries/me.ts';
 import { relativeTime } from '../lib/relativeTime.ts';
+import { AvatarStack, presenceLabel } from '../live/Presence.tsx';
 
 export interface DocCardProps {
   doc: LibraryDocument;
@@ -42,8 +43,14 @@ export function DocCard({ doc, folders, selectedFolderId }: DocCardProps) {
           )}
         </div>
         <div className="p-3">
-          <div className="line-clamp-1 text-sm font-medium text-neutral-900 dark:text-neutral-100">
-            {doc.title}
+          <div className="flex items-center gap-1.5">
+            <span className="line-clamp-1 min-w-0 flex-1 text-sm font-medium text-neutral-900 dark:text-neutral-100">{doc.title}</span>
+            {doc.present.length > 0 && (
+              <span role="img" aria-label={`Here now: ${presenceLabel(doc.present)}`}>
+                <AvatarStack actors={doc.present} max={3} size="sm" />
+              </span>
+            )}
+            {doc.mode === 'live' && <span className="shrink-0 rounded border border-neutral-300 px-1 text-[10px] font-medium uppercase tracking-wide text-neutral-600 dark:border-neutral-700 dark:text-neutral-400">Live</span>}
           </div>
           <div className="mt-1 line-clamp-2 h-8 text-xs text-neutral-500">
             {doc.description ?? <em className="text-neutral-400 dark:text-neutral-600">no description</em>}

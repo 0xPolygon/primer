@@ -4,7 +4,8 @@ import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import { tokenScopes } from '../auth/scopes.ts';
 import { hubPermissions, liveAccess, LIVE_BRANCHES, type LiveBranch } from '../live/access.ts';
-import { hashBearer, noteLiveConnection } from '../live/connections.ts';
+import { hashBearer, noteLiveConnection, presentOn } from '../live/connections.ts';
+import type { PresenceResponse } from '@polygonlabs/primer-api-types';
 import { bodyLimit } from 'hono/body-limit';
 import { decodeAny } from 'lib0/buffer';
 import { hubRoom, INTERNAL_HEADER, restoreToVersion, type RestoreRequest } from '../live/hub-client.ts';
@@ -99,6 +100,22 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
       },
       200,
     );
+  });
+
+  /**
+   * An open live document's heartbeat (every PRESENCE_HEARTBEAT_MS): the
+   * caller is in it now. Answers with everyone else who is, people and
+   * agents, which the editor's header and the library show.
+   */
+  app.post('/api/documents/:docId/presence', async (c) => {
+    const documentId = c.req.param('docId');
+    if (!UUID_RE.test(documentId)) return c.json({ error: 'not_found' }, 404);
+    const user = c.get('user');
+    const access = await liveAccess(user, c.get('authMethod'), tokenScopes(c), documentId);
+    if (access === 'none') return c.json({ error: 'not_found' }, 404);
+    await noteLiveConnection(user.id, documentId, '');
+    const body: PresenceResponse = { present: (await presentOn([documentId], user.id)).get(documentId) ?? [] };
+    return c.json(body, 200);
   });
 
   /**

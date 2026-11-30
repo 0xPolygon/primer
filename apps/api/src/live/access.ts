@@ -4,6 +4,8 @@ import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import { canEdit, canRead, loadEffectiveRole, type EffectiveRole, type Visibility } from '../lib/permissions.ts';
+import { logger } from '../logger.ts';
+import { noteLiveConnection } from './connections.ts';
 
 // Lowercase only (one y/hub room per document; see routes/live.ts).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -119,5 +121,8 @@ export async function liveDocAccess(documentId: string, user: AuthUser, write: b
   if (write && !canEdit(doc.role)) {
     return { ok: false, code: 'forbidden', message: 'only the document owner or editor collaborators can edit it' };
   }
+  // Reading or writing it through these tools is being in it: an agent shows as
+  // working on it (connections.ts). Never fails or slows the call.
+  void noteLiveConnection(user.id, documentId, '').catch((err) => logger.warn({ err, documentId }, 'live: presence note failed'));
   return { ok: true, title: doc.title, format: doc.format };
 }

@@ -650,6 +650,29 @@ export interface LibraryDocument {
   lastActivityAt: string;
   createdAt: string;
   folderId: string | null;
+  mode: DocumentMode;
+  /** People and agents in the document now (a live document's open editors and working agents), the caller excluded. */
+  present: PresentActor[];
+}
+
+/** Someone in a live document now: a person with it open, or an agent reading or writing it. */
+export interface PresentActor {
+  id: string;
+  /** As Primer names actors everywhere (an agent as "<name> (via <person>)"). */
+  name: string;
+  kind: 'person' | 'agent';
+}
+
+/** `POST /api/documents/:docId/presence`: the caller's heartbeat, answered with who else is in the document. */
+export interface PresenceResponse {
+  present: PresentActor[];
+}
+
+/** `GET /api/documents/:docId/people`: who has access, for anyone who can read the document. Names only. */
+export interface DocumentPeopleResponse {
+  /** `org`: everyone in the organisation can open it too, besides the people listed. */
+  visibility: 'org' | 'private';
+  people: { id: string; name: string; kind: 'person' | 'agent'; role: 'owner' | CollaboratorRole }[];
 }
 
 export interface LibraryResponse {

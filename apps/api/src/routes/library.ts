@@ -5,6 +5,7 @@ import type { LibraryResponse, LibraryDocument, FolderDTO, DeletedDocumentEntry 
 import { db } from '../db/client.ts';
 import { actorNameOf } from '../lib/actors.ts';
 import { isSelfOrAgentOf, libraryOwnerId } from '../lib/permissions.ts';
+import { presentOn } from '../live/connections.ts';
 
 interface DocRow {
   id: string;
@@ -19,6 +20,7 @@ interface DocRow {
   lastActivityAt: string | Date;
   createdAt: string | Date;
   folderId: string | null;
+  mode: 'live' | 'immutable';
 }
 
 interface FolderRow {
@@ -85,7 +87,8 @@ export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): vo
           COALESCE(MAX(vc.comment_activity), d.created_at)
         )                   AS "lastActivityAt",
         d.created_at        AS "createdAt",
-        df.folder_id        AS "folderId"
+        df.folder_id        AS "folderId",
+        d.mode
       FROM documents d
       INNER JOIN users u              ON u.id = d.uploader_id
       LEFT JOIN document_folders df   ON df.document_id = d.id AND df.user_id = ${userId}
@@ -146,6 +149,9 @@ export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): vo
     ORDER BY deleted_at DESC
     `)) as unknown as DeletedRow[];
 
+    // Who is in each live document now (the caller excluded): one query for the page.
+    const present = await presentOn(docRows.filter((r) => r.mode === 'live').map((r) => r.id), actorId);
+
     const documentsOut: LibraryDocument[] = docRows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -159,6 +165,8 @@ export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): vo
       lastActivityAt: toIso(r.lastActivityAt),
       createdAt: toIso(r.createdAt),
       folderId: r.folderId,
+      mode: r.mode,
+      present: present.get(r.id) ?? [],
     }));
 
     const foldersOut: FolderDTO[] = folderRows.map((r) => ({

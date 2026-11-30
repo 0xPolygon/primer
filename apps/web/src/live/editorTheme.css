@@ -296,3 +296,30 @@ html .bn-editor[contenteditable='false'] {
     padding-inline: 20px;
   }
 }
+
+/* Reading width: prose sits in a centred ~760px column. Wide blocks break
+   out: columns, data tables, charts, embeds, PDFs and Mermaid take the
+   editor's full width; tables and images take what they need, never less
+   than the prose column (so their left edge lines up with it). */
+html .bn-editor > .bn-block-group > * {
+  max-width: 760px;
+  margin-inline: auto;
+}
+html .bn-editor > .bn-block-group > :is(
+    .node-columnList,
+    .bn-block-outer:has(> .bn-block > :is(.node-dataTable, .node-widget, .node-diagram, .node-embed, .node-pdf))
+  ) {
+  max-width: none;
+}
+html .bn-editor > .bn-block-group > .bn-block-outer:has(> .bn-block > :is([data-content-type='table'], [data-content-type='image'])) {
+  width: fit-content;
+  min-width: min(760px, 100%);
+  max-width: 100%;
+}
+
+/* The suggestion picked in the review bar (click, or Previous/Next). */
+html .bn-suggestion-mark[data-picked] {
+  outline: 2px solid var(--pe-accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}

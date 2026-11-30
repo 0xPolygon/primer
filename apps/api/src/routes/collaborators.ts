@@ -7,6 +7,7 @@ import {
   type AddCollaboratorRequest,
   type Collaborator,
   type CollaboratorsListResponse,
+  type DocumentPeopleResponse,
   type RefusalCode,
   type UpdateCollaboratorRequest,
 } from '@polygonlabs/primer-api-types';
@@ -153,6 +154,40 @@ export async function listCollaborators(
 }
 
 /**
+ * Who has access to a document, by name, for anyone who can read it (the live
+ * editor's "People with access"): the owner, then the collaborators. No emails
+ * and no grant details; managing them stays the owner's (listCollaborators).
+ */
+export async function listPeople(actor: AuthUser, docId: string): Promise<CollaboratorResult<DocumentPeopleResponse>> {
+  const [doc] = await db
+    .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt, ownerName: actorName, ownerKind: users.kind })
+    .from(documents)
+    .innerJoin(users, eq(users.id, documents.uploaderId))
+    .where(eq(documents.id, docId));
+  if (!doc || doc.deletedAt !== null) return NOT_FOUND;
+  const visibility = doc.visibility as Visibility;
+  const eff = await loadEffectiveRole({ id: docId, uploaderId: doc.uploaderId, visibility }, actor);
+  if (!canRead(visibility, eff)) return NOT_FOUND;
+
+  const rows = await db
+    .select({ id: users.id, name: actorName, kind: users.kind, role: documentCollaborators.role })
+    .from(documentCollaborators)
+    .innerJoin(users, eq(users.id, documentCollaborators.userId))
+    .where(eq(documentCollaborators.documentId, docId))
+    .orderBy(documentCollaborators.createdAt);
+  return {
+    ok: true,
+    value: {
+      visibility,
+      people: [
+        { id: doc.uploaderId, name: doc.ownerName, kind: doc.ownerKind, role: 'owner' as const },
+        ...rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, role: r.role as CollaboratorRole })),
+      ],
+    },
+  };
+}
+
+/**
  * Adds a collaborator, as `actor`. The one implementation behind
  * `POST /api/documents/:docId/collaborators` and `primer_add_collaborator`.
  *
@@ -265,6 +300,12 @@ export function registerCollaboratorRoutes(
     if (!out.ok) return c.json(failBody(out), out.status);
     const body: CollaboratorsListResponse = { collaborators: out.value };
     return c.json(body, 200);
+  });
+
+  app.get('/api/documents/:docId/people', async (c) => {
+    const out = await listPeople(c.get('user'), c.req.param('docId'));
+    if (!out.ok) return c.json(failBody(out), out.status);
+    return c.json(out.value, 200);
   });
 
   app.post('/api/documents/:docId/collaborators', async (c) => {

@@ -38,6 +38,8 @@ export type LiveEditorProps = {
   canWrite: boolean;
   viewer: StoreViewer & { name: string };
   theme: 'light' | 'dark';
+  /** Told the document's connection as it opens and closes (the header's presence row reads its awareness). */
+  onProvider?: (provider: LiveConnection['provider'] | null) => void;
 };
 
 type Panel = 'none' | 'comments' | 'history';
@@ -75,6 +77,7 @@ export default function LiveEditor(props: LiveEditorProps) {
   const [attempt, setAttempt] = useState(0);
   const [slow, setSlow] = useState(false);
   const qc = useQueryClient();
+  const { onProvider } = props;
 
   // A first sync that takes this long has probably failed: say so and offer a retry.
   useEffect(() => {
@@ -107,15 +110,17 @@ export default function LiveEditor(props: LiveEditorProps) {
         });
         if (created.provider.synced) setSynced(true);
         setLive(created);
+        onProvider?.(created.provider);
       })
       .catch((e: Error) => !cancelled && setError(e.message));
     return () => {
       cancelled = true;
       setSynced(false);
       setLive(null);
+      onProvider?.(null);
       created?.destroy();
     };
-  }, [props.documentId, attempt, qc]);
+  }, [props.documentId, attempt, qc, onProvider]);
 
   if (error) {
     return (
@@ -184,7 +189,7 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
   };
 
   const tab = (active: boolean) =>
-    `rounded px-2.5 py-1 text-xs font-medium ${
+    `min-h-11 rounded px-2.5 py-1 text-xs font-medium sm:min-h-0 ${
       active
         ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'
         : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
