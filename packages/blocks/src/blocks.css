@@ -101,3 +101,7 @@ html.dark [data-content-type='diagram'] .bn-preview-container > [role='img'] {
   border-radius: 8px;
   background: #fafafa;
 }
+/* Phones: columns stack, as side-by-side columns would be a few words wide. */
+@media (max-width: 639px) {
+  .primer-columns-row { flex-direction: column; gap: 0; }
+}
