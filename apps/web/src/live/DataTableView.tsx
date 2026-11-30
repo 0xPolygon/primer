@@ -18,6 +18,19 @@ function parseColumns(raw: string): Column[] {
   }
 }
 
+/**
+ * A typed cell's value as the column holds it: a column of numbers (by the
+ * cell's own value, or else the column's first filled cell) keeps numbers,
+ * one of booleans keeps booleans; anything that doesn't parse stays text.
+ */
+export function cellValue(text: string, current: unknown, column: unknown[]): unknown {
+  const kind = typeof (current ?? column.find((v) => v !== null && v !== undefined && v !== ''));
+  const trimmed = text.trim();
+  if (kind === 'number' && trimmed !== '' && Number.isFinite(Number(trimmed))) return Number(trimmed);
+  if (kind === 'boolean' && (trimmed === 'true' || trimmed === 'false')) return trimmed === 'true';
+  return text;
+}
+
 const show = (v: unknown): string => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 /**
@@ -121,7 +134,15 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
                       <CellInput
                         value={show(row.data[c.key])}
                         label={`${c.label}, ${row.recordId}`}
-                        onCommit={(text) => void write({ verb: 'update', collection, recordId: row.recordId, data: { [c.key]: text }, expectVersion: row.version })}
+                        onCommit={(text) =>
+                          void write({
+                            verb: 'update',
+                            collection,
+                            recordId: row.recordId,
+                            data: { [c.key]: cellValue(text, row.data[c.key], rows.map((r) => r.data[c.key])) },
+                            expectVersion: row.version,
+                          })
+                        }
                       />
                     ) : (
                       show(row.data[c.key])

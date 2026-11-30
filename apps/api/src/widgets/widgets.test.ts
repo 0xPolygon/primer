@@ -18,6 +18,7 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { readRecords, writeRecords } from '../records/store.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { CSRF_HEADERS } from '../test/harness.ts';
+import { WIDGET_TOOL_HANDLERS } from '../mcp/widgetTools.ts';
 import { draftWidget, getWidget, publishWidget } from './store.ts';
 
 // A fake y/hub: one in-memory Y.Doc per document. The "connected client" is a
@@ -102,6 +103,9 @@ describe('shared records, data tables and charts in a live document', () => {
     expect(seen).toContain('sales');
     const read = await readRecords(id, user, { collection: 'sales' });
     expect(read.ok && read.value.records?.map((r) => [r.recordId, r.data.n])).toEqual([['q1', 3], ['q2', 5]]);
+    // An agent reads them fenced as untrusted data, numbers still numbers.
+    const viaMcp = await WIDGET_TOOL_HANDLERS.primer_read_records({ documentId: id, collection: 'sales' }, user);
+    expect(JSON.parse((viaMcp.content[0] as { text: string }).text).records[0]).toMatchObject({ recordId: 'q1', data: { untrusted: { n: 3 } } });
 
     // The chart redrew from the records: new hash in the document, two bars in the image.
     const after = blockProps(ydoc, 'widget')[0]!.hash;
@@ -170,6 +174,10 @@ describe('widgets', () => {
 
     const read = await getWidget(user, widgetId);
     expect(read.ok && read.value.labels).toEqual([{ textId: 'title', text: 'Units sold', published: 'Sales', edited: true }]);
+    const viaMcp = await WIDGET_TOOL_HANDLERS.primer_widget_get({ widgetId }, user);
+    expect(JSON.parse((viaMcp.content[0] as { text: string }).text).labels).toEqual([
+      { textId: 'title', text: { untrusted: 'Units sold' }, published: { untrusted: 'Sales' }, edited: true },
+    ]);
 
     // The agent redraws the chart with new rows and leaves the title alone: the person's words stay.
     const again = await draftWidget(user, id, { source: BAR_CHART, widgetId, rows: [{ id: 'a', n: 4 }] });
