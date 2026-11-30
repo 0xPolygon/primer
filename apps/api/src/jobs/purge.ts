@@ -1,5 +1,5 @@
 import { sql, eq } from 'drizzle-orm';
-import { db } from '../db/client.ts';
+import { db, sql as pg } from '../db/client.ts';
 import { documents, versions } from '../db/schema.ts';
 import { logger } from '../logger.ts';
 import type { Storage } from '../storage/types.ts';
@@ -13,8 +13,36 @@ export interface PurgeReport {
   durationMs: number;
 }
 
+/** Arbitrary fixed bigint. One replica at a time purges expired documents. */
+export const PURGE_LOCK_KEY = 7_412_001;
+
+/**
+ * Purges expired documents while holding a Postgres advisory lock, so any
+ * number of API replicas (and the purge CLI) can run it at once: the one that
+ * gets the lock purges, the others return an empty report. The lock lives on a
+ * reserved connection and is released with it, even if this process dies.
+ */
 export async function purgeExpiredDocuments(deps: { storage: Storage }): Promise<PurgeReport> {
   const startedAt = Date.now();
+  const empty: PurgeReport = { purgedDocumentIds: [], purgedStorageKeys: [], failedStorageKeys: [], durationMs: 0 };
+  const lockConn = await pg.reserve();
+  try {
+    const [row] = await lockConn`SELECT pg_try_advisory_lock(${PURGE_LOCK_KEY}::bigint) AS locked`;
+    if (!row?.locked) {
+      logger.debug('purge: another instance holds the purge lock, skipping');
+      return empty;
+    }
+    try {
+      return await purgeLocked(deps, startedAt);
+    } finally {
+      await lockConn`SELECT pg_advisory_unlock(${PURGE_LOCK_KEY}::bigint)`;
+    }
+  } finally {
+    lockConn.release();
+  }
+}
+
+async function purgeLocked(deps: { storage: Storage }, startedAt: number): Promise<PurgeReport> {
   const report: PurgeReport = {
     purgedDocumentIds: [],
     purgedStorageKeys: [],
