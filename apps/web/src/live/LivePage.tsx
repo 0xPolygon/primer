@@ -292,7 +292,7 @@ function LivePageView({
         </div>
         {events.prompt}
         {showComments && (
-          <aside aria-label="Comments" className="w-80 shrink-0 overflow-y-auto border-l border-neutral-200 dark:border-neutral-800" data-comments-panel>
+          <aside aria-label="Comments" className="w-full shrink-0 overflow-y-auto border-l sm:w-80 border-neutral-200 dark:border-neutral-800" data-comments-panel>
             <PageComments
               doc={doc}
               threads={threads}
