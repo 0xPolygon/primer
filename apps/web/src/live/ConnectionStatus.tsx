@@ -60,8 +60,8 @@ export function ConnectionStatus({ provider }: { provider: WebsocketProvider }) 
     forbidden: 'No access to this document',
   }[view.kind];
   return (
-    <div role="status" data-connection={view.kind} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium ${tone}`}>
-      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden="true" />
+    <div role="status" data-connection={view.kind} className={`flex min-w-0 items-center gap-1.5 text-xs font-medium ${tone}`}>
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
       <span>{label}</span>
     </div>
   );

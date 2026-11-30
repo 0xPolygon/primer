@@ -4,37 +4,45 @@ import { SuggestionsExtension } from '@blocknote/core/y';
 
 type Editor = ReturnType<typeof useCreateBlockNote>;
 
-/** One suggestion in the text, as BlockNote locates it. */
+/** One suggestion in the text: the range BlockNote decides on, and what it reads as. */
 type Located = { from: number; to: number; text: string };
 
-const SUGGESTION_MARKS = ['y-attributed-insert', 'y-attributed-delete', 'y-attributed-format'];
+/** Insertions, deletions, formatting and block attribute changes (alignment, say). */
+const SUGGESTION_MARKS = ['y-attributed-insert', 'y-attributed-delete', 'y-attributed-format', 'y-attributed-attrs'];
 
-type PmNode = { isText: boolean; nodeSize: number; textContent: string; marks: readonly { type: { name: string } }[] };
+type PmMark = { type: { name: string }; eq(other: PmMark): boolean };
+type PmNode = { isText: boolean; nodeSize: number; textContent: string; marks: readonly PmMark[] };
 
 /**
- * Every suggestion in the text shown, in document order. A suggested block
- * (a new paragraph, say) carries the mark on the block itself: it is one
- * suggestion, its whole range, with the text inside it.
+ * Every suggestion in the text shown, in document order, read straight from
+ * the marked nodes (a one-character change included). A suggested block
+ * carries the mark on the block itself and is decided whole. BlockNote
+ * decides on suggested blocks that touch as one (accepting the first applies
+ * the next too), so touching blocks are one suggestion here: the bar names
+ * everything Accept or Reject will change.
  */
 function suggestionsIn(editor: Editor): Located[] {
-  const ext = editor.getExtension(SuggestionsExtension);
-  if (!ext) return [];
-  const out: Located[] = [];
+  const out: (Located & { mark: PmMark; block: boolean })[] = [];
   editor.prosemirrorState.doc.descendants((node: PmNode, pos: number) => {
     const mark = node.marks.find((m) => SUGGESTION_MARKS.includes(m.type.name));
     if (!mark) return true;
-    if (!node.isText) {
-      out.push({ from: pos, to: pos + node.nodeSize, text: node.textContent });
-      return false;
+    const block = !node.isText;
+    const from = pos;
+    const to = pos + node.nodeSize;
+    const last = out[out.length - 1];
+    if (last && last.to === from && last.block === block && (block || last.mark.eq(mark))) {
+      last.to = to;
+      last.text += block ? ` / ${node.textContent}` : node.textContent;
+    } else {
+      out.push({ from, to, text: node.textContent, mark, block });
     }
-    const found = ext.getMarkAtPos(pos + 1, mark.type.name) ?? ext.getMarkAtPos(pos, mark.type.name);
-    if (found && !out.some((s) => s.from === found.range.from && s.to === found.range.to)) {
-      out.push({ from: found.range.from, to: found.range.to, text: found.text });
-    }
-    return true;
+    // A suggested block's text is part of it.
+    return !block;
   });
-  return out.sort((a, b) => a.from - b.from);
+  return out.map(({ from, to, text }) => ({ from, to, text }));
 }
+
+const same = (a: Located, b: Located) => a.from === b.from && a.to === b.to && a.text === b.text;
 
 const quote = (text: string) => `“${text.length > 40 ? `${text.slice(0, 40)}…` : text}”`;
 
@@ -63,19 +71,17 @@ export function SuggestionBar({
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    const ext = editor.getExtension(SuggestionsExtension);
     const recount = () => {
       const found = suggestionsIn(editor);
       setAll(found);
-      // Deciding on a suggestion (here or elsewhere) changes the text: keep the pick only while it is still one.
-      setAt((prev) => (prev ? (found.find((s) => s.from === prev.from) ?? null) : null));
+      // The text changed (a decision here or elsewhere): keep the pick only while that same suggestion is still there.
+      setAt((prev) => (prev ? (found.find((s) => same(s, prev)) ?? null) : null));
     };
     recount();
     const onClick = (e: MouseEvent) => {
       if (!editor.domElement?.contains(e.target as Node)) return;
-      const found = ext?.getSuggestionAtCoords({ left: e.clientX, top: e.clientY });
-      // Text inside a suggested block is that block's suggestion.
-      setAt((found && suggestionsIn(editor).find((s) => s.from <= found.range.from && found.range.to <= s.to)) || null);
+      const pos = editor.prosemirrorView?.posAtCoords({ left: e.clientX, top: e.clientY })?.pos;
+      setAt((pos !== undefined && suggestionsIn(editor).find((s) => s.from <= pos && pos <= s.to)) || null);
       setNotice(null);
     };
     document.addEventListener('click', onClick);
@@ -86,10 +92,15 @@ export function SuggestionBar({
     };
   }, [editor]);
 
-  // The picked suggestion is outlined and kept in view.
+  // The picked suggestion is outlined and scrolled into view: its own element
+  // (a suggested block), or the element holding its text (BlockNote's
+  // ins/del wrappers draw no box of their own).
   useEffect(() => {
-    if (!at) return;
-    const el = editor.getExtension(SuggestionsExtension)?.getSuggestionElementAtPos(at.from);
+    const view = editor.prosemirrorView;
+    if (!at || !view) return;
+    const block = view.nodeDOM(at.from);
+    const inline = view.domAtPos(at.from + 1).node;
+    const el = block instanceof HTMLElement && !block.matches('ins, del') ? block : inline instanceof HTMLElement ? inline : inline.parentElement;
     if (!el) return;
     el.setAttribute('data-picked', '');
     el.scrollIntoView({ block: 'nearest' });
@@ -101,7 +112,7 @@ export function SuggestionBar({
 
   const step = (by: 1 | -1) => {
     if (all.length === 0) return;
-    const index = at ? all.findIndex((s) => s.from === at.from) : -1;
+    const index = at ? all.findIndex((s) => same(s, at)) : -1;
     const next = index === -1 ? (by === 1 ? 0 : all.length - 1) : (index + by + all.length) % all.length;
     setAt(all[next]!);
     setNotice(null);

@@ -224,8 +224,8 @@ function LivePageView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-live-page={documentId}>
-      <div className="flex items-center justify-between gap-3 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800 sm:px-4">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800 sm:px-4">
+        <div className="flex min-w-0 items-center gap-3">
           <ConnectionStatus provider={live.provider} />
           <span className="hidden text-xs text-neutral-600 dark:text-neutral-400 sm:inline">
             {canWrite ? 'Click text to edit it.' : 'Click text to comment on it.'}
@@ -302,7 +302,11 @@ function LivePageView({
               doc={doc}
               threads={threads}
               viewer={viewer}
-              onShow={(pid, range) => setOpen({ pid, select: range ?? undefined })}
+              onShow={(pid, range) => {
+                setOpen({ pid, select: range ?? undefined });
+                // On a phone the panel covers the page: get out of the way of the text.
+                if (window.matchMedia('(max-width: 639px)').matches) setShowComments(false);
+              }}
             />
           </aside>
         )}

@@ -71,28 +71,35 @@ export function usePresence(documentId: string, provider: WebsocketProvider | nu
   const [open, setOpen] = useState<Set<string> | null>(null);
 
   useEffect(() => {
+    // Only a viewer whose socket is up and synced is in the document.
+    if (!provider) return setPresent([]);
     let cancelled = false;
-    const beat = () =>
+    const beat = () => {
+      if (!provider.wsconnected || !provider.synced) return;
       api(`/api/documents/${encodeURIComponent(documentId)}/presence`, { method: 'POST' })
         .then(async (res) => {
           if (res.ok && !cancelled) setPresent(((await res.json()) as PresenceResponse).present);
         })
         .catch(() => undefined);
-    void beat();
-    const timer = setInterval(() => void beat(), HEARTBEAT_MS);
+    };
+    beat();
+    const timer = setInterval(beat, HEARTBEAT_MS);
+    const onSync = (synced: boolean) => synced && beat();
+    provider.on('sync', onSync);
     // Someone joining is in Postgres from their socket's connect: ask again as they appear.
     let soon: ReturnType<typeof setTimeout> | undefined;
     const onJoin = ({ added }: { added: number[] }) => {
       if (added.length === 0) return;
       clearTimeout(soon);
-      soon = setTimeout(() => void beat(), 1_000);
+      soon = setTimeout(beat, 1_000);
     };
-    provider?.awareness.on('change', onJoin);
+    provider.awareness.on('change', onJoin);
     return () => {
       cancelled = true;
       clearInterval(timer);
       clearTimeout(soon);
-      provider?.awareness.off('change', onJoin);
+      provider.off('sync', onSync);
+      provider.awareness.off('change', onJoin);
     };
   }, [documentId, provider]);
 
@@ -133,6 +140,8 @@ const ROLE: Record<DocumentPeopleResponse['people'][number]['role'], string> = {
 export function PresenceRow({ documentId, provider, viewerId }: { documentId: string; provider: WebsocketProvider | null; viewerId: string }) {
   const present = usePresence(documentId, provider, viewerId);
   const [open, setOpen] = useState(false);
+  // On a phone the popover spans the screen below the trigger (other header buttons sit beside it).
+  const [phoneTop, setPhoneTop] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const people = useQuery({
     queryKey: ['document-people', documentId],
@@ -162,7 +171,11 @@ export function PresenceRow({ documentId, provider, viewerId }: { documentId: st
     <div ref={root} className="relative" data-presence>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          setPhoneTop(window.matchMedia('(max-width: 639px)').matches ? box.bottom + 4 : null);
+          setOpen((v) => !v);
+        }}
         aria-expanded={open}
         aria-label={label}
         className="flex h-11 items-center gap-1.5 rounded px-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 sm:h-8 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -173,7 +186,8 @@ export function PresenceRow({ documentId, provider, viewerId }: { documentId: st
         <div
           role="dialog"
           aria-label="People"
-          className="absolute right-0 top-full z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-neutral-200 bg-white p-3 text-sm shadow-lg dark:border-neutral-800 dark:bg-neutral-900"
+          style={phoneTop === null ? undefined : { position: 'fixed', top: phoneTop, left: 16, right: 16, width: 'auto', marginTop: 0 }}
+          className="absolute right-0 top-full z-30 mt-1 w-72 rounded-lg border border-neutral-200 bg-white p-3 text-sm shadow-lg dark:border-neutral-800 dark:bg-neutral-900"
         >
           {present.length > 0 && (
             <section className="mb-3">

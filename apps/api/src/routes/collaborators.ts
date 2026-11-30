@@ -159,6 +159,7 @@ export async function listCollaborators(
  * and no grant details; managing them stays the owner's (listCollaborators).
  */
 export async function listPeople(actor: AuthUser, docId: string): Promise<CollaboratorResult<DocumentPeopleResponse>> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(docId)) return NOT_FOUND;
   const [doc] = await db
     .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt, ownerName: actorName, ownerKind: users.kind })
     .from(documents)

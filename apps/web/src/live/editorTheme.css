@@ -318,9 +318,9 @@ html .bn-editor > .bn-block-group .bn-block-outer:has(> .bn-block > :is([data-co
   max-width: 100%;
 }
 
-/* The suggestion picked in the review bar (click, or Previous/Next). Its
-   wrapper is display:contents, so the outline goes on what it wraps. */
-html :is(.bn-suggestion-mark[data-picked], [data-picked] .bn-suggestion-mark, [data-picked] .bn-block-content) {
+/* The suggestion picked in the review bar (click, or Previous/Next): the
+   span holding its text, or a suggested block's content. */
+html .bn-editor :is(span[data-picked], [data-picked] > .bn-block > .bn-block-content) {
   outline: 2px solid var(--pe-accent);
   outline-offset: 1px;
   border-radius: 2px;
