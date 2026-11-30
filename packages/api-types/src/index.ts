@@ -299,7 +299,21 @@ export interface AddVersionResponse {
 /** Why the server refused a write, with a ready fix the caller (often an
  *  agent) can follow. Codes grow per feature; branch on `code`, never on
  *  message text. */
-export type RefusalCode = 'stale_base' | 'forbidden' | 'not_found' | 'bad_request';
+export type RefusalCode =
+  | 'stale_base'
+  | 'forbidden'
+  | 'not_found'
+  | 'bad_request'
+  /** Collaborators: no user has that email. */
+  | 'user_not_found'
+  /** Collaborators: the user already collaborates on the document. */
+  | 'collaborator_exists'
+  /** Collaborators: the owner can't be added as a collaborator. */
+  | 'owner_not_collaborator'
+  /** Collaborators: the role isn't available at the document's visibility. */
+  | 'invalid_role_for_visibility'
+  /** Collaborators: an actor can't grant a role above its own. */
+  | 'role_exceeds_own';
 
 export interface Refusal {
   code: RefusalCode;
@@ -709,6 +723,8 @@ export interface EventsListResponse {
  *  id space. */
 export interface UserLookupResponse {
   id: string;
+  email: string;
+  displayName: string;
 }
 
 // ───────────────────── Lifecycle events (server-only) ─────────────────────
