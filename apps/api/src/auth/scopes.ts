@@ -32,6 +32,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/documents/:docId', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId/versions', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId/live', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:docId/page', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/content', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/threads', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events', scope: 'documents:read' },

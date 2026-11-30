@@ -244,7 +244,7 @@ function DocumentPageInner() {
   const anchorsForCompanion = useMemo(
     () =>
       threads
-        .filter((t) => hasAnyComments(t) && !t.contextChanged && t.anchor.type !== 'live-range')
+        .filter((t) => hasAnyComments(t) && !t.contextChanged && t.anchor.type !== 'live-range' && t.anchor.type !== 'page-text')
         .map((t) => ({ id: t.id, data: t.anchor })),
     [threads]
   );

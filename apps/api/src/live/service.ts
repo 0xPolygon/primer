@@ -41,6 +41,16 @@ export async function seedLiveDoc(documentId: string, creator: AuthUser, markdow
   await editLiveDoc(documentId, by, async (before) => (await applyOps(before, [{ op: 'add', position: 'end', blocks: [markdown] }])).doc);
 }
 
+/** Block tools on a live HTML page: its text is edited per element instead. */
+export function pageRefusal(): Failure {
+  return {
+    ok: false,
+    code: 'bad_request',
+    message: 'this live document is an HTML page; it has no blocks',
+    fix: 'Read its text with primer_get_page_text and change it with primer_set_page_text.',
+  };
+}
+
 /** Reads a live document's blocks for an agent. */
 export async function readLiveDoc(
   documentId: string,
@@ -49,6 +59,7 @@ export async function readLiveDoc(
 ): Promise<Outcome<{ documentId: string; format: ReadFormat; blocks: LiveBlockDTO[]; truncated: boolean }>> {
   const access = await liveDocAccess(documentId, user, false);
   if (!access.ok) return access;
+  if (access.format === 'html') return pageRefusal();
   try {
     const { blocks, truncated } = await withLiveDoc(documentId, async ({ ydoc }) => readBlocksDTO(docToPm(ydoc), opts));
     return { ok: true, value: { documentId, format: opts.format, blocks, truncated } };
@@ -69,6 +80,7 @@ export async function editLive(
 ): Promise<Outcome<{ documentId: string; runId: string; changed: boolean; created: string[] }>> {
   const access = await liveDocAccess(documentId, user, true);
   if (!access.ok) return access;
+  if (access.format === 'html') return pageRefusal();
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_OPS) {
     return { ok: false, code: 'bad_request', message: `ops must be a list of 1-${MAX_OPS} ops`, fix: 'Send between 1 and 200 ops.' };
   }

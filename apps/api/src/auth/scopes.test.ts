@@ -161,6 +161,7 @@ describe('route scope table', () => {
       'primer_add_version',
       'primer_apply_ops',
       'primer_undo_run',
+      'primer_set_page_text',
     ]);
   });
 });

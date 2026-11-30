@@ -11,6 +11,7 @@ export async function uploadFixture(app: ReturnType<typeof createApp>): Promise<
   const fd = new FormData();
   fd.append('file', new Blob([TINY_HTML], { type: 'text/html' }), 'fixture.html');
   fd.append('title', 'Fixture doc');
+  fd.append('mode', 'immutable');
   const res = await app.request('/api/upload', {
     method: 'POST',
     headers: CSRF_HEADERS,

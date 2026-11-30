@@ -4,7 +4,7 @@ import type { AuthUser } from '../app.ts';
 import { liveDocAccess } from './access.ts';
 import { getDocState, patchDoc, SUGGESTION_BRANCH } from './hub-client.ts';
 import { checkDocBytes, withTransformSlot } from './limits.ts';
-import { attributionFor, failure, type Outcome } from './service.ts';
+import { attributionFor, failure, pageRefusal, type Outcome } from './service.ts';
 import { applyOps, MAX_OPS, type LiveOp } from './ops.ts';
 import { editLiveDoc } from './transform.ts';
 
@@ -53,6 +53,7 @@ export async function suggestLive(
   // Suggesting is commenting: anyone who can read the document may.
   const access = await liveDocAccess(documentId, user, false);
   if (!access.ok) return access;
+  if (access.format === 'html') return pageRefusal();
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_OPS) {
     return { ok: false, code: 'bad_request', message: `ops must be a list of 1-${MAX_OPS} ops`, fix: 'Send between 1 and 200 ops.' };
   }

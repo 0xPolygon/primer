@@ -63,9 +63,22 @@ export interface LiveRangeAnchor {
   head: LivePosition;
 }
 
+/** Anchor of a thread on the text of a live HTML page: the element's pid,
+ *  the quoted text, and start and end as Yjs relative positions in that pid's
+ *  text (the y/hub document's `pageText` map). Orphaned like a live range
+ *  when its text is gone. */
+export interface PageTextAnchor {
+  type: 'page-text';
+  pid: string;
+  quote: string;
+  anchor: LivePosition;
+  head: LivePosition;
+}
+
 /** Every anchor a thread can carry: text ranges and picked elements on an
- *  immutable version, live ranges on a live document. */
-export type AnchorData = TextRangeAnchor | ElementPathAnchor | LiveRangeAnchor;
+ *  immutable version, live ranges on a live document, page text on a live
+ *  HTML page. */
+export type AnchorData = TextRangeAnchor | ElementPathAnchor | LiveRangeAnchor | PageTextAnchor;
 
 // ───────────────────── Validation helpers ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts, along with the
@@ -109,6 +122,19 @@ export function isLiveRangeAnchor(v: unknown): v is LiveRangeAnchor {
   );
 }
 
+export function isPageTextAnchor(v: unknown): v is PageTextAnchor {
+  return (
+    isObject(v) &&
+    v.type === 'page-text' &&
+    isString(v.pid) &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(v.pid) &&
+    isString(v.quote) &&
+    v.quote.length > 0 &&
+    isObject(v.anchor) &&
+    isObject(v.head)
+  );
+}
+
 export function isElementPathAnchor(v: unknown): v is ElementPathAnchor {
   return (
     isObject(v) &&
@@ -120,7 +146,7 @@ export function isElementPathAnchor(v: unknown): v is ElementPathAnchor {
 
 /** The one validator for an untrusted thread anchor. */
 export function isAnchorData(v: unknown): v is AnchorData {
-  return isTextRangeAnchor(v) || isElementPathAnchor(v) || isLiveRangeAnchor(v);
+  return isTextRangeAnchor(v) || isElementPathAnchor(v) || isLiveRangeAnchor(v) || isPageTextAnchor(v);
 }
 
 // ───────────────────── REST API DTOs ─────────────────────
@@ -150,6 +176,10 @@ export interface UploadErrorResponse {
 
 export type DocumentMode = 'live' | 'immutable';
 
+/** What a document was created from (its first version's format). A live
+ *  `html` document is a page whose text people edit in place. */
+export type DocumentFormat = PublishFormat;
+
 export interface DocumentSummary {
   id: string;
   title: string;
@@ -161,7 +191,20 @@ export interface DocumentSummary {
    *  browser by several people at once; `immutable` only gains uploaded
    *  versions. */
   mode: DocumentMode;
+  /** Null on documents created before formats were recorded (all immutable). */
+  format: DocumentFormat | null;
   createdAt: string;          // ISO timestamp
+}
+
+/** `GET /api/documents/:id/page`: a live HTML page's base. The page is served
+ *  by the version-content route of `versionId` (its latest upload); its
+ *  threads live on `threadVersionId` (version 1); `texts` is each pid's
+ *  stamped text (people's current text lives in the live document). */
+export interface LivePageInfo {
+  documentId: string;
+  versionId: string;
+  threadVersionId: string;
+  texts: Record<string, string>;
 }
 
 export interface UserDTO {

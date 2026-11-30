@@ -62,8 +62,8 @@ export function UploadPage() {
       fd.append('title', title);
       if (description) fd.append('description', description);
       // Until /api/me says whether the server runs live documents, a Markdown
-      // upload takes the server's default unless Immutable was picked.
-      if (!markdown || (me.data && !serverRunsLive) || mode === 'immutable') fd.append('mode', 'immutable');
+      // or HTML upload takes the server's default unless Immutable was picked.
+      if (!livable || (me.data && !serverRunsLive) || mode === 'immutable') fd.append('mode', 'immutable');
       else if (serverRunsLive) fd.append('mode', 'live');
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
@@ -81,10 +81,11 @@ export function UploadPage() {
     }
   }
 
-  // Live editing supports Markdown for now; HTML uploads are immutable.
+  // Markdown and HTML can be live; plain text is always immutable.
   const lowerName = file?.name.toLowerCase() ?? '';
-  const markdown = !file || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
-  const liveAvailable = serverRunsLive && markdown;
+  const isHtml = !!file && (lowerName.endsWith('.html') || lowerName.endsWith('.htm'));
+  const livable = !file || isHtml || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
+  const liveAvailable = serverRunsLive && livable;
   const canSubmit = file !== null && title.trim().length > 0 && !submitting;
 
   return (
@@ -142,9 +143,11 @@ export function UploadPage() {
                   <span className="block text-xs text-neutral-600 dark:text-neutral-400">
                     {disabled
                       ? serverRunsLive
-                        ? 'Live editing supports Markdown for now. HTML uploads are immutable.'
+                        ? 'Plain-text uploads are immutable.'
                         : 'This server does not run live documents.'
-                      : hint}
+                      : value === 'live' && isHtml
+                        ? 'People edit the page’s text in place; its buttons, links and scripts keep working as written.'
+                        : hint}
                   </span>
                 </span>
               </label>

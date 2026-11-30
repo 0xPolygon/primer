@@ -11,9 +11,10 @@ import {
   uniqueIndex,
   primaryKey,
   index,
+  boolean,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { DocumentMode, AnchorData } from '@polygonlabs/primer-api-types';
+import type { DocumentFormat, DocumentMode, AnchorData } from '@polygonlabs/primer-api-types';
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(),                                       // Okta sub (Phase 2) or "mock-user-1" (Phase 1)
@@ -38,6 +39,10 @@ export const documents = pgTable('documents', {
   // Fixed at creation. Documents that predate the column are immutable; new
   // documents are created live unless the caller asks for immutable.
   mode: text('mode').$type<DocumentMode>().notNull().default('immutable'),
+  // What a document was created from, fixed at creation: a live `html`
+  // document is a page whose text people edit in place (page/). Null on
+  // documents that predate the column (all immutable).
+  format: text('format').$type<DocumentFormat>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
 });
@@ -75,6 +80,9 @@ export const versions = pgTable(
     // versions published before originals were kept.
     originalKey: text('original_key'),
     sourceFormat: text('source_format', { enum: ['html', 'markdown', 'text'] }),
+    // A live document's frozen export (live/freeze.ts), made for sharing.
+    // Never a live HTML page's base: that is its latest other version.
+    liveExport: boolean('live_export').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({

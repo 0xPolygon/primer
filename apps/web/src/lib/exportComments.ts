@@ -44,7 +44,7 @@ export function formatThreadsAsMarkdown(
     const status = t.resolvedAt !== null ? 'resolved' : 'active';
     lines.push(`## Thread ${i + 1} — ${status}`);
 
-    if (t.anchor.type === 'live-range') {
+    if (t.anchor.type === 'live-range' || t.anchor.type === 'page-text') {
       lines.push(`**Anchored on:** "${t.anchor.quote}"`);
     } else if (t.anchor.type === 'text-range') {
       lines.push(`**Anchored on:** "${t.anchor.selectorText}"`);

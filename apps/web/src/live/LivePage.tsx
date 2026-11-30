@@ -1,0 +1,577 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Y from '@y/y';
+import type { CommentDTO, LivePageInfo, PageTextAnchor, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { BridgeFeature, InboundProtocolMessage, OutboundProtocolMessage, SerializableRect } from '../companion/protocol.ts';
+import { handleOpenExternal } from '../companion/client.ts';
+import { ArtifactIframe } from '../components/ArtifactIframe.tsx';
+import { api } from '../lib/fetch.ts';
+import { ConnectionStatus } from './ConnectionStatus.tsx';
+import { createLiveConnection, fetchLiveInfo, type LiveConnection } from './liveConnection.ts';
+import { editablePids, PAGE_TEXT, readText, textNode, writeText } from './pageText.ts';
+import type { StoreViewer } from './PrimerThreadStore.ts';
+
+export type LivePageProps = {
+  documentId: string;
+  /** Owners and editors type; everyone else's socket is read-only. */
+  canWrite: boolean;
+  viewer: StoreViewer & { name: string };
+  theme: 'light' | 'dark';
+};
+
+/** Threads change on the server without a socket event; the list is re-read this often. */
+const THREAD_POLL_MS = 15_000;
+const FEATURES: BridgeFeature[] = ['page-text'];
+
+/**
+ * A live HTML page: the page itself in its sandboxed frame (its scripts,
+ * buttons and links work as authored), showing people's current text, and an
+ * editor Primer draws over a text element when someone clicks it. Typing
+ * happens in Primer's window, never inside the page.
+ */
+export default function LivePage(props: LivePageProps) {
+  const [live, setLive] = useState<LiveConnection | null>(null);
+  const [info, setInfo] = useState<LivePageInfo | null>(null);
+  const [synced, setSynced] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    let created: LiveConnection | null = null;
+    setError(null);
+    Promise.all([
+      fetchLiveInfo(props.documentId),
+      api(`/api/documents/${encodeURIComponent(props.documentId)}/page`).then(async (res) => {
+        if (!res.ok) throw new Error(`page refused: ${res.status}`);
+        return (await res.json()) as LivePageInfo;
+      }),
+    ])
+      .then(([liveInfo, pageInfo]) => {
+        if (cancelled) return;
+        created = createLiveConnection(liveInfo);
+        created.provider.on('sync', (state: boolean) => state && setSynced(true));
+        if (created.provider.synced) setSynced(true);
+        setInfo(pageInfo);
+        setLive(created);
+      })
+      .catch((e: Error) => !cancelled && setError(e.message));
+    return () => {
+      cancelled = true;
+      setSynced(false);
+      setLive(null);
+      created?.destroy();
+    };
+  }, [props.documentId, attempt]);
+
+  if (error) {
+    return (
+      <div className="flex flex-1 flex-col items-start gap-2 p-6" role="alert">
+        <p className="text-sm text-red-700 dark:text-red-400">Could not open this page. {error}</p>
+        <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded border border-neutral-400 px-3 py-1 text-sm dark:border-neutral-600">
+          Try again
+        </button>
+      </div>
+    );
+  }
+  if (!live || !info || !synced) {
+    return (
+      <div className="p-6 text-sm text-neutral-600 dark:text-neutral-400" role="status">
+        Connecting…
+      </div>
+    );
+  }
+  return <LivePageView live={live} info={info} {...props} />;
+}
+
+type Open = { pid: string; select?: [number, number] };
+
+function LivePageView({ live, info, documentId, canWrite, viewer, theme }: LivePageProps & { live: LiveConnection; info: LivePageInfo }) {
+  const { doc } = live;
+  const [reported, setReported] = useState<{ pid: string; text: string }[] | null>(null);
+  const [rects, setRects] = useState<Record<string, SerializableRect>>({});
+  const [open, setOpen] = useState<Open | null>(null);
+  const [showComments, setShowComments] = useState(false);
+  const post = useRef<((msg: OutboundProtocolMessage) => void) | null>(null);
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  const threads = useThreads(info.threadVersionId);
+
+  const editable = useMemo(() => (reported ? editablePids(info.texts, reported) : new Set<string>()), [info, reported]);
+
+  // Once the page reported its elements, show people's current text, and
+  // again whenever it changes. Only text that changed is sent, so what the
+  // page's own scripts did to other elements is left alone.
+  useEffect(() => {
+    if (!reported) return;
+    const shown = new Map(Object.entries(info.texts));
+    const push = () => {
+      const texts: Record<string, string> = {};
+      for (const pid of editable) {
+        const text = readText(doc, pid, info.texts[pid]!);
+        if (shown.get(pid) !== text) texts[pid] = text;
+        shown.set(pid, text);
+      }
+      if (Object.keys(texts).length > 0) post.current?.({ type: 'set_page_texts', texts });
+    };
+    push();
+    const map = doc.get(PAGE_TEXT);
+    map.observeDeep(push);
+    return () => map.unobserveDeep(push);
+  }, [doc, info, reported, editable]);
+
+  const onMessage = useCallback(
+    (msg: InboundProtocolMessage) => {
+      switch (msg.type) {
+        case 'page_elements':
+          setReported(msg.elements.map(({ pid, text }) => ({ pid, text })));
+          setRects(Object.fromEntries(msg.elements.map((e) => [e.pid, e.rect])));
+          return;
+        case 'page_rects':
+          setRects(msg.rects);
+          return;
+        case 'pid_clicked':
+          setOpen({ pid: msg.pid });
+          return;
+        case 'open_external':
+          handleOpenExternal(msg);
+          return;
+        default:
+          // Selections inside the page are not comments here: page text is commented in the editor.
+          return;
+      }
+    },
+    [],
+  );
+
+  const inner = open ? rects[open.pid] : undefined;
+  const openable = open !== null && editable.has(open.pid) && inner !== undefined && frame !== null;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-live-page={documentId}>
+      <div className="flex items-center justify-between gap-3 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800 sm:px-4">
+        <div className="flex items-center gap-3">
+          <ConnectionStatus provider={live.provider} />
+          <span className="hidden text-xs text-neutral-600 dark:text-neutral-400 sm:inline">
+            {canWrite ? 'Click text to edit it.' : 'Click text to comment on it.'}
+          </span>
+        </div>
+        <button
+          type="button"
+          aria-pressed={showComments}
+          onClick={() => setShowComments((v) => !v)}
+          className={`rounded px-2.5 py-1 text-xs font-medium ${
+            showComments
+              ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'
+              : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
+          }`}
+        >
+          Comments{threads.open.length > 0 ? ` (${threads.open.length})` : ''}
+        </button>
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <div className="relative min-w-0 flex-1">
+          <ArtifactIframe
+            src={`/api/versions/${info.versionId}/content`}
+            anchors={[]}
+            theme={theme}
+            features={FEATURES}
+            onMessage={onMessage}
+            registerSender={(send) => {
+              post.current = send;
+              if (!send) setReported(null);
+            }}
+            frameRef={setFrame}
+          />
+          {openable && (
+            <PageTextEditor
+              key={open.pid}
+              doc={doc}
+              pid={open.pid}
+              base={info.texts[open.pid]!}
+              rect={clampRect(inner, frame)}
+              readOnly={!canWrite}
+              canComment={viewer.canComment}
+              select={open.select}
+              onComment={(anchor, body) => threads.create(anchor, body)}
+              onClose={() => setOpen(null)}
+            />
+          )}
+        </div>
+        {showComments && (
+          <aside aria-label="Comments" className="w-80 shrink-0 overflow-y-auto border-l border-neutral-200 dark:border-neutral-800" data-comments-panel>
+            <PageComments
+              doc={doc}
+              threads={threads}
+              viewer={viewer}
+              onShow={(pid, range) => setOpen({ pid, select: range ?? undefined })}
+            />
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The element's rect in the wrapper, kept inside the frame's box. */
+function clampRect(r: SerializableRect, frame: HTMLIFrameElement): SerializableRect {
+  const w = frame.clientWidth;
+  const h = frame.clientHeight;
+  const x = Math.min(Math.max(r.x, 0), Math.max(w - 40, 0));
+  const y = Math.min(Math.max(r.y, 0), Math.max(h - 40, 0));
+  return { x, y, width: Math.min(Math.max(r.width, 0), w - x), height: Math.max(r.height, 0) };
+}
+
+// ── The editor over a text element ────────────────────────────────
+
+type EditorProps = {
+  doc: Y.Doc;
+  pid: string;
+  base: string;
+  rect: SerializableRect;
+  readOnly: boolean;
+  canComment: boolean;
+  select?: [number, number];
+  onComment: (anchor: PageTextAnchor, body: string) => Promise<void>;
+  onClose: () => void;
+};
+
+/**
+ * A plain text editor bound to one pid's text. Every keystroke writes the
+ * changed middle into the shared text; others' typing lands here with the
+ * caret kept in place (relative positions). Closes on Escape and on a click
+ * outside it.
+ */
+function PageTextEditor({ doc, pid, base, rect, readOnly, canComment, select, onComment, onClose }: EditorProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [value, setValue] = useState(() => readText(doc, pid, base));
+  const [selection, setSelection] = useState<[number, number]>([0, 0]);
+  const [composing, setComposing] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  // The caret as positions in the shared text, so remote edits don't move it.
+  const caret = useRef<[Y.RelativePosition, Y.RelativePosition] | null>(null);
+
+  const remember = () => {
+    const el = area.current;
+    const node = textNode(doc, pid);
+    if (!el) return;
+    setSelection([el.selectionStart, el.selectionEnd]);
+    caret.current = node
+      ? [Y.createRelativePositionFromTypeIndex(node, el.selectionStart), Y.createRelativePositionFromTypeIndex(node, el.selectionEnd)]
+      : null;
+  };
+
+  useEffect(() => {
+    const map = doc.get(PAGE_TEXT);
+    const onChange = () => {
+      const next = readText(doc, pid, base);
+      const el = area.current;
+      setValue(next);
+      if (!el || !caret.current || document.activeElement !== el) return;
+      const [a, b] = caret.current.map((p) => Y.createAbsolutePositionFromRelativePosition(p, doc)?.index ?? 0);
+      requestAnimationFrame(() => el.setSelectionRange(a!, b!));
+    };
+    map.observeDeep(onChange);
+    return () => map.unobserveDeep(onChange);
+  }, [doc, pid, base]);
+
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.focus();
+    if (select) el.setSelectionRange(select[0], select[1]);
+    else if (!readOnly) el.setSelectionRange(el.value.length, el.value.length);
+    remember();
+    // Opening only: later changes keep the caret where the person put it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const onDown = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown, true);
+    };
+  }, [onClose]);
+
+  const startComment = () => {
+    const [from, to] = selection;
+    if (from === to) return;
+    // A thread anchors in the shared text (every pid has it from creation).
+    if (!textNode(doc, pid)) return setFailed('This text can’t take comments yet.');
+    remember();
+    setComposing('');
+  };
+
+  const submitComment = async () => {
+    const node = textNode(doc, pid);
+    const body = composing?.trim();
+    if (!node || !body) return;
+    const [from, to] = selection;
+    const anchor: PageTextAnchor = {
+      type: 'page-text',
+      pid,
+      quote: value.slice(from, to),
+      anchor: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(node, from)) as Record<string, unknown>,
+      head: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(node, to)) as Record<string, unknown>,
+    };
+    try {
+      await onComment(anchor, body);
+      setComposing(null);
+      setFailed(null);
+    } catch (e) {
+      setFailed((e as Error).message);
+    }
+  };
+
+  const rows = Math.max(1, value.split('\n').length);
+  return (
+    <div
+      ref={box}
+      role="dialog"
+      aria-label={readOnly ? 'Page text' : 'Edit page text'}
+      data-page-editor={pid}
+      className="absolute z-20 rounded border border-sky-600 bg-white p-1 shadow-lg dark:border-sky-400 dark:bg-neutral-900"
+      style={{ left: rect.x - 4, top: rect.y - 4, width: Math.max(rect.width, 260) + 8 }}
+    >
+      <textarea
+        ref={area}
+        value={value}
+        readOnly={readOnly}
+        rows={rows}
+        aria-label={readOnly ? 'Text (view only)' : 'Text'}
+        className="block w-full resize-none bg-transparent px-1 text-base text-neutral-900 outline-none dark:text-neutral-100"
+        onChange={(e) => {
+          const next = e.target.value;
+          setValue(next);
+          writeText(doc, pid, next, base);
+          remember();
+        }}
+        onSelect={remember}
+        onKeyUp={remember}
+        onMouseUp={remember}
+      />
+      {composing !== null ? (
+        <div className="mt-1 flex items-center gap-1 border-t border-neutral-200 pt-1 dark:border-neutral-700">
+          <input
+            autoFocus
+            value={composing}
+            onChange={(e) => setComposing(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submitComment();
+            }}
+            placeholder="Add a comment"
+            aria-label="Comment"
+            className="min-w-0 flex-1 rounded border border-neutral-400 bg-white px-2 py-0.5 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"
+          />
+          <button
+            type="button"
+            onClick={() => void submitComment()}
+            className="rounded bg-neutral-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200"
+          >
+            Post
+          </button>
+        </div>
+      ) : (
+        canComment &&
+        selection[0] !== selection[1] && (
+          <div className="mt-1 flex justify-end border-t border-neutral-200 pt-1 dark:border-neutral-700">
+            <button
+              type="button"
+              onClick={startComment}
+              className="rounded px-2.5 py-1 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            >
+              Comment
+            </button>
+          </div>
+        )
+      )}
+      {failed && (
+        <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+          {failed}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// ── Comments on page text ─────────────────────────────────────────
+
+type PageThread = ThreadDTO & { anchor: PageTextAnchor };
+
+function useThreads(versionId: string) {
+  const [all, setAll] = useState<PageThread[]>([]);
+  const refresh = useCallback(async () => {
+    const res = await api(`/api/versions/${versionId}/threads`).catch(() => null);
+    if (!res?.ok) return;
+    const body = (await res.json()) as ThreadsListResponse;
+    setAll(body.threads.filter((t): t is PageThread => t.anchor.type === 'page-text'));
+  }, [versionId]);
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), THREAD_POLL_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  const mutate = async (path: string, body?: unknown) => {
+    const res = await api(path, body === undefined ? { method: 'POST' } : jsonPost(body));
+    if (!res.ok) throw new Error(await refusalOf(res));
+    await refresh();
+  };
+  return {
+    all,
+    open: all.filter((t) => t.resolvedAt === null),
+    create: (anchor: PageTextAnchor, body: string) => mutate(`/api/versions/${versionId}/threads`, { anchor, body }),
+    reply: (threadId: string, body: string) => mutate(`/api/threads/${threadId}/comments`, { body }),
+    resolve: (threadId: string, resolved: boolean) => mutate(`/api/threads/${threadId}/${resolved ? 'resolve' : 'reopen'}`),
+  };
+}
+
+function jsonPost(body: unknown): RequestInit {
+  return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+async function refusalOf(res: Response): Promise<string> {
+  const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+  return body?.message ?? body?.error ?? `The request failed (${res.status}).`;
+}
+
+/** Where a thread's range is now, or null when its text is gone (orphaned). */
+function rangeOf(doc: Y.Doc, anchor: PageTextAnchor): [number, number] | null {
+  try {
+    const a = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(anchor.anchor), doc);
+    const b = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(anchor.head), doc);
+    if (!a || !b || a.type !== textNode(doc, anchor.pid) || b.index <= a.index) return null;
+    return [a.index, b.index];
+  } catch {
+    return null;
+  }
+}
+
+function PageComments({
+  doc,
+  threads,
+  viewer,
+  onShow,
+}: {
+  doc: Y.Doc;
+  threads: ReturnType<typeof useThreads>;
+  viewer: StoreViewer;
+  onShow: (pid: string, range: [number, number] | null) => void;
+}) {
+  const [filter, setFilter] = useState<'open' | 'resolved'>('open');
+  const [, rerender] = useState(0);
+  // A thread's range moves, or empties, as people type.
+  useEffect(() => {
+    const map = doc.get(PAGE_TEXT);
+    const bump = () => rerender((n) => n + 1);
+    map.observeDeep(bump);
+    return () => map.unobserveDeep(bump);
+  }, [doc]);
+  const shown = threads.all.filter((t) => (filter === 'open' ? t.resolvedAt === null : t.resolvedAt !== null));
+
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-center gap-1 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800" role="tablist" aria-label="Comment filter">
+        {(['open', 'resolved'] as const).map((f) => (
+          <button
+            key={f}
+            type="button"
+            role="tab"
+            aria-selected={filter === f}
+            onClick={() => setFilter(f)}
+            className={`rounded px-2.5 py-1 text-xs font-medium ${
+              filter === f
+                ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'
+                : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
+            }`}
+          >
+            {f === 'open' ? 'Open' : 'Resolved'}
+          </button>
+        ))}
+      </div>
+      <div className="space-y-3 p-3">
+        {shown.length === 0 && (
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">
+            {filter === 'open' ? 'No open comments. Click text, select some, then Comment.' : 'No resolved comments.'}
+          </p>
+        )}
+        {shown.map((t) => {
+          const range = rangeOf(doc, t.anchor);
+          return (
+            <ThreadItem
+              key={t.id}
+              thread={t}
+              orphaned={range === null}
+              mayResolve={viewer.isOwner || t.comments[0]?.authorId === viewer.id}
+              canReply={viewer.canComment}
+              onShow={() => onShow(t.anchor.pid, range)}
+              onReply={(body) => threads.reply(t.id, body)}
+              onResolve={() => threads.resolve(t.id, t.resolvedAt === null)}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ThreadItem(props: {
+  thread: PageThread;
+  orphaned: boolean;
+  mayResolve: boolean;
+  canReply: boolean;
+  onShow: () => void;
+  onReply: (body: string) => Promise<void>;
+  onResolve: () => Promise<void>;
+}) {
+  const { thread, orphaned } = props;
+  const [reply, setReply] = useState('');
+  const quote = thread.anchor.quote.length > 60 ? `${thread.anchor.quote.slice(0, 60)}…` : thread.anchor.quote;
+  return (
+    <div data-thread-id={thread.id} data-orphaned={orphaned || undefined} className="rounded border border-neutral-300 p-2 dark:border-neutral-700">
+      <button type="button" onClick={props.onShow} className="block w-full text-left text-xs text-neutral-700 hover:underline dark:text-neutral-300">
+        “{quote}”
+      </button>
+      {orphaned && thread.resolvedAt === null && (
+        <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300">Text removed. Resolve this thread when it no longer applies.</p>
+      )}
+      <ul className="mt-1 space-y-1">
+        {thread.comments.map((c: CommentDTO) => (
+          <li key={c.id} className="text-sm text-neutral-900 dark:text-neutral-100">
+            <span className="font-medium">{c.authorDisplayName}</span> {c.deletedAt ? <em className="text-neutral-600 dark:text-neutral-400">deleted</em> : c.body}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex items-center gap-1">
+        {props.canReply && thread.resolvedAt === null && (
+          <input
+            value={reply}
+            onChange={(e) => setReply(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && reply.trim()) void props.onReply(reply.trim()).then(() => setReply(''));
+            }}
+            placeholder="Reply"
+            aria-label="Reply"
+            className="min-w-0 flex-1 rounded border border-neutral-400 bg-white px-2 py-0.5 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"
+          />
+        )}
+        {props.mayResolve && (
+          <button
+            type="button"
+            onClick={() => void props.onResolve()}
+            className="rounded px-2 py-0.5 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
+          >
+            {thread.resolvedAt === null ? 'Resolve' : 'Reopen'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

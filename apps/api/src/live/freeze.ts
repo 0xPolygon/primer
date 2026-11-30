@@ -1,5 +1,9 @@
+import { eq } from 'drizzle-orm';
 import type { AuthUser } from '../app.ts';
+import { db } from '../db/client.ts';
+import { documents } from '../db/schema.ts';
 import { publishDocument } from '../lib/publish.ts';
+import { renderLivePage } from '../page/service.ts';
 import type { Storage } from '../storage/types.ts';
 import { exportMarkdown } from './export.ts';
 import { withLiveDoc } from './transform.ts';
@@ -8,9 +12,10 @@ export type FrozenVersion = { versionId: string; versionNumber: number };
 
 /**
  * Renders the live document as it is now and publishes it as a new immutable
- * version (the one publish path), which the existing share path serves.
- * Called only when a live document is shared; nothing here rebuilds live
- * state from an export.
+ * version (the one publish path), which the existing share path serves. A
+ * live HTML page is its base's stamped upload with the current text spliced
+ * in, escaped. Called only when a live document is shared; nothing here
+ * rebuilds live state from an export.
  */
 export async function freezeLiveDocument(
   storage: Storage,
@@ -18,14 +23,21 @@ export async function freezeLiveDocument(
   actor: AuthUser,
   versionNote = 'Frozen copy of the live document, made for sharing',
 ): Promise<FrozenVersion> {
-  const markdown = await withLiveDoc(documentId, async ({ pm }) => exportMarkdown(pm));
-  if (markdown.trim() === '') throw new FreezeError('The document is empty; there is nothing to share yet.');
+  const [doc] = await db.select({ format: documents.format }).from(documents).where(eq(documents.id, documentId));
+  const page = doc?.format === 'html';
+  let content: string;
+  if (page) {
+    content = await renderLivePage(storage, documentId);
+  } else {
+    content = await withLiveDoc(documentId, async ({ pm }) => exportMarkdown(pm));
+    if (content.trim() === '') throw new FreezeError('The document is empty; there is nothing to share yet.');
+  }
   const result = await publishDocument(storage, {
     actor,
     documentId,
-    content: new TextEncoder().encode(markdown),
-    filename: 'live.md',
-    format: 'markdown',
+    content: new TextEncoder().encode(content),
+    filename: page ? 'live.html' : 'live.md',
+    format: page ? 'html' : 'markdown',
     versionNote,
     liveExport: true,
   });

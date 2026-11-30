@@ -28,6 +28,8 @@ import { carryOpenThreads, loadCarryOrigins } from './threadCarry.ts';
 import { parseDocumentMode } from './documentMode.ts';
 import { deleteDoc, hubConfigured } from '../live/hub-client.ts';
 import { seedLiveDoc } from '../live/service.ts';
+import { loadPageSource, pageTextPids, writePageBase } from '../page/service.ts';
+import { stampOrRefuse, type PidInfo } from '../page/stamp.ts';
 import { logger } from '../logger.ts';
 
 export const MAX_VERSION_NOTE = 500;
@@ -48,8 +50,9 @@ export interface PublishInput {
   /** New documents only: the mode the caller asked for, unparsed
    *  (`parseDocumentMode`). Fixed at creation. */
   mode?: unknown;
-  /** A live document's frozen export (live/freeze.ts), the only version a
-   *  live document gains after its first: its threads stay on version 1. */
+  /** A live document's frozen export (live/freeze.ts). Besides these, a live
+   *  document gains later versions only as a live HTML page's new base
+   *  (page/service.ts); its threads stay on version 1 either way. */
   liveExport?: true;
 }
 
@@ -101,10 +104,14 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
   let title: string | undefined;
   let description: string | null = null;
   let mode: DocumentMode = 'immutable';
+  // Set when this publish is a live HTML page's base (new page, or a new
+  // upload of one): the previous base's pids, empty for a new page.
+  let pagePrevious: PidInfo[] | null = null;
   if (existingId === undefined) {
     const parsed = parseDocumentMode(input.mode, input.format, hubConfigured());
-    if (!parsed.ok) return refuse(400, 'bad_request', parsed.message, "Pass mode 'immutable', or publish Markdown.", 'validation_failed');
+    if (!parsed.ok) return refuse(400, 'bad_request', parsed.message, "Pass mode 'immutable'.", 'validation_failed');
     mode = parsed.mode;
+    if (mode === 'live' && input.format === 'html') pagePrevious = [];
     title = (input.title ?? '').trim();
     if (title.length === 0 || title.length > MAX_TITLE) {
       return refuse(400, 'bad_request', `Title must be 1–${MAX_TITLE} characters.`, 'Pass a non-empty title.', 'missing_title');
@@ -115,7 +122,13 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     }
   } else {
     const [doc] = await db
-      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt, mode: documents.mode })
+      .select({
+        uploaderId: documents.uploaderId,
+        visibility: documents.visibility,
+        deletedAt: documents.deletedAt,
+        mode: documents.mode,
+        format: documents.format,
+      })
       .from(documents)
       .where(eq(documents.id, existingId));
     const notFound = refuse(404, 'not_found', 'Document not found.', 'Check the document id, or create a new document.');
@@ -125,7 +138,14 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     if (!canEdit(eff)) {
       return refuse(403, 'forbidden', 'Only the document owner or an editor can add versions.', 'Ask the owner for editor access, or leave a comment instead.');
     }
-    if ((doc.mode === 'live') !== (input.liveExport === true)) {
+    const livePage = doc.mode === 'live' && doc.format === 'html';
+    if (livePage && !input.liveExport) {
+      // A new base for a live page: people's text stays on the elements it keeps.
+      if (input.format !== 'html') {
+        return refuse(409, 'bad_request', 'This is a live HTML page: its new versions are HTML pages.', 'Publish the page as HTML.', 'live_document');
+      }
+      pagePrevious = (await loadPageSource(storage, existingId))?.pids ?? [];
+    } else if ((doc.mode === 'live') !== (input.liveExport === true)) {
       return refuse(
         409,
         'bad_request',
@@ -141,7 +161,18 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     return refuse(400, 'bad_request', `versionNote must be ≤${MAX_VERSION_NOTE} chars.`, 'Shorten the version note.', 'invalid_body');
   }
 
-  const rendered = render(input.format, new TextDecoder('utf-8').decode(input.content));
+  let content = input.content;
+  let text = new TextDecoder('utf-8').decode(content);
+  if (pagePrevious !== null) {
+    // Stamped before sanitizing, so the skip rules see the page as uploaded
+    // (page/stamp.ts); the stamped upload is the version's original.
+    const reserved = existingId === undefined ? [] : await pageTextPids(existingId);
+    const stamped = stampOrRefuse(text, { previous: pagePrevious, reserved });
+    if (!stamped.ok) return refuse(400, 'bad_request', stamped.message, "Pass mode 'immutable', or simplify the page.", 'parse_failed');
+    text = stamped.html;
+    content = new TextEncoder().encode(text);
+  }
+  const rendered = render(input.format, text);
   if (!rendered.ok) return refuse(400, 'bad_request', rendered.message, 'Fix the content and publish again.', 'parse_failed');
 
   const documentId = existingId ?? uuidv7();
@@ -155,7 +186,8 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     for (const key of [storageKey, originalKey]) {
       try { await storage.delete(key); } catch {}
     }
-    if (mode === 'live') {
+    // Only a room this publish created; an existing page's room stays.
+    if (existingId === undefined && mode === 'live') {
       await deleteDoc(documentId).catch((e) => logger.warn({ err: e, documentId }, 'publish: live room cleanup failed'));
     }
   };
@@ -163,9 +195,13 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     // A new live document starts with the upload's body as its content,
     // written into its (empty) y/hub room as its creator before Primer
     // records the document; the upload itself is kept as version 1.
-    if (mode === 'live') await seedLiveDoc(documentId, actor, markdownBody(new TextDecoder('utf-8').decode(input.content)));
+    // A live page's text goes in the same way, per element. A hub that
+    // can't be written fails the publish.
+    const by = { source: actor.kind === 'agent' ? 'ai' : 'human', actorId: actor.id } as const;
+    if (pagePrevious !== null) await writePageBase(documentId, rendered.html, pagePrevious, by);
+    else if (mode === 'live') await seedLiveDoc(documentId, actor, markdownBody(text));
     await storage.put(storageKey, htmlBytes);
-    await storage.put(originalKey, input.content);
+    await storage.put(originalKey, content);
   } catch (e) {
     await cleanup();
     throw e;
@@ -185,6 +221,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
           description,
           uploaderId: actor.id,
           mode,
+          format: input.format,
           ...(actor.kind === 'agent' ? { visibility: 'private' as const } : {}),
         });
       } else {
@@ -207,8 +244,10 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
         versionNote,
         originalKey,
         sourceFormat: input.format,
+        liveExport: input.liveExport === true,
       });
-      if (existingId !== undefined && !input.liveExport) {
+      // A live document's threads stay on version 1.
+      if (existingId !== undefined && !input.liveExport && pagePrevious === null) {
         await carryOpenThreads(tx, storage, { documentId, versionId, html: rendered.html, origins });
       }
       emit({

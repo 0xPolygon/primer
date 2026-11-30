@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import type { ApiTokenScope, DocumentFormat } from '@polygonlabs/primer-api-types';
 import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
@@ -13,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 async function loadLiveDoc(
   documentId: string,
   user: AuthUser,
-): Promise<{ title: string; mode: string; role: EffectiveRole } | null> {
+): Promise<{ title: string; mode: string; format: DocumentFormat | null; role: EffectiveRole } | null> {
   if (!UUID.test(documentId)) return null;
   const [doc] = await db
     .select({
@@ -21,6 +21,7 @@ async function loadLiveDoc(
       uploaderId: documents.uploaderId,
       visibility: documents.visibility,
       mode: documents.mode,
+      format: documents.format,
       deletedAt: documents.deletedAt,
     })
     .from(documents)
@@ -29,7 +30,7 @@ async function loadLiveDoc(
   const visibility = doc.visibility as Visibility;
   const role = await loadEffectiveRole({ id: documentId, uploaderId: doc.uploaderId, visibility }, user);
   if (!canRead(visibility, role)) return null;
-  return { title: doc.title, mode: doc.mode, role };
+  return { title: doc.title, mode: doc.mode, format: doc.format, role };
 }
 
 /**
@@ -101,7 +102,7 @@ export function hubPermissions(access: LiveAccess, branch: LiveBranch = 'main'):
 }
 
 export type LiveFailure = { ok: false; code: 'not_found' | 'forbidden' | 'bad_request' | 'rate_limited'; message: string };
-export type LiveDocAccess = { ok: true; title: string };
+export type LiveDocAccess = { ok: true; title: string; format: DocumentFormat | null };
 
 /**
  * The caller's access to a live document for the MCP block tools: it must
@@ -118,5 +119,5 @@ export async function liveDocAccess(documentId: string, user: AuthUser, write: b
   if (write && !canEdit(doc.role)) {
     return { ok: false, code: 'forbidden', message: 'only the document owner or editor collaborators can edit it' };
   }
-  return { ok: true, title: doc.title };
+  return { ok: true, title: doc.title, format: doc.format };
 }
