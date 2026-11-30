@@ -337,9 +337,9 @@ export function ThreadCard({ versionId, thread, drifted, currentUserId, onHighli
         {thread.contextChanged ? (
           <span
             title="The quoted text is not in this version"
-            className="not-italic shrink-0 rounded bg-neutral-100 dark:bg-neutral-800 px-1 text-[10px] text-neutral-500 dark:text-neutral-400"
+            className="not-italic shrink-0 rounded bg-neutral-100 dark:bg-neutral-800 px-1 text-[11px] text-neutral-700 dark:text-neutral-300"
           >
-            Context changed
+            Not in this version
           </span>
         ) : (
           drifted && <span title="Could not place anchor" className="not-italic">📍?</span>
