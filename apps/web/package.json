@@ -17,6 +17,7 @@
     "@blocknote/core": "0.57.0",
     "@blocknote/react": "0.57.0",
     "@polygonlabs/primer-api-types": "workspace:^",
+    "@primer/blocks": "workspace:*",
     "@tanstack/react-query": "^5.100.6",
     "@tiptap/pm": "3.34.0",
     "@y/prosemirror": "2.0.0-15",

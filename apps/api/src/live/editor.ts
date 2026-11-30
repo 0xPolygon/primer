@@ -9,6 +9,7 @@ import {
   type PartialBlock,
 } from '@blocknote/core';
 import { CommentsExtension } from '@blocknote/core/comments';
+import { primerSchema } from '@primer/blocks';
 import { _prosemirrorJSONToBlocks, blockNoteTransformer } from '@blocknote/core/y';
 import { ynodeToPmnode } from '@y/prosemirror';
 import type * as Y from '@y/y';
@@ -48,6 +49,7 @@ function serverDocument(): Document {
 export function serverEditor(): Editor {
   serverDocument();
   editor ??= BlockNoteEditor.create({
+    schema: primerSchema,
     extensions: [CommentsExtension({ threadStore: {} as never, resolveUsers: async () => [] })],
   } as never) as Editor;
   return editor;
