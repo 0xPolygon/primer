@@ -9,6 +9,7 @@ import { markdownToHtml } from '../upload/markdown.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
 import { parseDocumentMode } from '../lib/documentMode.ts';
+import { stampOrRefuse } from '../page/stamp.ts';
 
 export function registerUploadRoute(
   app: Hono<{ Variables: AppVariables }>,
@@ -44,7 +45,7 @@ export function registerUploadRoute(
     const isMarkdown =
       lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
 
-    const modeResult = parseDocumentMode(form['mode'], isMarkdown ? 'markdown' : 'html');
+    const modeResult = parseDocumentMode(form['mode']);
     if (!modeResult.ok) {
       return c.json({ error: 'validation_failed', message: modeResult.message }, 400);
     }
@@ -72,7 +73,11 @@ export function registerUploadRoute(
       }
       preparedHtml = mdResult.html;
     } else {
-      preparedHtml = text;
+      // A live page's text elements are stamped before sanitizing, so the
+      // skip rules see the page as uploaded (stamp.ts).
+      const page = mode === 'live' ? stampOrRefuse(text) : { ok: true as const, html: text };
+      if (!page.ok) return c.json({ error: 'parse_failed', message: page.message }, 400);
+      preparedHtml = page.html;
     }
 
     // Primer authored the HTML for Markdown uploads, so the parent app owns
@@ -97,8 +102,10 @@ export function registerUploadRoute(
           description: validated.description,
           uploaderId: c.get('user').id,
           mode,
+          format: isMarkdown ? 'markdown' : 'html',
         });
-        // Live documents keep the upload as version 1, as immutable ones do.
+        // Live documents keep the upload as version 1, as immutable ones do;
+        // a live HTML page's version 1 is its stamped base (page/service.ts).
         // SEAM (chunk 2 integration): this is where a live document's content
         // is imported into its y/hub room (server-side, via the server editor
         // and `patchDoc`); no lane implements it yet.

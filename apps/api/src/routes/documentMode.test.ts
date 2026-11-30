@@ -50,7 +50,7 @@ describe('documents.mode', () => {
       html.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'a.html');
       html.append('title', 'Html');
       html.append('mode', 'live');
-      expect((await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: html })).status).toBe(400);
+      expect((await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: html })).status).toBe(200);
 
       const bad = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('draft') });
       expect(bad.status).toBe(400);

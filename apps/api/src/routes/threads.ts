@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { eq, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
-import { isTextRangeAnchor, isElementPathAnchor, isLiveRangeAnchor } from '@polygonlabs/primer-api-types';
+import { isTextRangeAnchor, isElementPathAnchor, isLiveRangeAnchor, isPageTextAnchor } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AppDeps } from '../app.ts';
 import { logger } from '../logger.ts';
 import type { CommentDTO, CreateThreadRequest, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
@@ -147,7 +147,7 @@ function validateBody(raw: unknown): { ok: true; body: string } | { ok: false } 
 }
 
 function validateAnchor(raw: unknown): boolean {
-  return isTextRangeAnchor(raw) || isElementPathAnchor(raw) || isLiveRangeAnchor(raw);
+  return isTextRangeAnchor(raw) || isElementPathAnchor(raw) || isLiveRangeAnchor(raw) || isPageTextAnchor(raw);
 }
 
 async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {

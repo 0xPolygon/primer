@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import type { DocumentFormat } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import { canEdit, canRead, effectiveRole, loadCollaboratorRole, type Visibility } from '../lib/permissions.ts';
@@ -6,7 +7,7 @@ import { canEdit, canRead, effectiveRole, loadCollaboratorRole, type Visibility 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type LiveFailure = { ok: false; code: 'not_found' | 'forbidden' | 'bad_request' | 'rate_limited'; message: string };
-export type LiveDocAccess = { ok: true; title: string };
+export type LiveDocAccess = { ok: true; title: string; format: DocumentFormat | null };
 
 /**
  * The caller's access to a live document: it must exist, be readable by the
@@ -26,6 +27,7 @@ export async function liveDocAccess(
       uploaderId: documents.uploaderId,
       visibility: documents.visibility,
       mode: documents.mode,
+      format: documents.format,
       deletedAt: documents.deletedAt,
     })
     .from(documents)
@@ -39,5 +41,5 @@ export async function liveDocAccess(
   if (write && !canEdit(role)) {
     return { ok: false, code: 'forbidden', message: 'only the document owner or editor collaborators can edit it' };
   }
-  return { ok: true, title: doc.title };
+  return { ok: true, title: doc.title, format: doc.format };
 }

@@ -12,7 +12,7 @@ import {
   primaryKey,
   index,
 } from 'drizzle-orm/pg-core';
-import type { DocumentMode, ThreadAnchor } from '@polygonlabs/primer-api-types';
+import type { DocumentFormat, DocumentMode, ThreadAnchor } from '@polygonlabs/primer-api-types';
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(),                                       // Okta sub (Phase 2) or "mock-user-1" (Phase 1)
@@ -31,6 +31,10 @@ export const documents = pgTable('documents', {
   // Fixed at creation. Documents that predate the column are immutable; new
   // documents are created live unless the caller asks for immutable.
   mode: text('mode').$type<DocumentMode>().notNull().default('immutable'),
+  // What a document was created from, fixed at creation: a live `html`
+  // document is a page whose text people edit in place (page/). Null on
+  // documents that predate the column (all immutable).
+  format: text('format').$type<DocumentFormat>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
 });

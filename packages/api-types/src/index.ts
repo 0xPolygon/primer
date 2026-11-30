@@ -65,8 +65,20 @@ export interface LiveRangeAnchor {
   head: LivePosition;
 }
 
+/** Anchor of a thread on the text of a live HTML page: the element's pid,
+ *  the quoted text, and start and end as Yjs relative positions in that pid's
+ *  text (the y/hub document's `pageText` map). Orphaned like a live range
+ *  when its text is gone. */
+export interface PageTextAnchor {
+  type: 'page-text';
+  pid: string;
+  quote: string;
+  anchor: LivePosition;
+  head: LivePosition;
+}
+
 /** Every anchor a thread can carry. */
-export type ThreadAnchor = AnchorData | LiveRangeAnchor;
+export type ThreadAnchor = AnchorData | LiveRangeAnchor | PageTextAnchor;
 
 // ───────────────────── Validation helpers ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts, along with the
@@ -110,6 +122,19 @@ export function isLiveRangeAnchor(v: unknown): v is LiveRangeAnchor {
   );
 }
 
+export function isPageTextAnchor(v: unknown): v is PageTextAnchor {
+  return (
+    isObject(v) &&
+    v.type === 'page-text' &&
+    isString(v.pid) &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(v.pid) &&
+    isString(v.quote) &&
+    v.quote.length > 0 &&
+    isObject(v.anchor) &&
+    isObject(v.head)
+  );
+}
+
 export function isElementPathAnchor(v: unknown): v is ElementPathAnchor {
   return (
     isObject(v) &&
@@ -146,6 +171,10 @@ export interface UploadErrorResponse {
 
 export type DocumentMode = 'live' | 'immutable';
 
+/** What a document was created from. A live `html` document is a page whose
+ *  text people edit in place. */
+export type DocumentFormat = 'markdown' | 'html';
+
 export interface DocumentSummary {
   id: string;
   title: string;
@@ -157,7 +186,18 @@ export interface DocumentSummary {
    *  browser by several people at once; `immutable` only gains uploaded
    *  versions. */
   mode: DocumentMode;
+  /** Null on documents created before formats were recorded (all immutable). */
+  format: DocumentFormat | null;
   createdAt: string;          // ISO timestamp
+}
+
+/** `GET /api/documents/:id/page`: a live HTML page's base. The page is served
+ *  by the version-content route of `versionId`; `texts` is each pid's stamped
+ *  text (people's current text lives in the live document). */
+export interface LivePageInfo {
+  documentId: string;
+  versionId: string;
+  texts: Record<string, string>;
 }
 
 export interface UserDTO {

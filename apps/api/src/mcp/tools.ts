@@ -8,11 +8,12 @@ import { documents, versions, threads, comments, users } from '../db/schema.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
-import { LIVE_TOOL_CONFIGS, LIVE_TOOL_HANDLERS, LIVE_TOOL_NAMES, LIVE_TOOL_SCOPES, liveToolsEnabled } from './liveTools.ts';
+import { LIVE_TOOL_CONFIGS, LIVE_TOOL_NAMES, LIVE_TOOL_SCOPES, liveToolHandlers, liveToolsEnabled } from './liveTools.ts';
 import { logger } from '../logger.ts';
 import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import { parseDocumentMode } from '../lib/documentMode.ts';
+import { stampOrRefuse } from '../page/stamp.ts';
 import {
   canRead, canEdit, effectiveRole, loadCollaboratorRole, type Visibility,
 } from '../lib/permissions.ts';
@@ -180,7 +181,7 @@ export function toolsForScopes(scopes: readonly ApiTokenScope[] | null): ToolNam
 
 export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandler> {
   return {
-    ...LIVE_TOOL_HANDLERS,
+    ...liveToolHandlers(deps),
     primer_whoami: async (_args, user) => ok(user),
 
     primer_resolve_url: async (args) => {
@@ -212,6 +213,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
           mode: documents.mode,
+          format: documents.format,
           createdAt: documents.createdAt,
           deletedAt: documents.deletedAt,
           uploaderDisplayName: users.displayName,
@@ -263,6 +265,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderDisplayName: doc.uploaderDisplayName,
           visibility: doc.visibility,
           mode: doc.mode,
+          format: doc.format,
           createdAt: doc.createdAt.toISOString(),
         },
         latestVersion: {
@@ -481,7 +484,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const description = typeof args.description === 'string' ? args.description.trim() || undefined : undefined;
       const content = typeof args.content === 'string' ? args.content : '';
       const format = args.format === 'markdown' ? 'markdown' : 'html';
-      const modeResult = parseDocumentMode(args.mode, format);
+      const modeResult = parseDocumentMode(args.mode);
 
       if (!title) return err('bad_request', 'title is required');
       if (!content) return err('bad_request', 'content is required');
@@ -501,7 +504,10 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         }
         preparedHtml = mdResult.html;
       } else {
-        preparedHtml = content;
+        // A live page is stamped before sanitizing, as routes/upload.ts does.
+        const page = mode === 'live' ? stampOrRefuse(content) : { ok: true as const, html: content };
+        if (!page.ok) return err('bad_request', page.message);
+        preparedHtml = page.html;
       }
 
       const transformed = transformHtml(preparedHtml);
@@ -525,6 +531,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
             description: description ?? null,
             uploaderId: user.id,
             mode,
+            format,
           });
           await tx.insert(versions).values({
             id: versionId,
@@ -689,6 +696,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
           mode: documents.mode,
+          format: documents.format,
           createdAt: documents.createdAt,
           uploaderDisplayName: users.displayName,
         })
@@ -709,6 +717,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
         mode: r.mode,
+        format: r.format,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -763,6 +772,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
           mode: documents.mode,
+          format: documents.format,
           createdAt: documents.createdAt,
           uploaderDisplayName: users.displayName,
         })
@@ -783,6 +793,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
         mode: r.mode,
+        format: r.format,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -1181,7 +1192,7 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
     inputSchema: { versionId: z.string().optional(), documentId: z.string().optional() },
   },
   primer_create_document: {
-    description: "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default for markdown; html is immutable for now) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards.",
+    description: "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default) is edited in the browser by several people at once (a live html document is a page whose text people and primer_set_page_text edit in place; buttons, links and form controls stay as written); 'immutable' only gains uploaded versions. The mode cannot change afterwards.",
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),
