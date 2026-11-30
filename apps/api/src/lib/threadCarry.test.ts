@@ -263,7 +263,8 @@ describe('selections across block boundaries', () => {
   it('carries a quote across blocks when a later publish only adds a newline between them', () => {
     const origin = bodyText('<p>First paragraph.</p><p>Second paragraph.</p>');
     const target = bodyText('<p>First paragraph.</p>\n<p>Second paragraph.</p>');
-    expect(placeTextRange({ type: 'text-range', selectorText: 'First paragraph.\n\nSecond paragraph.' }, origin, target)).not.toBeNull();
+    // No whitespace in the quote at the boundary: matching has to skip the real newline.
+    expect(placeTextRange({ type: 'text-range', selectorText: 'First paragraph.Second paragraph.' }, origin, target)).not.toBeNull();
   });
 
   it('never cuts a surrogate pair when carrying context', () => {
