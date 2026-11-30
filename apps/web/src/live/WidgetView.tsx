@@ -118,11 +118,18 @@ export function WidgetView(props: { blockId: string; props: WidgetBlockProps }) 
       {editing && (
         <input
           className="primer-widget-edit"
-          aria-label={`Edit label ${editing.textId}`}
+          aria-label="Chart label"
           autoFocus
           defaultValue={editing.text}
           maxLength={MAX_LABEL}
-          style={{ left: editing.rect.left, top: editing.rect.top, minWidth: Math.max(editing.rect.width, 120) }}
+          style={{
+            // Cover the label it edits, at about its size.
+            left: editing.rect.left - 4,
+            top: editing.rect.top - 2,
+            height: Math.max(editing.rect.height + 4, 28),
+            minWidth: Math.max(editing.rect.width + 16, 120),
+            fontSize: Math.min(Math.max(Math.round(editing.rect.height * 0.75), 13), 32),
+          }}
           onBlur={(e) => commit(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') commit(e.currentTarget.value);
