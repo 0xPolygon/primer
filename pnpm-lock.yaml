@@ -101,6 +101,18 @@ importers:
       '@types/uuid':
         specifier: ^11.0.0
         version: 11.0.0
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
+      '@y/protocols':
+        specifier: 1.0.6-rc.1
+        version: 1.0.6-rc.1(@y/y@14.0.0-rc.29)
+      '@y/websocket':
+        specifier: 4.0.0-rc.5
+        version: 4.0.0-rc.5(@y/y@14.0.0-rc.29)
+      '@y/y':
+        specifier: 14.0.0-rc.29
+        version: 14.0.0-rc.29
       drizzle-kit:
         specifier: ^0.31.10
         version: 0.31.10
@@ -122,6 +134,9 @@ importers:
       vitest:
         specifier: ^4.1.5
         version: 4.1.12(@types/node@25.9.1)(jsdom@29.1.1)(vite@8.3.5(@types/node@25.9.1)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.22.4))
+      ws:
+        specifier: ~8.20.1
+        version: 8.20.1
 
   apps/mcp:
     dependencies:
@@ -908,6 +923,9 @@ packages:
     resolution: {integrity: sha512-HVyk8nj2m+jcFRNazzqyVKiZezyhDKrGUA3jlEcg/nZ6Ms+qHwocba1Y/AaVaznJTAM9xpdFSh+ptbNrhOGvZA==}
     deprecated: This is a stub types definition. uuid provides its own type definitions, so you do not need this installed.
 
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
+
   '@vitejs/plugin-react@6.0.2':
     resolution: {integrity: sha512-DlSMqo4WhThw4vB8Mpn0Woe9J+Jfq1geJ61AKW0QEgLzGMNwtIMdxbDUzLxcun8W7NbJO0e2Jg/Nxm3cCSVzzg==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -949,6 +967,22 @@ packages:
 
   '@vitest/utils@4.1.12':
     resolution: {integrity: sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==}
+
+  '@y/protocols@1.0.6-rc.1':
+    resolution: {integrity: sha512-e/qs7hXcLk/SeNitxMXv2ymozyWFTULwbJEi7cAf/K/iXw9nGwGXHrR5TNluQ/bMwOX1cwuUT0hjEojkfH0gsA==}
+    engines: {node: '>=16.0.0', npm: '>=8.0.0'}
+    peerDependencies:
+      '@y/y': '*'
+
+  '@y/websocket@4.0.0-rc.5':
+    resolution: {integrity: sha512-qQ9CU8Vqe3r6glBcuNJni4hAzd6QjuuvK3mQwgJKDe6Jg/+CtkEgKDlGeo0Qact9Bq6Thxx6Sx86ILRG2e69Ng==}
+    engines: {node: '>=16.0.0', npm: '>=8.0.0'}
+    peerDependencies:
+      '@y/y': '*'
+
+  '@y/y@14.0.0-rc.29':
+    resolution: {integrity: sha512-A4W9Bnrfj7N7IgampoaMSygJlzShLkWZ2uqKjx92tsEqGnbjpfr7jFP1i3zQ37h3L1cXIeipr9QDneUrZHuDjA==}
+    engines: {node: '>=22.0.0', npm: '>=8.0.0'}
 
   accepts@2.0.0:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
@@ -1637,6 +1671,11 @@ packages:
 
   launder@1.7.2:
     resolution: {integrity: sha512-DLg3HPnHUfBi5/MxMLmJD12dmlMpFEC2HgMW6vkZ/9JR0RU00kXoRGvDxAvFmdO0o610OA77i4FgNTLucmhDVg==}
+
+  lib0@1.0.0-rc.37:
+    resolution: {integrity: sha512-t8Ukvvd1Y+rgOJV5vi4Y+BBg0HuVH2/ejBsVXsvKsAU0vawqzUuUGwLMjFwv9DHucTUBmoCHb3Kyv/xJ4lR0UQ==}
+    engines: {node: '>=22'}
+    hasBin: true
 
   lightningcss-android-arm64@1.32.0:
     resolution: {integrity: sha512-YK7/ClTt4kAK0vo6w3X+Pnm0D2cf2vPHbhOXdoNti1Ga0al1P4TBZhwjATvjNwLEBCnKvjJc2jQgHXH0NEwlAg==}
@@ -2507,6 +2546,18 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
+  ws@8.20.1:
+    resolution: {integrity: sha512-It4dO0K5v//JtTXuPkfEOaI3uUN87iYPnqo/ZzqCoG3g8uhA66QUMs/SrM0YK7/NAu+r4LMh/9dq2A7k+rHs+w==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
     engines: {node: '>=18'}
@@ -3215,6 +3266,10 @@ snapshots:
     dependencies:
       uuid: 14.0.0
 
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 25.9.1
+
   '@vitejs/plugin-react@6.0.2(vite@8.3.5(@types/node@25.9.1)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.22.4))':
     dependencies:
       '@rolldown/pluginutils': 1.0.1
@@ -3260,6 +3315,21 @@ snapshots:
       '@vitest/pretty-format': 4.1.12
       convert-source-map: 2.0.0
       tinyrainbow: 3.1.0
+
+  '@y/protocols@1.0.6-rc.1(@y/y@14.0.0-rc.29)':
+    dependencies:
+      '@y/y': 14.0.0-rc.29
+      lib0: 1.0.0-rc.37
+
+  '@y/websocket@4.0.0-rc.5(@y/y@14.0.0-rc.29)':
+    dependencies:
+      '@y/protocols': 1.0.6-rc.1(@y/y@14.0.0-rc.29)
+      '@y/y': 14.0.0-rc.29
+      lib0: 1.0.0-rc.37
+
+  '@y/y@14.0.0-rc.29':
+    dependencies:
+      lib0: 1.0.0-rc.37
 
   accepts@2.0.0:
     dependencies:
@@ -3880,6 +3950,8 @@ snapshots:
   launder@1.7.2:
     dependencies:
       dayjs: 1.11.23
+
+  lib0@1.0.0-rc.37: {}
 
   lightningcss-android-arm64@1.32.0:
     optional: true
@@ -4608,6 +4680,8 @@ snapshots:
       stackback: 0.0.2
 
   wrappy@1.0.2: {}
+
+  ws@8.20.1: {}
 
   xml-name-validator@5.0.0: {}
 

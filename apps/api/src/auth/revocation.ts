@@ -4,6 +4,7 @@ import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AuthUser } from '../app.ts';
 import type { UserResolver } from './resolver.ts';
 import { logger } from '../logger.ts';
+import { recheckAccess as recheckLiveDoc } from '../live/hub-client.ts';
 
 // Long-lived connections (live-sync sockets, event streams) authenticate once
 // and then stay open. Everything here keeps them honest: they can re-resolve
@@ -61,7 +62,6 @@ export type AccessMatch = { documentId: string } | { userId: string } | { creden
 export type AccessKey = { userId: string; credentialHash?: string; documentId?: string };
 
 const watchers = new Set<{ key: AccessKey; recheck: () => void }>();
-const matchers = new Set<(match: AccessMatch) => Promise<void>>();
 
 /** Registers one open connection (an event stream). `recheck` re-resolves its
  *  credentials and re-authorises it, closing it when either fails. */
@@ -69,13 +69,6 @@ export function watchAccess(key: AccessKey, recheck: () => void): () => void {
   const entry = { key, recheck };
   watchers.add(entry);
   return () => void watchers.delete(entry);
-}
-
-/** Registers a component that rechecks its own connections by match (the
- *  live-sync hub, which indexes its sockets itself). */
-export function onAccessRecheck(fn: (match: AccessMatch) => Promise<void>): () => void {
-  matchers.add(fn);
-  return () => void matchers.delete(fn);
 }
 
 function matches(key: AccessKey, match: AccessMatch): boolean {
@@ -93,11 +86,9 @@ function matches(key: AccessKey, match: AccessMatch): boolean {
  */
 export async function recheckAccess(match: AccessMatch): Promise<void> {
   for (const watcher of watchers) if (matches(watcher.key, match)) watcher.recheck();
-  try {
-    await Promise.all([...matchers].map((fn) => fn(match)));
-  } catch (err) {
-    logger.warn({ error: String(err) }, 'recheck after an access change failed');
-  }
+  // Live-document sockets live on y/hub, which rechecks by document. A user's
+  // or a token's revocation reaches them on their next connect.
+  if ('documentId' in match) await recheckLiveDoc(match.documentId);
 }
 
 /** What a connection was opened with: its user, how it authenticated and (for

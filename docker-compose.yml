@@ -1,9 +1,12 @@
-# LOCAL DEVELOPMENT ONLY.
+# LOCAL DEVELOPMENT AND SELF-HOSTING.
 # Production Primer runs on GKE against Cloud SQL; its DATABASE_URL comes from
 # Secret Manager. The defaults
 # below exist so `pnpm db:up` just works for a developer on their laptop.
 # Override POSTGRES_PASSWORD via an environment variable if you ever expose
 # this container outside localhost.
+#
+# Live documents add Redis and y/hub (`pnpm hub:up`). y/hub keeps its tables
+# in their own `yhub` database on this Postgres. See docs/self-host.md.
 services:
   postgres:
     image: postgres:17.9
@@ -13,7 +16,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-primer_local_dev}
       POSTGRES_DB: primer
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - primer-pg:/var/lib/postgresql/data
       - ./docker/init-db.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
@@ -23,5 +26,46 @@ services:
       timeout: 2s
       retries: 20
 
+  # y/hub's write path: updates live on Redis streams until the worker has
+  # persisted them, so nothing may be evicted and the log is persisted.
+  redis:
+    image: redis:7.4
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - primer-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  # Live-document sync, storage and history. Never published to browsers
+  # directly: they reach it same-origin under /hub/ (Vite proxy in dev,
+  # ingress in production), which forwards only the allowlisted routes.
+  yhub:
+    build: ./packages/yhub-auth
+    restart: unless-stopped
+    environment:
+      REDIS: redis://redis:6379
+      REDIS_PREFIX: yhub
+      POSTGRES: postgres://primer:${POSTGRES_PASSWORD:-primer_local_dev}@postgres:5432/yhub
+      # Where y/hub asks Primer for permissions: the API on the host in dev.
+      PRIMER_INTERNAL_URL: ${PRIMER_INTERNAL_URL:-http://host.docker.internal:3000}
+      PRIMER_INTERNAL_SECRET: ${PRIMER_INTERNAL_SECRET:-primer_local_internal_secret}
+      HUB_ORG: ${HUB_ORG:-primer}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${YHUB_PORT:-4400}:4400"
+    # The worker drains for up to SHUTDOWN_DRAIN_MS (15 s); docker's 10 s cuts it.
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   primer-pg:
+  primer-redis:
