@@ -37,6 +37,10 @@ const STANDARD_CSP = [
   "frame-ancestors 'self'",
   "base-uri 'self'",
   "object-src 'none'",
+  // The same sandbox as ArtifactIframe, applied by the browser to the
+  // document itself: opened top-level (full screen, a share link) the page
+  // still gets an opaque origin. Keep in step with ArtifactIframe.
+  'sandbox allow-scripts allow-forms allow-modals allow-downloads',
 ].join('; ');
 
 const RECORDS_CSP = [
@@ -52,6 +56,10 @@ const RECORDS_CSP = [
   "frame-ancestors 'self'",
   "base-uri 'none'",
   "object-src 'none'",
+  // The same sandbox as ArtifactIframe, applied by the browser to the
+  // document itself: opened top-level (full screen, a share link) the page
+  // still gets an opaque origin. Keep in step with ArtifactIframe.
+  'sandbox allow-scripts allow-forms allow-modals allow-downloads',
 ].join('; ');
 
 export function artifactCsp(policy: PagePolicy): string {
