@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   Anchor,
+  BridgeFeature,
   InboundProtocolMessage,
   OutboundProtocolMessage,
   Theme,
@@ -25,6 +26,12 @@ interface Props {
   /** Scale content down (to at most 0.5×) when the artifact is intrinsically
    * wider than the container. Enabled by the document route on mobile. */
   fitToWidth?: boolean;
+  /** Extra bridge features (a live page's `page-text`). Immutable documents pass none. */
+  features?: BridgeFeature[];
+  /** The iframe element, for hosts that draw over the page (the live page's text editor). */
+  frameRef?: (el: HTMLIFrameElement | null) => void;
+  /** The fit-to-width scale as it changes (1 unscaled), for hosts that draw over the page. */
+  onScale?: (scale: number) => void;
 }
 
 // SECURITY-CRITICAL: The sandbox value below is the primary defense against
@@ -41,8 +48,16 @@ interface Props {
 // Both tokens are scoped to the iframe's opaque origin: they do not grant
 // access to parent cookies, storage, or DOM and do not open the
 // fake-SSO-popup vector that the three forbidden tokens above would.
-export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender, fitToWidth }: Props) {
+export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender, fitToWidth, features, frameRef, onScale }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const featuresRef = useRef(features);
+  useEffect(() => { featuresRef.current = features; }, [features]);
+  const frameRefRef = useRef(frameRef);
+  useEffect(() => { frameRefRef.current = frameRef; }, [frameRef]);
+  const setFrame = useCallback((el: HTMLIFrameElement | null) => {
+    iframeRef.current = el;
+    frameRefRef.current?.(el);
+  }, []);
   const portRef = useRef<MessagePort | null>(null);
 
   // Latest-value refs so deferred handlers see current props, not the values
@@ -118,6 +133,7 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
           type: 'init',
           anchors: anchorsRef.current,
           theme: themeRef.current,
+          ...(featuresRef.current ? { features: featuresRef.current } : {}),
         } satisfies OutboundProtocolMessage,
         '*',
         [channel.port2],
@@ -168,6 +184,7 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
   const scale = fitToWidth ? computeFitScale(fit, containerWidth) : 1;
   const fitStyle = fitIframeStyle(scale, fit);
   const allowPanX = fitToWidth ? hasResidualOverflow(scale, fit, containerWidth) : false;
+  useEffect(() => onScale?.(scale), [onScale, scale]);
 
   return (
     <div
@@ -176,7 +193,7 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
       style={{ overflowX: allowPanX ? 'auto' : 'hidden', overflowY: 'hidden' }}
     >
       <iframe
-        ref={iframeRef}
+        ref={setFrame}
         src={src}
         sandbox="allow-scripts allow-forms allow-modals allow-downloads"
         title="Artifact"

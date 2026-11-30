@@ -88,7 +88,7 @@ export function FileDropZone({ file, onChange, maxBytes = TEN_MIB, disabled = fa
       <div
         role="button"
         tabIndex={disabled ? -1 : 0}
-        aria-label="Upload HTML or Markdown file"
+        aria-label="Upload an HTML, Markdown or text file"
         aria-invalid={error !== null}
         aria-describedby={error ? 'filedropzone-error' : undefined}
         onClick={openPicker}
@@ -109,9 +109,9 @@ export function FileDropZone({ file, onChange, maxBytes = TEN_MIB, disabled = fa
               <path d="M12 5v14M5 12l7-7 7 7" />
             </svg>
             <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-              {isDragging ? 'Drop to attach' : 'Drop an HTML or Markdown file here, or click to browse'}
+              {isDragging ? 'Drop to attach' : 'Drop an HTML, Markdown or text file here, or click to browse'}
             </p>
-            <p className="mt-1 text-xs text-neutral-500">.html / .md files up to {formatSize(maxBytes)}</p>
+            <p className="mt-1 text-xs text-neutral-500">.html, .md or .txt, up to {formatSize(maxBytes)}</p>
           </>
         ) : (
           <div className="flex w-full items-center gap-3 px-4">

@@ -45,6 +45,7 @@ async function fixture(opts: { publish?: boolean } = {}): Promise<Fixture> {
   const fd = new FormData();
   fd.append('file', new Blob(['<html><body><h1>External Deck</h1></body></html>'], { type: 'text/html' }), 'd.html');
   fd.append('title', 'External Deck');
+  fd.append('mode', 'immutable');
   const up = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
   const { documentId, versionId } = (await up.json()) as { documentId: string; versionId: string };
   const shareToken = generateShareToken();

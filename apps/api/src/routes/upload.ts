@@ -13,6 +13,7 @@ export function refusalResponse(
 ) {
   const { refusal } = result;
   const error = typeof refusal.details?.error === 'string' ? refusal.details.error : refusal.code;
+  if (result.status === 503) c.header('Retry-After', '5');
   return c.json({ error, message: refusal.message, refusal }, result.status);
 }
 

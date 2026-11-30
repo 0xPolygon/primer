@@ -1,9 +1,11 @@
 import { eq } from 'drizzle-orm';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import type { ApiTokenScope, DocumentFormat } from '@polygonlabs/primer-api-types';
 import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import { canEdit, canRead, loadEffectiveRole, type EffectiveRole, type Visibility } from '../lib/permissions.ts';
+import { logger } from '../logger.ts';
+import { noteLiveConnection } from './connections.ts';
 
 // Lowercase only (one y/hub room per document; see routes/live.ts).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -13,7 +15,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 async function loadLiveDoc(
   documentId: string,
   user: AuthUser,
-): Promise<{ title: string; mode: string; role: EffectiveRole } | null> {
+): Promise<{ title: string; mode: string; format: DocumentFormat | null; role: EffectiveRole } | null> {
   if (!UUID.test(documentId)) return null;
   const [doc] = await db
     .select({
@@ -21,6 +23,7 @@ async function loadLiveDoc(
       uploaderId: documents.uploaderId,
       visibility: documents.visibility,
       mode: documents.mode,
+      format: documents.format,
       deletedAt: documents.deletedAt,
     })
     .from(documents)
@@ -29,16 +32,21 @@ async function loadLiveDoc(
   const visibility = doc.visibility as Visibility;
   const role = await loadEffectiveRole({ id: documentId, uploaderId: doc.uploaderId, visibility }, user);
   if (!canRead(visibility, role)) return null;
-  return { title: doc.title, mode: doc.mode, role };
+  return { title: doc.title, mode: doc.mode, format: doc.format, role };
 }
 
 /**
- * What a caller may do on a live document's socket: `none` (also for every
- * immutable document, which has no live copy), `read` (readers, commenters,
- * responders, and every bearer credential: agents write through the MCP
- * tools, never the socket), or `write` (owner and editors).
+ * What a caller may do on a live document: `none`; `read` (every bearer
+ * credential: agents write through the MCP tools, never the socket); `suggest`
+ * (a signed-in reader, commenter or responder: may write the suggestion branch
+ * only, since commenting is open to everyone who can read); or `write` (owner
+ * and editors: main, and the suggestion branch to accept or reject there).
  */
-export type LiveAccess = 'none' | 'read' | 'write';
+export type LiveAccess = 'none' | 'read' | 'suggest' | 'write';
+
+/** The y/hub branches a browser may open. */
+export type LiveBranch = 'main' | 'suggestions';
+export const LIVE_BRANCHES: readonly LiveBranch[] = ['main', 'suggestions'];
 
 export async function liveAccess(
   user: AuthUser,
@@ -49,18 +57,34 @@ export async function liveAccess(
   if (scopes && !scopes.includes('documents:read')) return 'none';
   const doc = await loadLiveDoc(documentId, user);
   if (!doc || doc.mode !== 'live') return 'none';
-  return authMethod !== 'bearer' && canEdit(doc.role) ? 'write' : 'read';
+  if (authMethod === 'bearer') return 'read';
+  return canEdit(doc.role) ? 'write' : 'suggest';
 }
 
 /**
- * The y/hub document permission object for `access`
+ * The y/hub document permission object for `access` on `branch`
  * (permissions:document:v1). Every REST route is named: a browser reaches
  * only the socket and the history routes BlockNote's version sidebar reads,
  * and never patch, rollback, prune or delete, which stay Primer's.
  * Deterministic per input, as y/hub's recheck compares answers.
+ *
+ * Main is writable by owners and editors only. The suggestion branch is
+ * writable by everyone who may suggest (commenters included) and by editors,
+ * who accept a suggestion by applying it to main from their own editor; it
+ * has no named versions, but its changeset (who wrote what) is readable.
  */
-export function hubPermissions(access: LiveAccess): object | null {
+export function hubPermissions(access: LiveAccess, branch: LiveBranch = 'main'): object | null {
   if (access === 'none') return null;
+  if (branch === 'suggestions') {
+    const write = access === 'write' || access === 'suggest';
+    return {
+      type: 'permissions:document:v1',
+      ydoc: write ? '-ru-' : '-r--',
+      awareness: '-ru-',
+      history: { from: 0 },
+      endpoint: { ws: write ? '-ru-' : '-r--', ydoc: '-r--', changeset: '-r--' },
+    };
+  }
   const write = access === 'write';
   return {
     type: 'permissions:document:v1',
@@ -80,7 +104,7 @@ export function hubPermissions(access: LiveAccess): object | null {
 }
 
 export type LiveFailure = { ok: false; code: 'not_found' | 'forbidden' | 'bad_request' | 'rate_limited'; message: string };
-export type LiveDocAccess = { ok: true; title: string };
+export type LiveDocAccess = { ok: true; title: string; format: DocumentFormat | null };
 
 /**
  * The caller's access to a live document for the MCP block tools: it must
@@ -97,5 +121,8 @@ export async function liveDocAccess(documentId: string, user: AuthUser, write: b
   if (write && !canEdit(doc.role)) {
     return { ok: false, code: 'forbidden', message: 'only the document owner or editor collaborators can edit it' };
   }
-  return { ok: true, title: doc.title };
+  // Reading or writing it through these tools is being in it: an agent shows as
+  // working on it (connections.ts). A failed note never fails the call.
+  if (user.kind === 'agent') await noteLiveConnection(user.id, documentId, '').catch((err) => logger.warn({ err, documentId }, 'live: presence note failed'));
+  return { ok: true, title: doc.title, format: doc.format };
 }

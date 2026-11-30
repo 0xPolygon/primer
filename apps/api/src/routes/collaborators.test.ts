@@ -10,7 +10,8 @@ import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
 import type { Notifier, NotifyCommentArgs, NotifyCollaboratorAddedArgs } from '../notifications/notifier.ts';
-import type { Collaborator, CollaboratorsListResponse } from '@polygonlabs/primer-api-types';
+import type { Collaborator, CollaboratorsListResponse, DocumentPeopleResponse, LibraryResponse } from '@polygonlabs/primer-api-types';
+import { noteLiveConnection } from '../live/connections.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
 import { watchAccess } from '../auth/revocation.ts';
@@ -49,6 +50,37 @@ async function withMultiUserApp<T>(
     await rm(root, { recursive: true, force: true });
   }
 }
+
+describe('GET /api/documents/:docId/people', () => {
+  it('any reader sees who has access by name; a stranger gets 404; the library shows who is in a live doc', async () => {
+    await withMultiUserApp(async (app) => {
+      const upload = await uploadFixture(app);
+      await db.update(documents).set({ visibility: 'private', mode: 'live' }).where(eq(documents.id, upload.documentId));
+      await db.insert(documentCollaborators).values({ id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2', role: 'commenter', grantedBy: 'mock-user-1' });
+
+      const res = await app.request(`/api/documents/${upload.documentId}/people`, { headers: asUser('mock-user-2') });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as DocumentPeopleResponse;
+      expect(body).toEqual({
+        visibility: 'private',
+        people: [
+          { id: 'mock-user-1', name: expect.any(String), kind: 'person', role: 'owner' },
+          { id: 'mock-user-2', name: 'User Two', kind: 'person', role: 'commenter' },
+        ],
+      });
+      expect(JSON.stringify(body)).not.toContain('@');
+      expect((await app.request(`/api/documents/${upload.documentId}/people`, { headers: asUser('mock-user-3') })).status).toBe(404);
+
+      // User Two has it open now: the owner's library says so, and never lists the owner.
+      await noteLiveConnection('mock-user-2', upload.documentId, '');
+      await noteLiveConnection('mock-user-1', upload.documentId, '');
+      const lib = (await (await app.request('/api/library', { headers: asUser('mock-user-1') })).json()) as LibraryResponse;
+      const doc = lib.documents.find((d) => d.id === upload.documentId)!;
+      expect(doc.mode).toBe('live');
+      expect(doc.present).toEqual([{ id: 'mock-user-2', name: 'User Two', kind: 'person' }]);
+    });
+  });
+});
 
 describe('GET /api/documents/:docId/collaborators', () => {
   it('owner: returns empty list initially', async () => {

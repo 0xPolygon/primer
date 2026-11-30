@@ -66,35 +66,9 @@ import {
   type PillPosition,
 } from '../lib/computePillPosition.ts';
 import { useLibraryQuery } from '../queries/library.ts';
-import { useSendEvents } from '../queries/events.ts';
-import { browserEventSourceFactory, createEventsFeed } from '../lib/eventsFeed.ts';
-import {
-  createGrantStore,
-  decideSubmission,
-  summarizeEnvelope,
-  type GrantEnvelope,
-  type GrantScope,
-} from '../lib/eventsGrant.ts';
-import { EventsGrantPrompt } from '../components/EventsGrantPrompt.tsx';
-import { api } from '../lib/fetch.ts';
+import { useArtifactEvents } from '../lib/useArtifactEvents.tsx';
 import { ApiError } from '../lib/apiError.ts';
 
-// First-submission grants (issue #78, security requirement 6): per
-// (viewer, document, artifact content version), fronted by an in-memory map
-// so a blocked localStorage degrades to per-page-load grants (more
-// prompting, never less). Module-scoped so grants survive route remounts.
-const eventsGrantStore = createGrantStore(
-  typeof window !== 'undefined' ? window.localStorage : null,
-);
-
-interface PendingGrant {
-  /** The held submission — forwarded verbatim on Allow, never anything else. */
-  events: EventInput[];
-  envelope: GrantEnvelope;
-  /** Captured at hold time so an Allow can never bind the grant to a
-   *  version the viewer navigated to while the prompt was open. */
-  scope: GrantScope;
-}
 import { DocDetailFolderControl } from '../components/DocDetailFolderControl.tsx';
 import { relativeTime } from '../lib/relativeTime.ts';
 
@@ -248,7 +222,7 @@ function DocumentPageInner() {
   const anchorsForCompanion = useMemo(
     () =>
       threads
-        .filter((t) => hasAnyComments(t) && !t.contextChanged && t.anchor.type !== 'live-range')
+        .filter((t) => hasAnyComments(t) && !t.contextChanged && t.anchor.type !== 'live-range' && t.anchor.type !== 'page-text')
         .map((t) => ({ id: t.id, data: t.anchor })),
     [threads]
   );
@@ -305,45 +279,27 @@ function DocumentPageInner() {
     composerDirtyRef.current = dirty;
   }, []);
 
-  // Every artifact-audience event row relayed so far for this document.
-  // A new iframe mount (version switch, remount) starts with fresh artifact
-  // state, so registerSender re-plays the accumulated rows as its "initial
-  // batch on load" — batch grouping carries no semantics, so one big batch
-  // and the original dispatch sequence produce identical artifact state.
-  const relayedEventsRef = useRef<EventRowDTO[]>([]);
-  const sendEventsMutation = useSendEvents(docId ?? '');
 
-  // First-submission grant prompt state. The ref is the authoritative
-  // "prompt open" flag for the message handler — two submissions arriving
-  // in the same render window must both see the hold, which React state
-  // alone (stale in the closure until re-render) cannot guarantee.
-  const [pendingGrant, setPendingGrant] = useState<PendingGrant | null>(null);
-  const pendingGrantRef = useRef<PendingGrant | null>(null);
-
-  const ackSubmitResult = useCallback(
-    (result: { ok: boolean; rows?: EventRowDTO[]; error?: string }) => {
-      senderRef.current?.({ type: 'submit_result', ...result });
+  // Document events: the read relay into the page and its consent-gated
+  // submissions (lib/useArtifactEvents.tsx). version.published goes to the
+  // version follower.
+  const followerRef = useRef<ReturnType<typeof createVersionFollower> | null>(null);
+  const artifactEvents = useArtifactEvents({
+    docId,
+    documentTitle: docQuery.data?.document.title ?? '',
+    userId: me.data?.id,
+    // Unknown until the document detail loads; then the server's write bar
+    // (owner, editor, responder) decides up front.
+    mayWrite: docQuery.data ? canSubmitEventsDoc(docQuery.data.myRole) : undefined,
+    senderRef,
+    onDocChange: (row) => (row.type === 'version.published' ? followerRef.current?.onVersionPublished() : onDocChangeRef.current(row)),
+    // A version.published that landed before the stream was up never came through it.
+    onResync: () => {
+      onResyncRef.current();
+      followerRef.current?.onVersionPublished();
     },
-    [],
-  );
-
-  /** The actual authed POST + ack — runs only AFTER every consent layer
-   *  (companion in-dispatch gate, protocol validation, first-submission
-   *  grant) has passed. */
-  const postSubmission = useCallback(
-    (events: EventInput[]) => {
-      sendEventsMutation
-        .mutateAsync(events)
-        .then((resp) => {
-          ackSubmitResult({ ok: true, rows: resp.events });
-        })
-        .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : 'submit failed';
-          ackSubmitResult({ ok: false, error: message });
-        });
-    },
-    [sendEventsMutation, ackSubmitResult],
-  );
+  });
+  const { replay: replayEvents, dropHeld, submit: submitEvents } = artifactEvents;
 
   const registerSender = useCallback(
     (s: ((m: OutboundProtocolMessage) => void) | null) => {
@@ -351,52 +307,23 @@ function DocumentPageInner() {
       if (s) {
         s({ type: 'update_anchors', anchors: anchorsForCompanion });
         s({ type: 'request_anchor_positions' });
-        if (relayedEventsRef.current.length > 0) {
-          s({ type: 'events', events: relayedEventsRef.current });
-        }
+        replayEvents(s);
       }
     },
-    [anchorsForCompanion]
+    [anchorsForCompanion, replayEvents]
   );
 
-  // Document-events read relay (issue #78): hydrate the visible list, hold
-  // an SSE subscription, and forward `artifact`-audience rows verbatim into
-  // the iframe in coalesced batches. Delivery mechanics (reconnect resume
-  // via Last-Event-ID, overlap re-fetch on visibility regain) live in
-  // createEventsFeed and are invisible to the artifact.
   useEffect(() => {
     if (!docId) return;
-    relayedEventsRef.current = [];
     const follower = createVersionFollower({
       refreshVersions: () => queryClient.refetchQueries({ queryKey: ['versions', docId], exact: true }),
       readState: () => followStateRef.current(),
       // A new navigation re-latches the newest version (lib/viewedVersion.ts).
       navigateToLatest: (id) => navigateRef.current(`/d/${id}`, { replace: true }),
     });
-    const feed = createEventsFeed({
-      documentId: docId,
-      onBatch: (rows) => {
-        relayedEventsRef.current = relayedEventsRef.current.concat(rows);
-        senderRef.current?.({ type: 'events', events: rows });
-      },
-      onDocChange: (row) =>
-        row.type === 'version.published' ? follower.onVersionPublished() : onDocChangeRef.current(row),
-      // A version.published that landed before the stream was up never came through it.
-      onResync: () => {
-        onResyncRef.current();
-        follower.onVersionPublished();
-      },
-      fetchImpl: (url) => api(url),
-      eventSourceFactory: browserEventSourceFactory,
-    });
-    void feed.start();
-    const onVisibility = () => {
-      if (!window.document.hidden) void feed.refresh();
-    };
-    window.document.addEventListener('visibilitychange', onVisibility);
+    followerRef.current = follower;
     return () => {
-      window.document.removeEventListener('visibilitychange', onVisibility);
-      feed.stop();
+      followerRef.current = null;
       follower.dispose();
     };
   }, [docId, queryClient]);
@@ -404,12 +331,10 @@ function DocumentPageInner() {
   useEffect(() => {
     setPositionsByAnchorId(new Map());
     setFocusedThreadId(null);
-    // A version switch remounts the iframe; a submission held for the OLD
-    // artifact instance can no longer be acked or meaningfully granted —
-    // drop it (never carry a held submission across artifact versions).
-    pendingGrantRef.current = null;
-    setPendingGrant(null);
-  }, [currentVersionId]);
+    // A version switch remounts the iframe: drop a submission held for the
+    // old artifact instance.
+    dropHeld();
+  }, [currentVersionId, dropHeld]);
 
   useEffect(() => {
     const s = senderRef.current;
@@ -468,53 +393,7 @@ function DocumentPageInner() {
         // and asks the viewer; grant forwards the held submission, deny
         // answers with an error ack.
         case 'submit_events': {
-          // Stamp write-time provenance (the version being viewed) on events
-          // that didn't declare their own — the artifact has no version
-          // awareness by design (a companion version hook is a v1 non-goal).
-          const stamped = msg.events.map((e) =>
-            e.versionId !== undefined || !currentVersionId
-              ? e
-              : { ...e, versionId: currentVersionId },
-          );
-          const scope: GrantScope = {
-            userId: me.data?.id ?? '',
-            documentId: docId ?? '',
-            versionId: currentVersionId,
-          };
-          const decision = decideSubmission({
-            events: stamped,
-            granted: eventsGrantStore.load(scope),
-            promptOpen: pendingGrantRef.current !== null,
-            // Unknown until the document detail loads; then the server's
-            // write bar (owner, editor, responder) decides up front.
-            mayWrite: docQuery.data ? canSubmitEventsDoc(docQuery.data.myRole) : undefined,
-          });
-          if (decision === 'refuse_role') {
-            // The viewer can see this page but their role does not let it
-            // submit in their name: say so instead of prompting for consent
-            // that would end in a bare "forbidden".
-            ackSubmitResult({
-              ok: false,
-              error: "forbidden: You can view this document but can't respond to it.",
-            });
-          } else if (decision === 'refuse_pending') {
-            // Exactly one submission may be held per prompt: nothing
-            // queue-jumps or piggybacks on the viewer's grant click.
-            ackSubmitResult({
-              ok: false,
-              error: 'grant_pending: a submission is already awaiting the viewer’s decision',
-            });
-          } else if (decision === 'prompt') {
-            const held: PendingGrant = {
-              events: stamped,
-              envelope: summarizeEnvelope(stamped),
-              scope,
-            };
-            pendingGrantRef.current = held;
-            setPendingGrant(held);
-          } else {
-            postSubmission(stamped);
-          }
+          submitEvents(msg.events, currentVersionId);
           break;
         }
         case 'companion_log': {
@@ -541,7 +420,7 @@ function DocumentPageInner() {
           break;
       }
     },
-    [noNewComments, currentVersionId, docId, me.data?.id, docQuery.data, ackSubmitResult, postSubmission]
+    [noNewComments, currentVersionId, submitEvents]
   );
 
   function openFullScreen() {
@@ -1087,30 +966,7 @@ function DocumentPageInner() {
           </button>
         </div>
       )}
-      {pendingGrant && (
-        <EventsGrantPrompt
-          envelope={pendingGrant.envelope}
-          documentTitle={document.title}
-          onAllow={() => {
-            const held = pendingGrantRef.current;
-            pendingGrantRef.current = null;
-            setPendingGrant(null);
-            if (!held) return;
-            // Record the DISCLOSED tier, then forward exactly the held
-            // submission — never anything that arrived since.
-            eventsGrantStore.save(held.scope, held.envelope.required);
-            postSubmission(held.events);
-          }}
-          onDeny={() => {
-            pendingGrantRef.current = null;
-            setPendingGrant(null);
-            ackSubmitResult({
-              ok: false,
-              error: 'grant_denied: the viewer declined to let this artifact submit events as them',
-            });
-          }}
-        />
-      )}
+      {artifactEvents.prompt}
       <AddVersionModal
         open={showAddVersion}
         preselectedDocId={docId}

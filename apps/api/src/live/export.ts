@@ -1,21 +1,36 @@
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { blocksToHtml, blocksToMarkdownText, pmToBlocks } from './editor.ts';
 
-/** The document as Markdown. */
-export async function exportMarkdown(pm: PmNode): Promise<string> {
-  return (await blocksToMarkdownText(pmToBlocks(pm))).trimEnd() + '\n';
+type Section = { title: string; pm: PmNode };
+
+/**
+ * The document as Markdown. A document with several tabs reads as its tabs
+ * one after another: the first as it is, each later tab after a rule and its
+ * title as a heading.
+ */
+export async function exportMarkdown(pm: PmNode | Section[]): Promise<string> {
+  const sections = Array.isArray(pm) ? pm : [{ title: '', pm }];
+  const parts: string[] = [];
+  for (const [i, section] of sections.entries()) {
+    const body = (await blocksToMarkdownText(pmToBlocks(section.pm))).trimEnd();
+    parts.push(i === 0 ? body : `---\n\n# ${section.title || 'Untitled tab'}\n\n${body}`);
+  }
+  return parts.join('\n\n').trimEnd() + '\n';
 }
 
-/** The document's text, one paragraph per block: what search indexes. */
-export function exportText(pm: PmNode): string {
+/** The document's text (every tab), one paragraph per block: what search indexes. */
+export function exportText(pm: PmNode | Section[]): string {
   const lines: string[] = [];
-  pm.descendants((node) => {
-    if (node.type.name === 'blockContainer') {
-      const text = node.firstChild?.textContent ?? '';
-      if (text !== '') lines.push(text);
-    }
-    return true;
-  });
+  for (const section of Array.isArray(pm) ? pm : [{ title: '', pm }]) {
+    if (section.title) lines.push(section.title);
+    section.pm.descendants((node) => {
+      if (node.type.name === 'blockContainer') {
+        const text = node.firstChild?.textContent ?? '';
+        if (text !== '') lines.push(text);
+      }
+      return true;
+    });
+  }
   return lines.join('\n\n');
 }
 

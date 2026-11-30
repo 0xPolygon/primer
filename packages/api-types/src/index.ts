@@ -58,14 +58,29 @@ export type LivePosition = Record<string, unknown>;
  *  resolved. */
 export interface LiveRangeAnchor {
   type: 'live-range';
+  /** The document tab the range is in; absent for the first tab. */
+  tab?: string;
+  quote: string;
+  anchor: LivePosition;
+  head: LivePosition;
+}
+
+/** Anchor of a thread on the text of a live HTML page: the element's pid,
+ *  the quoted text, and start and end as Yjs relative positions in that pid's
+ *  text (the y/hub document's `pageText` map). Orphaned like a live range
+ *  when its text is gone. */
+export interface PageTextAnchor {
+  type: 'page-text';
+  pid: string;
   quote: string;
   anchor: LivePosition;
   head: LivePosition;
 }
 
 /** Every anchor a thread can carry: text ranges and picked elements on an
- *  immutable version, live ranges on a live document. */
-export type AnchorData = TextRangeAnchor | ElementPathAnchor | LiveRangeAnchor;
+ *  immutable version, live ranges on a live document, page text on a live
+ *  HTML page. */
+export type AnchorData = TextRangeAnchor | ElementPathAnchor | LiveRangeAnchor | PageTextAnchor;
 
 // ───────────────────── Validation helpers ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts, along with the
@@ -102,6 +117,20 @@ export function isLiveRangeAnchor(v: unknown): v is LiveRangeAnchor {
   return (
     isObject(v) &&
     v.type === 'live-range' &&
+    (v.tab === undefined || (isString(v.tab) && /^[\w-]{1,64}$/.test(v.tab))) &&
+    isString(v.quote) &&
+    v.quote.length > 0 &&
+    isObject(v.anchor) &&
+    isObject(v.head)
+  );
+}
+
+export function isPageTextAnchor(v: unknown): v is PageTextAnchor {
+  return (
+    isObject(v) &&
+    v.type === 'page-text' &&
+    isString(v.pid) &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(v.pid) &&
     isString(v.quote) &&
     v.quote.length > 0 &&
     isObject(v.anchor) &&
@@ -120,7 +149,7 @@ export function isElementPathAnchor(v: unknown): v is ElementPathAnchor {
 
 /** The one validator for an untrusted thread anchor. */
 export function isAnchorData(v: unknown): v is AnchorData {
-  return isTextRangeAnchor(v) || isElementPathAnchor(v) || isLiveRangeAnchor(v);
+  return isTextRangeAnchor(v) || isElementPathAnchor(v) || isLiveRangeAnchor(v) || isPageTextAnchor(v);
 }
 
 // ───────────────────── REST API DTOs ─────────────────────
@@ -150,6 +179,10 @@ export interface UploadErrorResponse {
 
 export type DocumentMode = 'live' | 'immutable';
 
+/** What a document was created from (its first version's format). A live
+ *  `html` document is a page whose text people edit in place. */
+export type DocumentFormat = PublishFormat;
+
 export interface DocumentSummary {
   id: string;
   title: string;
@@ -161,7 +194,22 @@ export interface DocumentSummary {
    *  browser by several people at once; `immutable` only gains uploaded
    *  versions. */
   mode: DocumentMode;
+  /** Null on documents created before formats were recorded (all immutable). */
+  format: DocumentFormat | null;
   createdAt: string;          // ISO timestamp
+}
+
+/** `GET /api/documents/:id/page`: a live HTML page's base. The page is served
+ *  by the version-content route of `versionId` (its latest upload); its
+ *  threads live on `threadVersionId` (version 1); `texts` is each pid's
+ *  stamped text (people's current text lives in the live document). */
+export interface LivePageInfo {
+  documentId: string;
+  versionId: string;
+  /** The base's version number: a later base always has a higher one. */
+  versionNumber: number;
+  threadVersionId: string;
+  texts: Record<string, string>;
 }
 
 export interface UserDTO {
@@ -346,6 +394,8 @@ export type RefusalCode =
   | 'forbidden'
   | 'not_found'
   | 'bad_request'
+  /** The document is busy with other uploads: retry shortly. */
+  | 'busy'
   /** Collaborators: no user has that email. */
   | 'user_not_found'
   /** Collaborators: the user already collaborates on the document. */
@@ -602,6 +652,29 @@ export interface LibraryDocument {
   lastActivityAt: string;
   createdAt: string;
   folderId: string | null;
+  mode: DocumentMode;
+  /** People and agents in the document now (a live document's open editors and working agents), the caller excluded. */
+  present: PresentActor[];
+}
+
+/** Someone in a live document now: a person with it open, or an agent reading or writing it. */
+export interface PresentActor {
+  id: string;
+  /** As Primer names actors everywhere (an agent as "<name> (via <person>)"). */
+  name: string;
+  kind: 'person' | 'agent';
+}
+
+/** `POST /api/documents/:docId/presence`: the caller's heartbeat, answered with who else is in the document. */
+export interface PresenceResponse {
+  present: PresentActor[];
+}
+
+/** `GET /api/documents/:docId/people`: who has access, for anyone who can read the document. Names only. */
+export interface DocumentPeopleResponse {
+  /** `org`: everyone in the organisation can open it too, besides the people listed. */
+  visibility: 'org' | 'private';
+  people: { id: string; name: string; kind: 'person' | 'agent'; role: 'owner' | CollaboratorRole }[];
 }
 
 export interface LibraryResponse {

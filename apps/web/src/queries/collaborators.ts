@@ -54,6 +54,7 @@ export function useAddCollaborator(docId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['collaborators', docId] });
+      qc.invalidateQueries({ queryKey: ['document-people', docId] });
     },
   });
 }
@@ -75,6 +76,7 @@ export function useUpdateCollaboratorRole(docId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['collaborators', docId] });
+      qc.invalidateQueries({ queryKey: ['document-people', docId] });
     },
   });
 }
@@ -90,6 +92,7 @@ export function useRemoveCollaborator(docId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['collaborators', docId] });
+      qc.invalidateQueries({ queryKey: ['document-people', docId] });
     },
   });
 }
@@ -112,6 +115,7 @@ export function useSetVisibility(docId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['document', docId] });
       qc.invalidateQueries({ queryKey: ['collaborators', docId] });
+      qc.invalidateQueries({ queryKey: ['document-people', docId] });
       qc.invalidateQueries({ queryKey: ['library'] });
     },
   });

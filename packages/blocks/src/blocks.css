@@ -1,0 +1,107 @@
+@import "@blocknote/math-block/style.css";
+/* Primer's blocks in the live editor. Colours come from the editor theme's --pe-* tokens (light and dark). */
+.primer-callout {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--pe-border-strong, #d4d4d4);
+  border-left-width: 4px;
+  border-radius: 6px;
+  background: var(--pe-hover, #f5f5f5);
+  color: var(--pe-text, #171717);
+}
+.primer-callout[data-primer-callout='info'] { border-left-color: #1d4ed8; }
+.primer-callout[data-primer-callout='warning'] { border-left-color: #b45309; }
+.primer-callout[data-primer-callout='success'] { border-left-color: #047857; }
+.primer-callout[data-primer-callout='note'] { border-left-color: #6d28d9; }
+html.dark .primer-callout[data-primer-callout='info'] { border-left-color: #60a5fa; }
+html.dark .primer-callout[data-primer-callout='warning'] { border-left-color: #fbbf24; }
+html.dark .primer-callout[data-primer-callout='success'] { border-left-color: #34d399; }
+html.dark .primer-callout[data-primer-callout='note'] { border-left-color: #a78bfa; }
+.primer-callout-icon select,
+.primer-callout-label {
+  min-height: 24px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pe-text, #171717);
+  background: transparent;
+  border: none;
+}
+.primer-callout-body { flex: 1; min-width: 0; }
+.primer-columns { width: 100%; max-width: 1100px; margin-inline: auto; }
+.primer-columns-row { display: flex; gap: 16px; align-items: flex-start; }
+.primer-column { flex: 1 1 0; min-width: 0; }
+.primer-columns-add,
+.primer-embed-change,
+.primer-embed-form button {
+  font-size: 12px;
+  border: 1px solid var(--pe-border-strong, #d4d4d4);
+  border-radius: 4px;
+  min-height: 24px;
+  padding: 2px 8px;
+  background: transparent;
+  color: var(--pe-text, #171717);
+  cursor: pointer;
+}
+.primer-columns-add:hover,
+.primer-embed-change:hover,
+.primer-embed-form button:not(:disabled):hover { background: var(--pe-hover, #f5f5f5); }
+:is(.primer-columns-add, .primer-embed-change, .primer-embed-form button, .primer-embed-form input, .primer-callout-icon select):focus-visible {
+  outline: 2px solid var(--pe-ring, rgb(109 40 217 / 0.4));
+  outline-offset: 1px;
+}
+/* Edit controls stay out of the reading view until the block is pointed at or focused
+   (always shown where there is no hover, e.g. touch). */
+@media (hover: hover) {
+  :is(.primer-columns, .primer-embed, .primer-pdf) :is(.primer-columns-add, .primer-embed-change) { opacity: 0; transition: opacity 120ms; }
+  :is(.primer-columns, .primer-embed, .primer-pdf):is(:hover, :focus-within) :is(.primer-columns-add, .primer-embed-change) { opacity: 1; }
+}
+.primer-embed-form button:disabled { opacity: 0.6; cursor: default; }
+.primer-embed,
+.primer-pdf { width: 100%; max-width: 1100px; margin-inline: auto; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.primer-embed-frame { width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--pe-border, #e5e5e5); border-radius: 6px; }
+.primer-embed-link { color: var(--pe-accent-text, #5b21b6); text-decoration: underline; word-break: break-all; }
+.primer-embed-form { display: flex; gap: 6px; width: 100%; }
+.primer-embed-form input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--pe-border-strong, #d4d4d4);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pe-text, #171717);
+}
+.primer-pdf-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--pe-border-strong, #d4d4d4);
+  border-radius: 6px;
+  color: var(--pe-text, #171717);
+  text-decoration: none;
+}
+.primer-pdf-card:hover { background: var(--pe-hover, #f5f5f5); }
+.primer-pdf-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--pe-accent-soft, #f3efff); color: var(--pe-accent-text, #5b21b6); }
+.primer-pdf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.primer-pdf-open { font-size: 12px; color: var(--pe-accent-text, #5b21b6); text-decoration: underline; }
+/* Mermaid draws in its light theme (the diagram package has no dark one): in
+   dark mode it sits on a light panel so its lines and arrows stay visible. */
+html.dark [data-content-type='diagram'] .bn-preview-container > [role='img'] {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 12px;
+  border-radius: 8px;
+  background: #fafafa;
+}
+/* Phones: columns stack, as side-by-side columns would be a few words wide. */
+@media (max-width: 639px) {
+  .primer-columns-row { flex-direction: column; gap: 0; }
+}

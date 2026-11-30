@@ -26,7 +26,8 @@ const external = [
 ];
 // @polygonlabs/primer-api-types is a workspace package whose entry points are
 // .ts files — it must be bundled, not external.
-const externalFiltered = external.filter((d) => d !== '@polygonlabs/primer-api-types');
+const bundledWorkspace = new Set(['@polygonlabs/primer-api-types', '@primer/blocks']);
+const externalFiltered = external.filter((d) => !bundledWorkspace.has(d));
 
 const common = {
   bundle: true,
@@ -36,6 +37,8 @@ const common = {
   external: externalFiltered,
   // node:fs etc. are auto-external on platform: 'node'.
   sourcemap: true,
+  // @primer/blocks renders its custom blocks with React (automatic runtime).
+  jsx: 'automatic',
   logLevel: 'info',
   // Each entry point keeps its file extension via outExtension; default is fine.
 };
@@ -57,6 +60,13 @@ await build({
   entryPoints: [resolve(apiRoot, 'src/jobs/purge-cli.ts')],
   outfile: resolve(apiRoot, 'dist/jobs/purge-cli.js'),
 });
+
+// The widget raster script runs as a child process of its own (widgets/raster.ts).
+await mkdir(resolve(apiRoot, 'dist/widgets'), { recursive: true });
+await copyFile(
+  resolve(apiRoot, 'src/widgets/raster-child.mjs'),
+  resolve(apiRoot, 'dist/widgets/raster-child.mjs'),
+);
 
 // Copy static assets that the runtime reads directly from disk.
 // The companion script and the vendored Mermaid bundle are served byte-for-byte

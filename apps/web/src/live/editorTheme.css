@@ -26,6 +26,8 @@
   --pe-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 20px -4px rgb(0 0 0 / 0.12);
   --pe-suggest: #047857;
   --pe-suggest-soft: #ecfdf5;
+  --pe-delete: #b91c1c;
+  --pe-delete-soft: #fef2f2;
 }
 html.dark {
   --pe-surface: #0a0a0a;
@@ -45,6 +47,8 @@ html.dark {
   --pe-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px -6px rgb(0 0 0 / 0.7);
   --pe-suggest: #34d399;
   --pe-suggest-soft: rgb(16 185 129 / 0.14);
+  --pe-delete: #fca5a5;
+  --pe-delete-soft: rgb(239 68 68 / 0.14);
 }
 
 /* Surfaces: toolbars, popovers, menus, comment cards. */
@@ -186,6 +190,19 @@ html .bn-ariakit .bn-snapshot.selected:hover {
   background-color: var(--pe-accent-soft);
   color: var(--pe-text);
 }
+/* BlockNote paints the selected card's date and menu white for its dark
+   accent; on Primer's soft accent they must stay text-coloured. */
+html .bn-ariakit .bn-snapshot.selected :is(.bn-snapshot-date, .bn-ak-button) {
+  color: var(--pe-text);
+}
+/* Long author names wrap inside the card instead of running past it. */
+html .bn-ariakit :is(.bn-snapshot-body, .bn-snapshot-user, .bn-snapshot-user > span) {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 html .bn-ariakit :is(.bn-snapshot-comparison-source, .bn-snapshot.comparing) {
   border-color: var(--pe-accent);
   box-shadow: 0 0 0 1px var(--pe-accent);
@@ -195,6 +212,15 @@ html .bn-ariakit .bn-snapshot-comparing-to {
 }
 html .bn-ariakit .bn-snapshot:focus-visible {
   outline: 2px solid var(--pe-ring);
+}
+/* Threads in Primer's comments panel fill its width (a hovercard is 320px, wider than the panel). */
+html [data-comments-panel] .bn-thread {
+  width: auto;
+}
+/* Primer has no avatars: an image with no source would show as a broken picture. */
+html .bn-ak-avatar:not([src]),
+html .bn-ak-avatar[src=''] {
+  display: none;
 }
 html .bn-threads-sidebar .bn-thread {
   border: 1px solid var(--pe-border);
@@ -234,4 +260,76 @@ html.dark .primer-comment-selected {
 }
 html .bn-thread.primer-orphaned {
   opacity: 1;
+}
+
+/* Suggestions: insertions in green, underlined; deletions struck through in
+   red. Shape carries the meaning too, so it reads without colour. */
+html .bn-suggestion-mark:not(.bn-suggestion-mark--delete) {
+  background-color: var(--pe-suggest-soft);
+  color: var(--pe-suggest);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+html .bn-suggestion-mark--delete {
+  background-color: var(--pe-delete-soft);
+  color: var(--pe-delete);
+  text-decoration: line-through;
+}
+
+/* Cursor name labels: BlockNote writes black text over the person's colour
+   inline, unreadable on the dark colours people get. The caret keeps the
+   colour; the name sits on the tooltip surface, readable in both themes. */
+html .bn-editor .bn-collaboration-cursor__base[data-active] .bn-collaboration-cursor__label {
+  background-color: var(--pe-tooltip) !important;
+  color: var(--pe-tooltip-text) !important;
+}
+
+/* A read-only document has no trailing empty block: keep a gap below its last line. */
+html .bn-editor[contenteditable='false'] {
+  padding-bottom: 24px;
+}
+
+/* Phones: BlockNote's 54px side gutters leave a narrow column of text. */
+@media (max-width: 639px) {
+  html .bn-editor {
+    padding-inline: 20px;
+  }
+}
+
+/* Reading width: prose sits in a centred ~760px column. Wide blocks break
+   out: columns, data tables, charts, embeds, PDFs and Mermaid take the
+   editor's full width; tables and images take what they need, never less
+   than the prose column (so their left edge lines up with it). Top-level
+   blocks only (a suggested block sits inside display:contents wrappers). */
+html .bn-editor > .bn-block-group :is(.bn-block-outer, .node-columnList, .bn-trailing-block):not(.bn-block-group .bn-block-group *, .node-columnList *) {
+  max-width: 760px;
+  margin-inline: auto;
+}
+html .bn-editor > .bn-block-group :is(
+    .node-columnList,
+    .bn-block-outer:has(> .bn-block > :is(.node-dataTable, .node-widget, .node-diagram, .node-embed, .node-pdf))
+  ):not(.bn-block-group .bn-block-group *, .node-columnList *) {
+  max-width: none;
+}
+html .bn-editor > .bn-block-group .bn-block-outer:has(> .bn-block > :is([data-content-type='table'], [data-content-type='image'])):not(.bn-block-group .bn-block-group *, .node-columnList *) {
+  width: fit-content;
+  min-width: min(760px, 100%);
+  max-width: 100%;
+}
+
+/* The suggestion picked in the review bar (click, or Previous/Next): the
+   span holding its text, or a suggested block's content. */
+html .bn-editor :is(span[data-picked], [data-picked] > .bn-block > .bn-block-content) {
+  outline: 2px solid var(--pe-accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+/* Phones: every control in a live document is at least 44px square to tap. */
+@media (max-width: 639px) {
+  html :is([data-live-editor], [data-live-page]) :is(button, [role='tab'], select) {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }

@@ -185,7 +185,7 @@ describe('primer_get_version_content', () => {
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       const created = await handlers.primer_create_document(
-        { title: 'C2', content: '<p>v1 body</p>', format: 'html' },
+        { title: 'C2', content: '<p>v1 body</p>', format: 'html', mode: 'immutable' },
         owner,
       );
       const { documentId } = JSON.parse(created.content[0].text);
@@ -209,7 +209,7 @@ describe('primer_get_version_content', () => {
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       const created = await handlers.primer_create_document(
-        { title: 'C3', content: '<p>v1 body</p>', format: 'html' },
+        { title: 'C3', content: '<p>v1 body</p>', format: 'html', mode: 'immutable' },
         owner,
       );
       const { documentId, versionId: v1Id, url } = JSON.parse(created.content[0].text);
@@ -231,7 +231,7 @@ describe('primer_get_version_content', () => {
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       const created = await handlers.primer_create_document(
-        { title: 'C4', content: '<p>v1 body</p>', format: 'html' },
+        { title: 'C4', content: '<p>v1 body</p>', format: 'html', mode: 'immutable' },
         owner,
       );
       const { documentId, url } = JSON.parse(created.content[0].text);
@@ -655,7 +655,7 @@ describe('primer_get_document_comments', () => {
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       const created = await handlers.primer_create_document(
-        { title: 'Doc With Comments', content: '<p>v1</p>', format: 'html' },
+        { title: 'Doc With Comments', content: '<p>v1</p>', format: 'html', mode: 'immutable' },
         owner,
       );
       const { documentId, versionId: v1Id } = JSON.parse(created.content[0].text);

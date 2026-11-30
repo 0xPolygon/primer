@@ -267,6 +267,10 @@ export function registerExternalShareAdminRoutes(
     } catch (err) {
       if (err instanceof LiveLimitError) return c.json({ error: 'rate_limited', message: err.message }, 429);
       if (err instanceof HubUnavailableError) return c.json({ error: 'unavailable', message: 'The live document service is unavailable. Try again shortly.' }, 503);
+      if (err instanceof FreezeError && err.busy) {
+        c.header('Retry-After', '5');
+        return c.json({ error: 'busy', message: err.message }, 503);
+      }
       if (err instanceof FreezeError) return c.json({ error: 'cannot_freeze', message: err.message }, 400);
       throw err;
     }

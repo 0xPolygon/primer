@@ -1,8 +1,9 @@
 import type { Hono } from 'hono';
-import { and, eq, ilike, ne, notInArray, sql } from 'drizzle-orm';
+import { and, eq, ilike, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import type { AppVariables } from '../app.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
+import { actorName } from '../lib/actors.ts';
 import type {
   MentionableUsersResponse,
   UserLookupResponse,
@@ -10,6 +11,7 @@ import type {
 } from '@polygonlabs/primer-api-types';
 
 const TYPEAHEAD_LIMIT = 20;
+const MAX_NAME_IDS = 100;
 
 export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.get('/api/users/mentionable', async (c) => {
@@ -43,6 +45,16 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>): void
     if (!row) return c.json({ error: 'not_found' }, 404);
     const body: UserLookupResponse = row;
     return c.json(body, 200);
+  });
+
+  // Display names for user ids, as Primer names actors everywhere (an agent
+  // as "<name> (via <person>)"): the live editor names comment and
+  // suggestion authors with them. Unknown ids are left out.
+  app.get('/api/users/names', async (c) => {
+    const ids = [...new Set((c.req.query('ids') ?? '').split(',').filter((id) => id.length > 0 && id.length <= 200))].slice(0, MAX_NAME_IDS);
+    if (ids.length === 0) return c.json({ names: {} }, 200);
+    const rows = await db.select({ id: users.id, name: actorName }).from(users).where(inArray(users.id, ids));
+    return c.json({ names: Object.fromEntries(rows.map((r) => [r.id, r.name])) }, 200);
   });
 
   app.get('/api/users', async (c) => {

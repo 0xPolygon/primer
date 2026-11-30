@@ -8,8 +8,8 @@
 //     PRIMER_INTERNAL_URL=http://host.docker.internal:3000 and the compose
 //     PRIMER_INTERNAL_SECRET; set YHUB_PORT when it is not 4400
 //   - Google Chrome installed (launched through playwright-core)
-// The test starts the Primer API (AUTH_MODE=mock, port 3000) and the web dev
-// server (port 5174) itself. Browsers reach y/hub the production way: same
+// The test starts the Primer API (AUTH_MODE=mock) and the web dev server
+// itself, on PRIMER_API_PORT (default 3000) and PRIMER_WEB_PORT (default 5174). Browsers reach y/hub the production way: same
 // origin under /hub/ (the Vite proxy), with their session cookie, which
 // y/hub's auth plugin checks with Primer.
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -124,11 +124,17 @@ describe('live document, two browsers', () => {
     const b = await open(documentId);
 
     // A types; B sees it. Then B types; A sees it.
-    await editor(a.page).click();
-    await a.page.keyboard.type('Hello brave world');
+    // Both type at the end of the last line ("start"): a click at the right
+    // end of its paragraph, wherever the layout puts the text.
+    const toLineEnd = async (page: Page) => {
+      const line = editor(page).locator('p').last();
+      const box = (await line.boundingBox())!;
+      await line.click({ position: { x: box.width - 2, y: box.height / 2 } });
+    };
+    await toLineEnd(a.page);
+    await a.page.keyboard.type(' Hello brave world');
     await expect.poll(() => text(b.page), { timeout: 15_000 }).toContain('Hello brave world');
-    await editor(b.page).click();
-    await b.page.keyboard.press('Control+End');
+    await toLineEnd(b.page);
     await b.page.keyboard.type(' and more');
     await expect.poll(() => text(a.page), { timeout: 15_000 }).toContain('Hello brave world and more');
 

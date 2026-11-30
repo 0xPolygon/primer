@@ -340,7 +340,7 @@ export function registerThreadRoutes(
 
     if (!isAnchorData(payload.anchor)) {
       return c.json(
-        { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor, ElementPathAnchor or LiveRangeAnchor.' },
+        { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor, ElementPathAnchor, LiveRangeAnchor or PageTextAnchor.' },
         400
       );
     }
@@ -361,14 +361,16 @@ export function registerThreadRoutes(
              d.id AS doc_id,
              d.title AS doc_title,
              d.mode AS mode,
+             d.format AS format,
              ${ownerPersonOf(sql`d.uploader_id`)} AS uploader_id
       FROM versions v
       INNER JOIN documents d ON d.id = v.document_id
       INNER JOIN versions v2 ON v2.document_id = d.id
       WHERE v.id = ${versionId}
-      GROUP BY v.version_number, v.id, d.id, d.title, d.mode, d.uploader_id
+      GROUP BY v.version_number, v.id, d.id, d.title, d.mode, d.format, d.uploader_id
     `)) as unknown as {
       mode: string;
+      format: string | null;
       max_n: number | null;
       this_n: number | null;
       version_id: string;
@@ -387,13 +389,16 @@ export function registerThreadRoutes(
       return c.json({ error: 'not_latest_version', message: 'Cannot post to a non-latest version.' }, 409);
     }
 
-    // A live document anchors by Yjs relative positions, an immutable one by
-    // text or element: the other kind can never be placed (or carried).
-    if (live !== (payload.anchor.type === 'live-range')) {
+    // A live document anchors by Yjs relative positions (in its blocks, or in
+    // a live HTML page's text), an immutable one by text or element: the other
+    // kinds can never be placed (or carried).
+    const liveKind = !live ? null : latestRow.format === 'html' ? 'page-text' : 'live-range';
+    const anchorKind = payload.anchor.type === 'live-range' || payload.anchor.type === 'page-text' ? payload.anchor.type : null;
+    if (liveKind !== anchorKind) {
       return c.json(
         {
           error: 'invalid_anchor',
-          message: live ? 'A live document takes live-range anchors only.' : 'live-range anchors belong to live documents.',
+          message: liveKind ? `This live document takes ${liveKind} anchors only.` : `${anchorKind} anchors belong to live documents.`,
         },
         400
       );
