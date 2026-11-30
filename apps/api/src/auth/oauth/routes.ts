@@ -9,7 +9,7 @@ import { oauthRateLimitMiddleware } from './rateLimit.ts';
 export interface OAuthRoutesDeps {
   issuer: string;
   sessionCookieName: string;
-  proxyUser?: (c: Context) => Promise<{ id: string } | null>;
+  proxy?: { user: (c: Context) => Promise<{ id: string } | null>; origin: string };
 }
 
 export function registerOAuthRoutes(app: Hono<any>, deps: OAuthRoutesDeps): void {
@@ -24,7 +24,7 @@ export function registerOAuthRoutes(app: Hono<any>, deps: OAuthRoutesDeps): void
   registerOAuthRegistrationRoute(app);
   registerOAuthAuthorizationRoutes(app, {
     sessionCookieName: deps.sessionCookieName,
-    ...(deps.proxyUser ? { proxyUser: deps.proxyUser } : {}),
+    ...(deps.proxy ? { proxy: deps.proxy } : {}),
   });
   registerOAuthTokenRoute(app);
   registerOAuthRevocationRoute(app);

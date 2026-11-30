@@ -40,6 +40,9 @@ export interface BodyText {
   /** For each character of `text`, whether it is a block-boundary space that
    *  the DOM text doesn't have. */
   synthetic: boolean[];
+  /** For each character of `text`, whether it is a space at a block boundary
+   *  (synthetic or real): matching may use it or skip it. */
+  boundary: boolean[];
 }
 
 const BLOCKS = new Set(
@@ -71,22 +74,27 @@ export function bodyText(html: string): BodyText {
   let text = '';
   const rawOffset: number[] = [];
   const synthetic: boolean[] = [];
-  const push = (ch: string, at: number, fake: boolean): void => {
+  const boundary: boolean[] = [];
+  const push = (ch: string, at: number, fake: boolean, edge: boolean): void => {
     text += ch;
     rawOffset.push(at);
     synthetic.push(fake);
+    boundary.push(edge);
   };
   for (let i = 0; i < raw.length; i++) {
-    // A real whitespace character at the boundary is the space (the DOM text
-    // has it); only a boundary with none gets a synthetic one.
-    if (breaks.has(i) && text.length > 0 && !text.endsWith(' ') && !/\s/.test(raw[i])) push(' ', i, true);
-    if (/\s/.test(raw[i])) {
-      if (!text.endsWith(' ')) push(' ', i, false);
+    const edge = breaks.has(i) && text.length > 0;
+    const space = /\s/.test(raw[i]);
+    // The boundary's space is the real whitespace there when there is any (the
+    // DOM text has it); only a boundary with none gets a synthetic one.
+    if (edge && text.endsWith(' ')) boundary[boundary.length - 1] = true;
+    else if (edge && !space) push(' ', i, true, true);
+    if (space) {
+      if (!text.endsWith(' ')) push(' ', i, false, edge);
     } else {
-      push(raw[i], i, false);
+      push(raw[i], i, false, false);
     }
   }
-  return { text, rawOffset, synthetic };
+  return { text, rawOffset, synthetic, boundary };
 }
 
 /** A context cut at a fixed code-unit count can split a surrogate pair; a lone
@@ -109,7 +117,7 @@ function matchAt(body: BodyText, needle: string, at: number, from = 0): number {
     if (body.text[i] === needle[j]) {
       i++;
       j++;
-    } else if (body.synthetic[i]) i++;
+    } else if (body.boundary[i]) i++;
     else return -1;
   }
   return i;
@@ -120,7 +128,7 @@ function occurrences(body: BodyText, needle: string): [number, number][] {
   const out: [number, number][] = [];
   if (needle.length === 0) return out;
   for (let i = 0; i < body.text.length; i++) {
-    if (body.synthetic[i] && needle[0] !== ' ') continue;
+    if (body.boundary[i] && needle[0] !== ' ') continue;
     const end = matchAt(body, needle, i);
     if (end !== -1) out.push([i, end]);
   }
@@ -210,9 +218,9 @@ export function placeTextRange(
   for (const [from] of occurrences(target, q.prefix + q.quote)) {
     const start = matchAt(target, q.prefix, from);
     if (start === -1) continue;
-    // The synthetic space between the context and the quote belongs to neither.
+    // The block-boundary space between the context and the quote belongs to neither.
     let qs = start;
-    while (target.synthetic[qs] && q.quote[0] !== ' ') qs++;
+    while (target.boundary[qs] && q.quote[0] !== ' ') qs++;
     found.set(qs, matchAt(target, q.quote, qs));
   }
   for (const [from] of occurrences(target, q.quote + q.suffix)) found.set(from, matchAt(target, q.quote, from));

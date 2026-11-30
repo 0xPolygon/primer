@@ -260,9 +260,16 @@ describe('selections across block boundaries', () => {
     expect(dom).toContain(placed!.selectorText);
   });
 
+  it('carries a quote across blocks when a later publish only adds a newline between them', () => {
+    const origin = bodyText('<p>First paragraph.</p><p>Second paragraph.</p>');
+    const target = bodyText('<p>First paragraph.</p>\n<p>Second paragraph.</p>');
+    expect(placeTextRange({ type: 'text-range', selectorText: 'First paragraph.\n\nSecond paragraph.' }, origin, target)).not.toBeNull();
+  });
+
   it('never cuts a surrogate pair when carrying context', () => {
-    // 31 characters, then an emoji: a 32-unit context would end inside it.
-    const html = `<p>${'a'.repeat(31)}😀 target ${'b'.repeat(31)}😀</p>`;
+    // 31 units of context after an emoji before the quote, and 31 before an emoji after it:
+    // a 32-unit cut on either side lands inside the pair.
+    const html = `<p>😀${'a'.repeat(30)} target ${'b'.repeat(30)}😀</p>`;
     const origin = bodyText(html);
     const placed = placeTextRange({ type: 'text-range', selectorText: 'target' }, origin, bodyText(html));
     expect(placed).not.toBeNull();

@@ -92,6 +92,7 @@ if (authMode === 'okta') {
 
 // OAuth bearer runs first (primer_oat_ tokens), then PAT bearer (primer_pat_),
 // then the session/mock resolver as fallback.
+const proxySignIn = authMode === 'proxy' ? userResolver : undefined;
 userResolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver(), userResolver);
 
 // Count only — never log the emails themselves. Zero admins means the
@@ -105,6 +106,7 @@ const app = createApp({
   userResolver,
   oktaAdapter,
   proxyAuth: authMode === 'proxy',
+  ...(proxySignIn ? { proxySignIn } : {}),
   authCookieName: sessionCookieName,
   authBaseUrl: process.env.AUTH_BASE_URL,
   adminEmails,

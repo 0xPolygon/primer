@@ -512,7 +512,8 @@ export function registerCommentRoutes(
         await tx.update(comments).set({ deletedAt: null }).where(eq(comments.id, commentId));
         // A publish while this was deleted skipped the thread; an open thread
         // that is live again needs its place on the latest version back.
-        const [thread] = await tx.select({ resolvedAt: threads.resolvedAt }).from(threads).where(eq(threads.id, existing.threadId));
+        // Locked first, like a reopen, so the two take the thread and its placement in one order.
+        const [thread] = await tx.select({ resolvedAt: threads.resolvedAt }).from(threads).where(eq(threads.id, existing.threadId)).for('update');
         if (thread && thread.resolvedAt === null) await placeReopened(tx, existing.threadId);
         emit(threadUpdated(ctx.docId, existing.threadId, user.id));
       });

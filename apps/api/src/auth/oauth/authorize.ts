@@ -120,13 +120,15 @@ async function mintCodeAndRedirect(
 
 export interface AuthorizeOptions {
   sessionCookieName: string;
-  /** Proxy auth: the verified proxy identity stands in for the session cookie. */
-  proxyUser?: (c: Context) => Promise<{ id: string } | null>;
+  /** Proxy auth: the verified proxy identity stands in for the session cookie.
+   *  The identity is ambient (the browser's proxy credentials ride every
+   *  request), so consent also needs a POST from `origin` itself. */
+  proxy?: { user: (c: Context) => Promise<{ id: string } | null>; origin: string };
 }
 
 export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptions): void {
   const signedInUser = async (c: Context): Promise<{ id: string } | null> => {
-    if (opts.proxyUser) return opts.proxyUser(c);
+    if (opts.proxy) return opts.proxy.user(c);
     const sid = parseCookie(c.req.header('cookie') ?? null, opts.sessionCookieName);
     const session = sid ? await lookupSession(sid) : null;
     return session ? { id: session.user.id } : null;
@@ -176,6 +178,9 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     const paramCheck = validateOauthParams(p);
     if (!paramCheck.ok) return errorRedirect(c, p.redirectUri, 'invalid_request', paramCheck.reason, p.state);
 
+    if (opts.proxy && c.req.header('origin') !== opts.proxy.origin) {
+      return errorPage(c, 'invalid_origin', 'consent must be submitted from the consent page');
+    }
     const session = await signedInUser(c);
     if (!session) return errorPage(c, 'not_authenticated', 'session missing');
 
