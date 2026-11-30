@@ -394,6 +394,8 @@ export type RefusalCode =
   | 'forbidden'
   | 'not_found'
   | 'bad_request'
+  /** The document is busy with other uploads: retry shortly. */
+  | 'busy'
   /** Collaborators: no user has that email. */
   | 'user_not_found'
   /** Collaborators: the user already collaborates on the document. */

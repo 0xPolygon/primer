@@ -342,7 +342,7 @@ interface EventInsert {
 const EVENT_ORDER_LOCK_KEY = 7_201_948_211;
 
 /** Documents written to, with their owners: who to wake after commit. */
-type Touched = { documentId: string; ownerId: string }[];
+export type Touched = { documentId: string; ownerId: string }[];
 
 async function insertEventsLocked(
   tx: Tx,
@@ -426,30 +426,42 @@ export async function transactionWithEvents<T>(
   fn: (tx: Tx, emit: EmitLifecycle) => Promise<T>,
 ): Promise<T> {
   let touched: Touched = [];
-  const result = await db.transaction(async (tx) => {
-    const emitted: LifecycleEvent[] = [];
-    touched = [];
-    const value = await fn(tx, (event) => {
-      emitted.push(event as LifecycleEvent);
-    });
-    if (emitted.length > 0) {
-      ({ touched } = await insertEventsLocked(
-        tx,
-        emitted.map((e) => ({
-          documentId: e.documentId,
-          versionId: e.versionId ?? null,
-          authorId: e.actorId,
-          audience: 'readers',
-          namespace: PRIMER_EVENT_NAMESPACE,
-          type: e.type,
-          payloadJson: JSON.stringify(e.payload),
-        })),
-      ));
-    }
-    return value;
+  const value = await db.transaction(async (tx) => {
+    const r = await runWithEvents(tx, fn);
+    touched = r.touched;
+    return r.value;
   });
   notifyEventsCommitted(touched);
-  return result;
+  return value;
+}
+
+/** `transactionWithEvents` inside a transaction the caller already holds (one
+ *  that also holds a lock the writes depend on). The caller commits, then
+ *  passes `touched` to `notifyEventsCommitted`. */
+export async function runWithEvents<T>(
+  tx: Tx,
+  fn: (tx: Tx, emit: EmitLifecycle) => Promise<T>,
+): Promise<{ value: T; touched: Touched }> {
+  const emitted: LifecycleEvent[] = [];
+  const value = await fn(tx, (event) => {
+    emitted.push(event as LifecycleEvent);
+  });
+  let touched: Touched = [];
+  if (emitted.length > 0) {
+    ({ touched } = await insertEventsLocked(
+      tx,
+      emitted.map((e) => ({
+        documentId: e.documentId,
+        versionId: e.versionId ?? null,
+        authorId: e.actorId,
+        audience: 'readers',
+        namespace: PRIMER_EVENT_NAMESPACE,
+        type: e.type,
+        payloadJson: JSON.stringify(e.payload),
+      })),
+    ));
+  }
+  return { value, touched };
 }
 
 // ───────────────────────── Filters ─────────────────────────

@@ -89,6 +89,16 @@ async function load(widgetId: string): Promise<Row | null> {
   return row ?? null;
 }
 
+/** The labels people edited, from a live document's Y.Doc. */
+export function editedLabelsOf(ydoc: Parameters<Parameters<typeof withLiveDoc>[1]>[0]["ydoc"]): Record<string, string> {
+  const out: Record<string, string> = Object.create(null);
+  for (const [key, value] of Object.entries(ydoc.get(WIDGET_LABELS_MAP).getAttrs() as Record<string, unknown>)) {
+    const text = typeof value === 'string' ? cleanLabel(value) : '';
+    if (text !== '') out[key] = text;
+  }
+  return out;
+}
+
 /**
  * The labels people edited on one document, read from y/hub. Image requests
  * for a page's widgets arrive together; they share one read for 1.5 s, so a
@@ -96,17 +106,10 @@ async function load(widgetId: string): Promise<Row | null> {
  */
 const editedCache = new Map<string, { settledAt: number | null; read: Promise<Record<string, string>> }>();
 const CACHE_MS = 1500;
-function allEditedLabels(documentId: string, maxAgeMs = CACHE_MS): Promise<Record<string, string>> {
+function allEditedLabels(documentId: string): Promise<Record<string, string>> {
   const hit = editedCache.get(documentId);
-  if (hit && (hit.settledAt === null || Date.now() - hit.settledAt < maxAgeMs)) return hit.read;
-  const read = withLiveDoc(documentId, async ({ ydoc }) => {
-    const out: Record<string, string> = Object.create(null);
-    for (const [key, value] of Object.entries(ydoc.get(WIDGET_LABELS_MAP).getAttrs() as Record<string, unknown>)) {
-      const text = typeof value === 'string' ? cleanLabel(value) : '';
-      if (text !== '') out[key] = text;
-    }
-    return out;
-  });
+  if (hit && (hit.settledAt === null || Date.now() - hit.settledAt < CACHE_MS)) return hit.read;
+  const read = withLiveDoc(documentId, async ({ ydoc }) => editedLabelsOf(ydoc));
   const entry = { settledAt: null as number | null, read };
   editedCache.set(documentId, entry);
   read.then(
@@ -117,12 +120,11 @@ function allEditedLabels(documentId: string, maxAgeMs = CACHE_MS): Promise<Recor
   return read;
 }
 
-/** The words people see on each published label now: their edits over the publish. `fresh` takes only a very recent read (a frozen export must not embed a stale label). */
-async function currentLabels(row: Row, fresh = false): Promise<Record<string, string>> {
+/** The words people see on each published label now: their edits over the publish. `edited` is a snapshot the caller already holds (a frozen export's own); otherwise the shared read. */
+async function currentLabels(row: Row, edited?: Record<string, string>): Promise<Record<string, string>> {
   const published = row.publishedSvgLight ? labelsOf(row.publishedSvgLight) : {};
-  // A frozen export reads labels at most 300 ms old: its widgets, frozen one after another, share one read.
-  const edited = await allEditedLabels(row.documentId, fresh ? 300 : CACHE_MS);
-  return Object.fromEntries(Object.entries(published).map(([id, text]) => [id, edited[labelKey(row.id, id)] ?? text]));
+  const labels = edited ?? (await allEditedLabels(row.documentId));
+  return Object.fromEntries(Object.entries(published).map(([id, text]) => [id, labels[labelKey(row.id, id)] ?? text]));
 }
 
 export type WidgetDraftRequest = {
@@ -390,11 +392,11 @@ async function widgetImageInner(user: Caller, widgetId: string, theme: WidgetThe
   return png.ok ? { ok: true, value: { png: png.value } } : png;
 }
 
-/** The published SVG of a widget of `documentId`, the way a frozen export draws it (light theme, label edits applied). */
-export async function frozenWidgetSvg(documentId: string, widgetId: string): Promise<string | null> {
+/** The published SVG of a widget of `documentId`, the way a frozen export draws it (light theme, label edits applied from the export's own `edited` snapshot). */
+export async function frozenWidgetSvg(documentId: string, widgetId: string, edited: Record<string, string>): Promise<string | null> {
   const row = await load(widgetId);
   if (!row || row.documentId !== documentId || !row.publishedSvgLight) return null;
-  return withLabels(row.publishedSvgLight, await currentLabels(row, true));
+  return withLabels(row.publishedSvgLight, await currentLabels(row, edited));
 }
 
 export const draftWidget = (...args: Parameters<typeof draftWidgetInner>) => guarded(() => draftWidgetInner(...args)) as ReturnType<typeof draftWidgetInner>;

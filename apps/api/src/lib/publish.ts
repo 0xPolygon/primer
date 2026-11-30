@@ -22,9 +22,9 @@ import type { Storage } from '../storage/types.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownBody, markdownToHtml, textToHtml } from '../upload/markdown.ts';
 import { MAX_BYTES, MAX_DESCRIPTION, MAX_TITLE } from '../upload/validate.ts';
-import { transactionWithEvents } from './events.ts';
+import { notifyEventsCommitted, runWithEvents, transactionWithEvents, type EmitLifecycle, type Touched } from './events.ts';
 import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissions.ts';
-import { carryOpenThreads, loadCarryOrigins } from './threadCarry.ts';
+import { carryOpenThreads, loadCarryOrigins, type Tx } from './threadCarry.ts';
 import { parseDocumentMode } from './documentMode.ts';
 import { deleteDoc, hubConfigured } from '../live/hub-client.ts';
 import { seedLiveDoc } from '../live/service.ts';
@@ -61,11 +61,11 @@ export interface PublishInput {
 
 export type PublishResult =
   | { ok: true; documentId: string; versionId: string; versionNumber: number }
-  | { ok: false; status: 400 | 403 | 404 | 409; refusal: Refusal };
+  | { ok: false; status: 400 | 403 | 404 | 409 | 503; refusal: Refusal };
 
 /** `details.error` keeps the REST error code clients already branch on. */
 function refuse(
-  status: 400 | 403 | 404 | 409,
+  status: 400 | 403 | 404 | 409 | 503,
   code: Refusal['code'],
   message: string,
   fix: string,
@@ -111,47 +111,152 @@ function render(
 }
 
 /**
- * Uploads to one document run one after another: in turn on this pod, and
- * across replicas by a Postgres advisory lock, so two uploads of a live page
- * cannot both pass the stale-base pre-check and both rewrite its text in
- * y/hub before the loser is refused. The lock holds one pool connection, so at
- * most LOCK_SLOTS uploads hold or wait for one: the rest of the pool stays free
- * for the upload's own queries.
+ * A new base for a live HTML page rewrites its text in y/hub before its version
+ * row exists, so those uploads to one document run one after another: in turn
+ * on this pod, and across replicas by a Postgres advisory lock held by the
+ * transaction that also writes the version and its events. Every other upload
+ * relies on the document row lock alone and never waits here. The lock holds
+ * one pool connection, so at most LOCK_SLOTS uploads hold or wait for one; the
+ * wait is bounded, and a publish still waiting then is told to retry.
  */
 const LOCK_SLOTS = 4;
-let lockSlotsUsed = 0;
-const lockSlotWaiters: (() => void)[] = [];
-async function withLockSlot<T>(run: () => Promise<T>): Promise<T> {
-  while (lockSlotsUsed >= LOCK_SLOTS) await new Promise<void>((resolve) => lockSlotWaiters.push(resolve));
-  lockSlotsUsed++;
-  try {
-    return await run();
-  } finally {
-    lockSlotsUsed--;
-    lockSlotWaiters.shift()?.();
+const LOCK_WAIT_MS = 10_000;
+
+class Semaphore {
+  private used = 0;
+  private waiters: (() => void)[] = [];
+  constructor(private readonly capacity: number) {}
+  get idle(): boolean {
+    return this.used === 0 && this.waiters.length === 0;
   }
-}
-const publishQueues = new Map<string, Promise<unknown>>();
-export async function publishDocument(storage: Storage, input: PublishInput): Promise<PublishResult> {
-  const key = input.documentId;
-  if (key === undefined) return publishDocumentUnlocked(storage, input);
-  const locked = () =>
-    withLockSlot(() =>
-      db.transaction(async (tx) => {
-        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${key}`}, 0))`);
-        return publishDocumentUnlocked(storage, input);
-      }),
-    );
-  const turn = (publishQueues.get(key) ?? Promise.resolve()).catch(() => undefined).then(locked);
-  publishQueues.set(key, turn);
-  try {
-    return await turn;
-  } finally {
-    if (publishQueues.get(key) === turn) publishQueues.delete(key);
+  /** False when `deadline` (epoch ms) passes first. */
+  acquire(deadline: number): Promise<boolean> {
+    if (this.used < this.capacity) {
+      this.used++;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      const grant = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        const i = this.waiters.indexOf(grant);
+        if (i >= 0) this.waiters.splice(i, 1);
+        resolve(false);
+      }, Math.max(0, deadline - Date.now()));
+      this.waiters.push(grant);
+    });
+  }
+  release(): void {
+    const next = this.waiters.shift();
+    if (next) next();
+    else this.used--;
   }
 }
 
-async function publishDocumentUnlocked(storage: Storage, input: PublishInput): Promise<PublishResult> {
+const lockSlots = new Semaphore(LOCK_SLOTS);
+const documentTurns = new Map<string, Semaphore>();
+
+const busy = (): PublishResult =>
+  refuse(503, 'busy', 'Other uploads to this document are in progress.', 'Wait a few seconds and publish again.');
+
+/** The transaction's session: its writes, and the events to announce once it commits. */
+interface LockSession {
+  tx: Tx;
+  touched: Touched;
+}
+
+const isLockTimeout = (e: unknown): boolean => {
+  const err = e as { code?: string; cause?: { code?: string } } | null;
+  return err?.code === '55P03' || err?.cause?.code === '55P03';
+};
+
+export async function publishDocument(storage: Storage, input: PublishInput): Promise<PublishResult> {
+  if (input.documentId === undefined) return publishDocumentUnlocked(storage, input);
+  // Access is decided before any waiting, and the id Postgres knows the document by
+  // (any spelling of a UUID reaches the same row) keys the queue, the lock and y/hub.
+  const target = await resolveTarget(input.documentId, input);
+  if (!target.ok) return target.result;
+  const canonical = { ...input, documentId: target.doc.id };
+  if (target.doc.mode !== 'live' || target.doc.format !== 'html' || input.liveExport) {
+    return publishDocumentUnlocked(storage, canonical, target.doc);
+  }
+  return publishLivePage(storage, canonical);
+}
+
+async function publishLivePage(storage: Storage, input: PublishInput): Promise<PublishResult> {
+  const id = input.documentId!;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let turn = documentTurns.get(id);
+  if (!turn) documentTurns.set(id, (turn = new Semaphore(1)));
+  if (!(await turn.acquire(deadline))) return busy();
+  try {
+    if (!(await lockSlots.acquire(deadline))) return busy();
+    try {
+      let touched: Touched = [];
+      const result = await db.transaction(async (tx) => {
+        try {
+          await tx.execute(sql`SELECT set_config('lock_timeout', ${`${Math.max(1, deadline - Date.now())}ms`}, true)`);
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${id}`}, 0))`);
+          await tx.execute(sql`SELECT set_config('lock_timeout', '0', true)`);
+        } catch (e) {
+          if (isLockTimeout(e)) return busy();
+          throw e;
+        }
+        const session: LockSession = { tx, touched: [] };
+        const r = await publishDocumentUnlocked(storage, input, undefined, session);
+        touched = session.touched;
+        return r;
+      });
+      notifyEventsCommitted(touched);
+      return result;
+    } finally {
+      lockSlots.release();
+    }
+  } finally {
+    turn.release();
+    if (turn.idle && documentTurns.get(id) === turn) documentTurns.delete(id);
+  }
+}
+
+type Target = { id: string; uploaderId: string; visibility: string; mode: string; format: string | null };
+
+/** The document a version is added to, once the caller may add one. */
+async function resolveTarget(
+  documentId: string,
+  input: PublishInput,
+): Promise<{ ok: true; doc: Target } | { ok: false; result: PublishResult }> {
+  const [doc] = await db
+    .select({
+      id: documents.id,
+      uploaderId: documents.uploaderId,
+      visibility: documents.visibility,
+      deletedAt: documents.deletedAt,
+      mode: documents.mode,
+      format: documents.format,
+    })
+    .from(documents)
+    .where(eq(documents.id, documentId));
+  const notFound = { ok: false as const, result: refuse(404, 'not_found', 'Document not found.', 'Check the document id, or create a new document.') };
+  if (!doc || doc.deletedAt !== null) return notFound;
+  const eff = await loadEffectiveRole({ id: doc.id, uploaderId: doc.uploaderId, visibility: doc.visibility as Visibility }, input.actor);
+  if (!canRead(doc.visibility as Visibility, eff)) return notFound;
+  if (!canEdit(eff)) {
+    return {
+      ok: false,
+      result: refuse(403, 'forbidden', 'Only the document owner or an editor can add versions.', 'Ask the owner for editor access, or leave a comment instead.'),
+    };
+  }
+  return { ok: true, doc };
+}
+
+async function publishDocumentUnlocked(
+  storage: Storage,
+  input: PublishInput,
+  known?: Target,
+  session?: LockSession,
+): Promise<PublishResult> {
   const { actor, documentId: existingId } = input;
 
   if (input.content.byteLength > MAX_BYTES) {
@@ -178,22 +283,11 @@ async function publishDocumentUnlocked(storage: Storage, input: PublishInput): P
       return refuse(400, 'bad_request', `Description must be ${MAX_DESCRIPTION} characters or fewer.`, 'Shorten the description.', 'validation_failed');
     }
   } else {
-    const [doc] = await db
-      .select({
-        uploaderId: documents.uploaderId,
-        visibility: documents.visibility,
-        deletedAt: documents.deletedAt,
-        mode: documents.mode,
-        format: documents.format,
-      })
-      .from(documents)
-      .where(eq(documents.id, existingId));
-    const notFound = refuse(404, 'not_found', 'Document not found.', 'Check the document id, or create a new document.');
-    if (!doc || doc.deletedAt !== null) return notFound;
-    const eff = await loadEffectiveRole({ id: existingId, uploaderId: doc.uploaderId, visibility: doc.visibility as Visibility }, actor);
-    if (!canRead(doc.visibility as Visibility, eff)) return notFound;
-    if (!canEdit(eff)) {
-      return refuse(403, 'forbidden', 'Only the document owner or an editor can add versions.', 'Ask the owner for editor access, or leave a comment instead.');
+    let doc = known;
+    if (!doc) {
+      const target = await resolveTarget(existingId, input);
+      if (!target.ok) return target.result;
+      doc = target.doc;
     }
     const livePage = doc.mode === 'live' && doc.format === 'html';
     if (livePage && !input.liveExport) {
@@ -262,9 +356,15 @@ async function publishDocumentUnlocked(storage: Storage, input: PublishInput): P
     // records the document; the upload itself is kept as version 1.
     // A live page's text goes in the same way, per element. A hub that
     // can't be written fails the publish.
+    // Under the advisory lock, a lost session means the lock is gone: no more external writes.
+    const stillLocked = async () => {
+      if (session) await session.tx.execute(sql`SELECT 1`);
+    };
+    await stillLocked();
     const by = { source: actor.kind === 'agent' ? 'ai' : 'human', actorId: actor.id } as const;
     if (pagePrevious !== null) await writePageBase(documentId, rendered.html, pagePrevious, by);
     else if (mode === 'live') await seedLiveDoc(documentId, actor, markdownBody(text));
+    await stillLocked();
     await storage.put(storageKey, htmlBytes);
     await storage.put(originalKey, content);
   } catch (e) {
@@ -273,8 +373,7 @@ async function publishDocumentUnlocked(storage: Storage, input: PublishInput): P
   }
 
   let versionNumber: number;
-  try {
-    versionNumber = await transactionWithEvents(async (tx, emit) => {
+  const writeVersion = async (tx: Tx, emit: EmitLifecycle): Promise<number> => {
       let next = 1;
       if (existingId === undefined) {
         // An agent's new document starts private (the PATCH guard in routes/documents.ts
@@ -323,7 +422,16 @@ async function publishDocumentUnlocked(storage: Storage, input: PublishInput): P
         payload: { document_id: documentId, version_id: versionId, number: next, author_id: actor.id },
       });
       return next;
-    });
+  };
+  try {
+    if (session) {
+      // The lock-owning transaction writes the version, so a lost session fails the write.
+      const r = await runWithEvents(session.tx, writeVersion);
+      session.touched = r.touched;
+      versionNumber = r.value;
+    } else {
+      versionNumber = await transactionWithEvents(writeVersion);
+    }
   } catch (err) {
     await cleanup();
     if (err instanceof StaleBase) return staleBase(err.latest, input.baseVersionNumber);

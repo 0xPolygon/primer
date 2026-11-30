@@ -3,6 +3,7 @@ import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import { publishDocument } from '../lib/publish.ts';
+import { editedLabelsOf } from '../widgets/store.ts';
 import { renderLivePage } from '../page/service.ts';
 import type { Storage } from '../storage/types.ts';
 import { exportMarkdown } from './export.ts';
@@ -32,8 +33,12 @@ export async function freezeLiveDocument(
     content = await renderLivePage(storage, documentId);
   } else {
     // Records and widget drawings are frozen as they are now.
-    const live = await withLiveDoc(documentId, async ({ ydoc }) => exportMarkdown(docTabs(ydoc)));
-    ({ markdown: content, drawings } = await freezeLiveBlocks(documentId, live));
+    // One snapshot gives both the text and the label edits every widget is drawn with.
+    const { live, labels } = await withLiveDoc(documentId, async ({ ydoc }) => ({
+      live: await exportMarkdown(docTabs(ydoc)),
+      labels: editedLabelsOf(ydoc),
+    }));
+    ({ markdown: content, drawings } = await freezeLiveBlocks(documentId, live, labels));
     if (content.trim() === '') throw new FreezeError('The document is empty; there is nothing to share yet.');
   }
   const result = await publishDocument(storage, {

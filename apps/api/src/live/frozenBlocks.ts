@@ -47,12 +47,12 @@ async function tableMarkdown(documentId: string, spec: string): Promise<string> 
 }
 
 /** The Markdown with live blocks replaced, and the drawings to put back after it becomes HTML. */
-export async function freezeLiveBlocks(documentId: string, markdown: string): Promise<{ markdown: string; drawings: Map<string, string> }> {
+export async function freezeLiveBlocks(documentId: string, markdown: string, editedLabels: Record<string, string>): Promise<{ markdown: string; drawings: Map<string, string> }> {
   const drawings = new Map<string, string>();
   const tables = new Map<string, string>();
   for (const [whole, spec] of markdown.matchAll(TABLE_FENCE)) tables.set(whole, await tableMarkdown(documentId, spec!));
   for (const [whole, id] of markdown.matchAll(WIDGET_FENCE)) {
-    const svg = await frozenWidgetSvg(documentId, id!);
+    const svg = await frozenWidgetSvg(documentId, id!, editedLabels);
     if (svg) drawings.set(whole, svg);
   }
   const tokens = new Map<string, string>();
