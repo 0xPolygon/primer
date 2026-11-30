@@ -49,6 +49,7 @@ export async function suggestLive(
   documentId: string,
   user: AuthUser,
   ops: unknown,
+  tab?: string,
 ): Promise<Outcome<{ documentId: string; runId: string; changed: boolean; created: string[] }>> {
   // Suggesting is commenting: anyone who can read the document may.
   const access = await liveDocAccess(documentId, user, false);
@@ -69,7 +70,7 @@ export async function suggestLive(
         created = out.created;
         return out.doc;
       },
-      SUGGESTION_BRANCH,
+      { branch: SUGGESTION_BRANCH, tab },
     );
     return { ok: true, value: { documentId, runId, changed: result !== null, created } };
   } catch (err) {

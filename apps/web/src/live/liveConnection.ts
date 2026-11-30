@@ -1,11 +1,12 @@
 import * as Y from '@y/y';
 import { WebsocketProvider } from '@y/websocket';
+import { MAIN_TAB, tabFragmentName } from '@primer/blocks';
 
 /** What `GET /api/documents/:id/live` returns. */
 export type LiveInfo = { wsUrl: string; room: string; historyUrl: string };
 
-/** The Y.XmlFragment BlockNote's blocks live in, in every live document's room (the name Lane C's server transforms use). */
-export const LIVE_FRAGMENT = 'prosemirror';
+/** The Y.XmlFragment of the first tab's blocks (BlockNote's default); other tabs: `tabFragmentName`. */
+export const LIVE_FRAGMENT = tabFragmentName(MAIN_TAB);
 
 export type LiveConnection = {
   info: LiveInfo;

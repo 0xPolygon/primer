@@ -58,6 +58,8 @@ export type LivePosition = Record<string, unknown>;
  *  resolved. */
 export interface LiveRangeAnchor {
   type: 'live-range';
+  /** The document tab the range is in; absent for the first tab. */
+  tab?: string;
   quote: string;
   anchor: LivePosition;
   head: LivePosition;
@@ -115,6 +117,7 @@ export function isLiveRangeAnchor(v: unknown): v is LiveRangeAnchor {
   return (
     isObject(v) &&
     v.type === 'live-range' &&
+    (v.tab === undefined || (isString(v.tab) && /^[\w-]{1,64}$/.test(v.tab))) &&
     isString(v.quote) &&
     v.quote.length > 0 &&
     isObject(v.anchor) &&

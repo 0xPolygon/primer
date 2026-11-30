@@ -31,12 +31,16 @@ export class OpsError extends Error {
 
 type Located = { pos: number; node: PmNode; depth: number };
 
-/** The block (a `blockContainer`) with this id, or null. `depth` is its parent group's depth. */
+/**
+ * The block with this id, or null: a `blockContainer`, or a layout block
+ * (`columnList`, `column`), which carry ids but aren't containers. `depth` is
+ * its parent group's depth.
+ */
 function locate(doc: PmNode, id: string): Located | null {
   let found: Located | null = null;
   doc.descendants((node, pos) => {
     if (found) return false;
-    if (node.type.name === 'blockContainer' && node.attrs.id === id) {
+    if (node.type.isInGroup('bnBlock') && node.attrs.id === id) {
       found = { pos, node, depth: doc.resolve(pos).depth };
       return false;
     }
@@ -53,9 +57,9 @@ export function isPlaceholderDoc(doc: PmNode): boolean {
 
 function blockIds(node: PmNode): string[] {
   const ids: string[] = [];
-  if (node.type.name === 'blockContainer') ids.push(String(node.attrs.id));
+  if (node.type.isInGroup('bnBlock')) ids.push(String(node.attrs.id));
   node.descendants((n) => {
-    if (n.type.name === 'blockContainer') ids.push(String(n.attrs.id));
+    if (n.type.isInGroup('bnBlock')) ids.push(String(n.attrs.id));
     return true;
   });
   return ids;
@@ -99,6 +103,8 @@ function need(index: number, tr: Transform, id: unknown, name: string): Located 
 function slot(at: Located, position: Position): { pos: number; wrap: boolean } {
   if (position === 'before') return { pos: at.pos, wrap: false };
   if (position === 'after') return { pos: at.pos + at.node.nodeSize, wrap: false };
+  // A layout block holds its children directly: the start of its content.
+  if (at.node.type.name !== 'blockContainer') return { pos: at.pos + 1, wrap: false };
   // firstChild: the start of the block's group, or a new group at the end of the block.
   if (at.node.childCount > 1) return { pos: at.pos + 1 + at.node.firstChild!.nodeSize + 1, wrap: false };
   return { pos: at.pos + at.node.nodeSize - 1, wrap: true };
@@ -109,11 +115,33 @@ function insertNodes(tr: Transform, pos: number, wrap: boolean, nodes: PmNode[])
   tr.insert(pos, content);
 }
 
+/**
+ * Removes the column at `pos`. A column list always holds two or more
+ * columns, so removing from a list of two leaves the other column's blocks in
+ * the list's place (a plain delete would make ProseMirror invent a column).
+ */
+function removeColumn(tr: Transform, pos: number): void {
+  const $col = tr.doc.resolve(pos);
+  const list = $col.parent;
+  const column = list.child($col.index());
+  if (list.childCount > 2) {
+    tr.delete(pos, pos + column.nodeSize);
+    return;
+  }
+  const rest = list.child($col.index() === 0 ? 1 : 0);
+  tr.replaceWith($col.before(), $col.after(), rest.content);
+}
+
 /** Removes a block, and the group around it when it was the group's only block. */
 function deleteBlock(tr: Transform, at: Located): void {
   const $pos = tr.doc.resolve(at.pos);
-  if ($pos.parent.childCount > 1) {
+  if (at.node.type.name === 'column') {
+    removeColumn(tr, at.pos);
+  } else if ($pos.parent.childCount > 1) {
     tr.delete(at.pos, at.pos + at.node.nodeSize);
+  } else if ($pos.parent.type.name === 'column') {
+    // A column emptied of blocks goes away.
+    removeColumn(tr, $pos.before());
   } else if ($pos.depth > 1) {
     tr.delete($pos.before(), $pos.after());
   } else {
@@ -213,6 +241,9 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
       }
       case 'update': {
         const at = need(index, tr, o.target, 'target');
+        if (at.node.type.name !== 'blockContainer') {
+          throw new OpsError(index, `update takes a content block; ${JSON.stringify(o.target)} is a ${at.node.type.name}.`, 'Update the blocks inside it, or use replaceRange, add and delete on the layout block.');
+        }
         const nodes = await inputsToNodes(index, [o.block]);
         if (nodes.length !== 1 || nodes[0]!.childCount > 1) {
           throw new OpsError(index, `update takes one block without children; the input made ${nodes.length} block(s).`, 'Send one block; use replaceRange to turn one block into several, and add for children.');

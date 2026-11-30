@@ -8,8 +8,10 @@ import { liveDocAccess } from '../live/access.ts';
 import { patchDoc, type HubAttribution } from '../live/hub-client.ts';
 import { attributionFor, failure, type Outcome } from '../live/service.ts';
 import { withLiveDoc } from '../live/transform.ts';
+import { indexLiveText, pageSearchText } from '../live/search.ts';
+import { logger } from '../logger.ts';
 import type { Storage } from '../storage/types.ts';
-import { MAX_PID_TEXT, readPageTexts, writePageText } from './pageText.ts';
+import { MAX_PID_TEXT, PAGE_TEXT, readPageTexts, writePageText } from './pageText.ts';
 import { splicePage } from './splice.ts';
 import { readPids, type PidInfo } from './stamp.ts';
 
@@ -61,15 +63,20 @@ export async function pageTextPids(documentId: string): Promise<string[]> {
  * people's first edits and comment anchors land in nodes that already
  * exist), and a kept pid whose uploaded text changed takes the upload's
  * text. A pid carried with its text unchanged keeps whatever people made of
- * it. `previous` is empty for a new page. Throws when the hub can't be
- * written: the publish then fails and nothing is recorded.
+ * it, and a pid the new base dropped loses its text (its comments are
+ * orphaned, as when their text is deleted). `previous` is empty for a new
+ * page. Throws when the hub can't be written: the publish then fails and
+ * nothing is recorded.
  */
 export async function writePageBase(documentId: string, html: string, previous: PidInfo[], by: HubAttribution): Promise<void> {
   const before = new Map(previous.map((p) => [p.pid, p.text]));
   await withLiveDoc(documentId, async ({ ydoc }) => {
     const sv = Y.encodeStateVector(ydoc);
+    const pids = readPids(html);
+    const kept = new Set(pids.map((p) => p.pid));
     ydoc.transact(() => {
-      for (const p of readPids(html)) {
+      for (const pid of readPageTexts(ydoc).keys()) if (!kept.has(pid)) ydoc.get(PAGE_TEXT).deleteAttr(pid);
+      for (const p of pids) {
         if (before.get(p.pid) === p.text) continue;
         writePageText(ydoc, p.pid, p.text, null);
       }
@@ -164,7 +171,11 @@ export async function setLivePageText(
       ydoc.transact(() => {
         for (const [pid, text] of entries) if (writePageText(ydoc, pid, text as string, base.get(pid)!)) done.push(pid);
       });
-      if (done.length > 0) await patchDoc(documentId, Y.encodeStateAsUpdate(ydoc, before), attributionFor(user, runId));
+      if (done.length > 0) {
+        await patchDoc(documentId, Y.encodeStateAsUpdate(ydoc, before), attributionFor(user, runId));
+        // Search failing never fails an edit that already landed.
+        await indexLiveText(documentId, pageSearchText(ydoc)).catch((err) => logger.warn({ err, documentId }, 'live search index failed'));
+      }
       return done;
     });
     return { ok: true, value: { documentId, runId, changed } };

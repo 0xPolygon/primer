@@ -1,21 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { BlockNoteView } from '@blocknote/ariakit';
-import { RenderInPortalElement, useCreateBlockNote, useExtension } from '@blocknote/react';
+import { getDefaultReactSlashMenuItems, RenderInPortalElement, SuggestionMenuController, useCreateBlockNote } from '@blocknote/react';
+import { combineByGroup, filterSuggestionItems } from '@blocknote/core';
 import { VersioningSidebar } from '@blocknote/react/versioning';
 import { SuggestionsExtension, YHubVersioningExtension, withCollaboration } from '@blocknote/core/y';
 import { CommentsExtension } from '@blocknote/core/comments';
 import type { VersioningController } from '@blocknote/core/extensions';
+import { MAIN_TAB, primerSchema, primerSlashItems, tabFragmentName } from '@primer/blocks';
 import '@blocknote/core/fonts/inter.css';
 import '@blocknote/ariakit/style.css';
+import '@primer/blocks/blocks.css';
 import './editorTheme.css';
 import { ConnectionStatus } from './ConnectionStatus.tsx';
 import { CommentsPanel } from './CommentsPanel.tsx';
+import { TabStrip, useTabs } from './TabStrip.tsx';
 import { CommentHighlights } from './commentHighlights.ts';
 import { PrimerThreadStore, type StoreViewer } from './PrimerThreadStore.ts';
 import { SuggestionBar } from './SuggestionBar.tsx';
 import {
-  LIVE_FRAGMENT,
   createLiveConnection,
   createSuggestionConnection,
   fetchLiveInfo,
@@ -125,6 +128,10 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
   const [suggestion, setSuggestion] = useState<SuggestionConnection | null>(null);
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const tabs = useTabs(live.doc);
+  const [selectedTab, setSelectedTab] = useState(MAIN_TAB);
+  // A tab someone else deleted falls back to the first.
+  const activeTab = tabs.some((t) => t.id === selectedTab) ? selectedTab : MAIN_TAB;
 
   // The suggestion branch is opened on first use and kept while the viewer
   // moves between suggesting and reviewing; leaving both closes it.
@@ -181,6 +188,7 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
         </div>
         <PanelTabs panel={panel} setPanel={setPanel} historyAvailable={mode === 'edit'} tab={tab} />
       </div>
+      <TabStrip doc={live.doc} tabs={tabs} active={activeTab} onSelect={setSelectedTab} canWrite={canWrite && mode === 'edit'} />
       {suggesting && suggestError ? (
         <div className="flex flex-1 flex-col items-start gap-2 p-6" role="alert">
           <p className="text-sm text-red-700 dark:text-red-400">Could not open the suggestions. {suggestError}</p>
@@ -194,8 +202,9 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
         </div>
       ) : (
         <EditorPane
-          key={suggesting ? 'suggestions' : 'document'}
+          key={`${suggesting ? 'suggestions' : 'document'}:${activeTab}`}
           live={live}
+          activeTab={activeTab}
           suggestion={suggesting ? suggestion : null}
           mode={mode}
           versionId={versionId}
@@ -239,6 +248,8 @@ function PanelTabs({
 
 type EditorPaneProps = Pick<LiveEditorProps, 'versionId' | 'canWrite' | 'viewer' | 'theme'> & {
   live: LiveConnection;
+  /** The tab shown: one editor per tab, bound to that tab's fragment. */
+  activeTab: string;
   /** Set in suggesting and reviewing: the branch and its renderer against main. */
   suggestion: SuggestionConnection | null;
   mode: Mode;
@@ -249,8 +260,8 @@ type EditorPaneProps = Pick<LiveEditorProps, 'versionId' | 'canWrite' | 'viewer'
 };
 
 /** The editor itself. Remounted (keyed by the parent) when it moves between the document and its suggestions. */
-function EditorPane({ live, suggestion, mode, versionId, canWrite, viewer, theme, panel, setPanel, panelEl, setPanelEl }: EditorPaneProps) {
-  const store = useMemo(() => new PrimerThreadStore(versionId, viewer), [versionId, viewer]);
+function EditorPane({ live, activeTab, suggestion, mode, versionId, canWrite, viewer, theme, panel, setPanel, panelEl, setPanelEl }: EditorPaneProps) {
+  const store = useMemo(() => new PrimerThreadStore(versionId, viewer, activeTab), [versionId, viewer, activeTab]);
   const highlights = useMemo(
     () => new CommentHighlights(store, (id) => {
       setPanel('comments');
@@ -261,17 +272,21 @@ function EditorPane({ live, suggestion, mode, versionId, canWrite, viewer, theme
   // Set once the editor exists (the highlight click handler needs it).
   const editorRef = useMemo(() => ({ current: null as ReturnType<typeof useCreateBlockNote> | null }), []);
 
+  // Comment and suggestion authors, people and agents, by the names Primer gives them.
   const resolveUsers = useMemo(
-    () => async (ids: string[]) =>
-      ids.map((id) => ({ id, username: id === viewer.id ? viewer.name : (store.names.get(id) ?? id), avatarUrl: '' })),
+    () => async (ids: string[]) => {
+      const names = await store.resolveNames(ids.filter((id) => id !== viewer.id));
+      return ids.map((id) => ({ id, username: id === viewer.id ? viewer.name : names.get(id)!, avatarUrl: '' }));
+    },
     [store, viewer.id, viewer.name],
   );
 
   const editor = useCreateBlockNote(
     withCollaboration({
+      schema: primerSchema,
       collaboration: {
         provider: live.provider,
-        fragment: live.doc.get(LIVE_FRAGMENT),
+        fragment: live.doc.get(tabFragmentName(activeTab)),
         user: { id: viewer.id, name: viewer.name, color: colourFor(viewer.id) },
         resolveUsers,
         ...(suggestion ? { suggestionDoc: suggestion.doc, renderer: suggestion.renderer } : {}),
@@ -283,11 +298,12 @@ function EditorPane({ live, suggestion, mode, versionId, canWrite, viewer, theme
         highlights.extension(),
       ],
     }),
-    [live, suggestion, store, highlights],
+    [live, suggestion, store, highlights, activeTab],
   );
   editorRef.current = editor;
   useEffect(() => {
     store.editor = editor;
+    store.main = suggestion ? live.doc : null;
     // A comment link (#thread-<id>, as notifications send) opens that thread.
     const linked = /^#thread-(.+)$/.exec(window.location.hash)?.[1];
     void store.refresh().then(() => {
@@ -297,7 +313,7 @@ function EditorPane({ live, suggestion, mode, versionId, canWrite, viewer, theme
     });
     const timer = setInterval(() => void store.refresh(), THREAD_POLL_MS);
     return () => clearInterval(timer);
-  }, [store, editor]);
+  }, [store, editor, suggestion, live]);
 
   // Suggesting writes to the branch; reviewing shows the branch marked up
   // against the document, with no typing.
@@ -322,7 +338,11 @@ function EditorPane({ live, suggestion, mode, versionId, canWrite, viewer, theme
       {mode === 'review' && <SuggestionBar editor={editor} canAccept={canWrite} />}
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto py-4">
-          <BlockNoteView editor={editor} theme={theme} editable={editable}>
+          <BlockNoteView editor={editor} theme={theme} editable={editable} slashMenu={false}>
+            <SuggestionMenuController
+              triggerCharacter="/"
+              getItems={async (query) => filterSuggestionItems(combineByGroup(getDefaultReactSlashMenuItems(editor), primerSlashItems(editor)), query)}
+            />
             {panelEl && panel !== 'none' && (
               <RenderInPortalElement target={panelEl}>
                 {panel === 'history' ? (

@@ -6,7 +6,7 @@ import { publishDocument } from '../lib/publish.ts';
 import { renderLivePage } from '../page/service.ts';
 import type { Storage } from '../storage/types.ts';
 import { exportMarkdown } from './export.ts';
-import { withLiveDoc } from './transform.ts';
+import { docTabs, withLiveDoc } from './transform.ts';
 
 export type FrozenVersion = { versionId: string; versionNumber: number };
 
@@ -29,7 +29,7 @@ export async function freezeLiveDocument(
   if (page) {
     content = await renderLivePage(storage, documentId);
   } else {
-    content = await withLiveDoc(documentId, async ({ pm }) => exportMarkdown(pm));
+    content = await withLiveDoc(documentId, async ({ ydoc }) => exportMarkdown(docTabs(ydoc)));
     if (content.trim() === '') throw new FreezeError('The document is empty; there is nothing to share yet.');
   }
   const result = await publishDocument(storage, {
