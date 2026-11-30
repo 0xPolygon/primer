@@ -11,6 +11,7 @@ import { parsePrimerUrl } from './urlResolve.ts';
 import { logger } from '../logger.ts';
 import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
+import { parseDocumentMode } from '../lib/documentMode.ts';
 import {
   canRead, canEdit, effectiveRole, loadCollaboratorRole, type Visibility,
 } from '../lib/permissions.ts';
@@ -204,6 +205,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           deletedAt: documents.deletedAt,
           uploaderDisplayName: users.displayName,
@@ -254,6 +256,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: doc.uploaderId,
           uploaderDisplayName: doc.uploaderDisplayName,
           visibility: doc.visibility,
+          mode: doc.mode,
           createdAt: doc.createdAt.toISOString(),
         },
         latestVersion: {
@@ -472,9 +475,12 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const description = typeof args.description === 'string' ? args.description.trim() || undefined : undefined;
       const content = typeof args.content === 'string' ? args.content : '';
       const format = args.format === 'markdown' ? 'markdown' : 'html';
+      const modeResult = parseDocumentMode(args.mode, format);
 
       if (!title) return err('bad_request', 'title is required');
       if (!content) return err('bad_request', 'content is required');
+      if (!modeResult.ok) return err('bad_request', modeResult.message);
+      const mode = modeResult.mode;
 
       let preparedHtml: string;
       if (format === 'markdown') {
@@ -512,6 +518,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
             title,
             description: description ?? null,
             uploaderId: user.id,
+            mode,
           });
           await tx.insert(versions).values({
             id: versionId,
@@ -522,6 +529,8 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
             versionNote: null,
           });
         });
+        // SEAM (chunk 2 integration): import a live document's content into
+        // its y/hub room here, as routes/upload.ts does.
       } catch (e) {
         try { await deps.storage.delete(storageKey); } catch {}
         return err('bad_request', 'Failed to persist document.');
@@ -673,6 +682,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           uploaderDisplayName: users.displayName,
         })
@@ -692,6 +702,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderId: r.uploaderId,
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
+        mode: r.mode,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -744,6 +755,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           uploaderDisplayName: users.displayName,
         })
@@ -763,6 +775,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderId: r.uploaderId,
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
+        mode: r.mode,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -1160,12 +1173,13 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
     inputSchema: { versionId: z.string().optional(), documentId: z.string().optional() },
   },
   primer_create_document: {
-    description: 'Create a new Primer document and upload the initial version. Returns the doc URL.',
+    description: "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default for markdown; html is immutable for now) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards.",
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),
       content: z.string(),
       format: z.enum(['html', 'markdown']),
+      mode: z.enum(['live', 'immutable']).optional(),
     },
   },
   primer_add_version: {

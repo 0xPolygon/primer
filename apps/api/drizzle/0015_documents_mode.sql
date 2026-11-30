@@ -1,0 +1,1 @@
+ALTER TABLE "documents" ADD COLUMN "mode" text DEFAULT 'immutable' NOT NULL;
