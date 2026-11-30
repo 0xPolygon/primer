@@ -25,10 +25,11 @@ const RANK: Record<EffectiveRole, number> = { stranger: 0, commenter: 1, respond
 export async function loadEffectiveRole(
   doc: { id: string; uploaderId: string; visibility: Visibility },
   actor: AuthUser,
+  conn: Pick<typeof db, 'execute'> = db,
 ): Promise<EffectiveRole> {
   const via = actor.kind === 'agent' ? actor.viaUserId : null;
   const ids = via ? [actor.id, via] : [actor.id];
-  const rows = (await db.execute(sql`
+  const rows = (await conn.execute(sql`
     SELECT dc.user_id AS "userId", dc.role AS role
       FROM document_collaborators dc
      WHERE dc.document_id = ${doc.id}
@@ -38,21 +39,21 @@ export async function loadEffectiveRole(
 
   if (actor.kind === 'person') {
     if (doc.uploaderId === actor.id) return 'owner';
-    if (await isAgentOf(doc.uploaderId, actor.id)) return 'owner';
+    if (await isAgentOf(doc.uploaderId, actor.id, conn)) return 'owner';
     return roleOf(actor.id);
   }
 
   const own: EffectiveRole = doc.uploaderId === actor.id ? 'owner' : roleOf(actor.id);
   if (!via) return own;
   let viaRole: EffectiveRole =
-    doc.uploaderId === via || (await isAgentOf(doc.uploaderId, via)) ? 'owner' : roleOf(via);
+    doc.uploaderId === via || (await isAgentOf(doc.uploaderId, via, conn)) ? 'owner' : roleOf(via);
   if (viaRole === 'owner') viaRole = 'editor';
   return RANK[own] >= RANK[viaRole] ? own : viaRole;
 }
 
-async function isAgentOf(userId: string, personId: string): Promise<boolean> {
+async function isAgentOf(userId: string, personId: string, conn: Pick<typeof db, 'execute'> = db): Promise<boolean> {
   if (!userId.startsWith('agent_')) return false;
-  const [row] = (await db.execute(sql`
+  const [row] = (await conn.execute(sql`
     SELECT 1 AS hit FROM users WHERE id = ${userId} AND via_user_id = ${personId} LIMIT 1
   `)) as unknown as { hit: number }[];
   return row !== undefined;
