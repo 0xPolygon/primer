@@ -9,20 +9,29 @@ type Located = { from: number; to: number; text: string };
 
 const SUGGESTION_MARKS = ['y-attributed-insert', 'y-attributed-delete', 'y-attributed-format'];
 
-/** Every suggestion in the text shown, in document order. */
+type PmNode = { isText: boolean; nodeSize: number; textContent: string; marks: readonly { type: { name: string } }[] };
+
+/**
+ * Every suggestion in the text shown, in document order. A suggested block
+ * (a new paragraph, say) carries the mark on the block itself: it is one
+ * suggestion, its whole range, with the text inside it.
+ */
 function suggestionsIn(editor: Editor): Located[] {
   const ext = editor.getExtension(SuggestionsExtension);
   if (!ext) return [];
   const out: Located[] = [];
-  editor.prosemirrorState.doc.descendants((node: { isText: boolean; marks: readonly { type: { name: string } }[] }, pos: number) => {
-    if (!node.isText) return;
-    for (const mark of node.marks) {
-      if (!SUGGESTION_MARKS.includes(mark.type.name)) continue;
-      const found = ext.getMarkAtPos(pos + 1, mark.type.name) ?? ext.getMarkAtPos(pos, mark.type.name);
-      if (found && !out.some((s) => s.from === found.range.from && s.to === found.range.to)) {
-        out.push({ from: found.range.from, to: found.range.to, text: found.text });
-      }
+  editor.prosemirrorState.doc.descendants((node: PmNode, pos: number) => {
+    const mark = node.marks.find((m) => SUGGESTION_MARKS.includes(m.type.name));
+    if (!mark) return true;
+    if (!node.isText) {
+      out.push({ from: pos, to: pos + node.nodeSize, text: node.textContent });
+      return false;
     }
+    const found = ext.getMarkAtPos(pos + 1, mark.type.name) ?? ext.getMarkAtPos(pos, mark.type.name);
+    if (found && !out.some((s) => s.from === found.range.from && s.to === found.range.to)) {
+      out.push({ from: found.range.from, to: found.range.to, text: found.text });
+    }
+    return true;
   });
   return out.sort((a, b) => a.from - b.from);
 }
@@ -65,7 +74,8 @@ export function SuggestionBar({
     const onClick = (e: MouseEvent) => {
       if (!editor.domElement?.contains(e.target as Node)) return;
       const found = ext?.getSuggestionAtCoords({ left: e.clientX, top: e.clientY });
-      setAt(found ? { from: found.range.from, to: found.range.to, text: found.text } : null);
+      // Text inside a suggested block is that block's suggestion.
+      setAt((found && suggestionsIn(editor).find((s) => s.from <= found.range.from && found.range.to <= s.to)) || null);
       setNotice(null);
     };
     document.addEventListener('click', onClick);

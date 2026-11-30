@@ -124,11 +124,17 @@ describe('live document, two browsers', () => {
     const b = await open(documentId);
 
     // A types; B sees it. Then B types; A sees it.
-    await editor(a.page).click();
-    await a.page.keyboard.type('Hello brave world');
+    // Both type at the end of the last line ("start"): a click at the right
+    // end of its paragraph, wherever the layout puts the text.
+    const toLineEnd = async (page: Page) => {
+      const line = editor(page).locator('p').last();
+      const box = (await line.boundingBox())!;
+      await line.click({ position: { x: box.width - 2, y: box.height / 2 } });
+    };
+    await toLineEnd(a.page);
+    await a.page.keyboard.type(' Hello brave world');
     await expect.poll(() => text(b.page), { timeout: 15_000 }).toContain('Hello brave world');
-    await editor(b.page).click();
-    await b.page.keyboard.press('Control+End');
+    await toLineEnd(b.page);
     await b.page.keyboard.type(' and more');
     await expect.poll(() => text(a.page), { timeout: 15_000 }).toContain('Hello brave world and more');
 
