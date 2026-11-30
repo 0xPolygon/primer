@@ -37,6 +37,7 @@ vi.mock('../live/hub-client.ts', async () => {
     rollbackRun: async () => {},
     deleteDoc: async () => {},
     recheckAccess: async () => {},
+    HubUnavailableError: class HubUnavailableError extends Error {},
   };
 });
 
