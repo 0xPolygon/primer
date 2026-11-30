@@ -58,7 +58,8 @@ export function UploadPage() {
       fd.append('file', file);
       fd.append('title', title);
       if (description) fd.append('description', description);
-      fd.append('mode', liveAvailable ? mode : 'immutable');
+      // Live is the server's default for Markdown when it runs live documents.
+      if (!liveAvailable || mode === 'immutable') fd.append('mode', 'immutable');
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
       if (!res.ok) {

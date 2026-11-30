@@ -78,7 +78,7 @@ export function commentRecords(threads: ThreadsListResponse) {
 function anchorText(anchor: ThreadDTO['anchor']): string {
   if (isTextRangeAnchor(anchor)) return anchor.selectorText;
   if (isElementPathAnchor(anchor)) return anchor.innerText ?? '';
-  return '';
+  return anchor.quote;
 }
 
 function anchorQuote(anchor: ThreadDTO['anchor']): string {
@@ -89,7 +89,7 @@ function anchorQuote(anchor: ThreadDTO['anchor']): string {
     // it, else surface a placeholder so the line stays well-formed.
     return anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
   }
-  return '(no quote)';
+  return anchor.quote;
 }
 
 function renderComment(comment: CommentDTO): string {

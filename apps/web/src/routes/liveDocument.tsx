@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useDocument, useEditDocument, useDeleteDocument } from '../queries/documents.ts';
+import { useVersionsQuery } from '../queries/versions.ts';
 import { useMe } from '../queries/me.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import { useTheme } from '../lib/useTheme.ts';
@@ -20,6 +21,8 @@ const LiveEditor = lazy(() => import('../live/LiveEditor.tsx'));
 export function LiveDocumentPage({ docId }: { docId: string }) {
   const navigate = useNavigate();
   const docQuery = useDocument(docId);
+  // Live threads hang on version 1 (the live text); later versions are frozen exports.
+  const liveVersionId = useVersionsQuery(docId).data?.versions.find((v) => v.versionNumber === 1)?.id;
   const me = useMe();
   const editDoc = useEditDocument(docId);
   const deleteDoc = useDeleteDocument(docId);
@@ -43,11 +46,11 @@ export function LiveDocumentPage({ docId }: { docId: string }) {
   if (docQuery.isError) {
     return <p className="p-6 text-sm text-neutral-700 dark:text-neutral-300">This document does not exist, or you cannot open it.</p>;
   }
-  if (!docQuery.data || !viewer) {
+  if (!docQuery.data || !viewer || !liveVersionId) {
     return <p className="p-6 text-sm text-neutral-600 dark:text-neutral-400">Loading…</p>;
   }
 
-  const { document, latestVersion, myRole } = docQuery.data;
+  const { document, myRole } = docQuery.data;
   const canEdit = canEditDoc(myRole);
 
   return (
@@ -98,7 +101,7 @@ export function LiveDocumentPage({ docId }: { docId: string }) {
         </div>
       </header>
       <Suspense fallback={<p className="p-6 text-sm text-neutral-600 dark:text-neutral-400">Loading editor…</p>}>
-        <LiveEditor documentId={docId} versionId={latestVersion.id} canWrite={canEdit} viewer={viewer} theme={theme} />
+        <LiveEditor documentId={docId} versionId={liveVersionId} canWrite={canEdit} viewer={viewer} theme={theme} />
       </Suspense>
       {showShare && <ShareModal open docId={docId} onClose={() => setShowShare(false)} />}
     </div>

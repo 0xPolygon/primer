@@ -1,7 +1,8 @@
 /** Raised when a live-document call is over a per-pod limit; callers answer 429. */
 export class LiveLimitError extends Error {
   readonly status = 429;
-  constructor(message: string) {
+  /** `retryable`: busy slots pass; a document over the byte cap stays over it. */
+  constructor(message: string, readonly retryable: boolean) {
     super(message);
     this.name = 'LiveLimitError';
   }
@@ -27,7 +28,7 @@ let active = 0;
 
 /** Runs `fn` in one of the pod's transform slots, or refuses when all are busy. */
 export async function withTransformSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= maxTransforms()) throw new LiveLimitError('Too many live-document edits are running on this server; retry shortly.');
+  if (active >= maxTransforms()) throw new LiveLimitError('Too many live-document edits are running on this server; retry shortly.', true);
   active += 1;
   try {
     return await fn();
@@ -39,6 +40,6 @@ export async function withTransformSlot<T>(fn: () => Promise<T>): Promise<T> {
 /** Refuses a document state over the byte cap, before anything decodes it. */
 export function checkDocBytes(update: Uint8Array): void {
   if (update.byteLength > maxDocBytes()) {
-    throw new LiveLimitError(`This document is ${update.byteLength} bytes, over the ${maxDocBytes()}-byte limit for edits and reads.`);
+    throw new LiveLimitError(`This document is ${update.byteLength} bytes, over the ${maxDocBytes()}-byte limit for edits and reads.`, false);
   }
 }

@@ -52,20 +52,23 @@ async function purgeLocked(deps: { storage: Storage }, startedAt: number): Promi
   };
 
   const candidates = (await db.execute(sql`
-    SELECT id FROM documents
+    SELECT id, mode FROM documents
     WHERE deleted_at IS NOT NULL
       AND deleted_at < now() - make_interval(days => ${RESTORE_WINDOW_DAYS})
     ORDER BY deleted_at ASC
-  `)) as unknown as { id: string }[];
+  `)) as unknown as { id: string; mode: string }[];
 
-  for (const { id: docId } of candidates) {
-    // Erase the live copy first: if y/hub is unreachable the row stays, and
-    // the next purge round retries, rather than losing the only pointer to it.
-    try {
-      await deleteDoc(docId);
-    } catch (err) {
-      logger.warn({ docId, err }, 'purge: live document delete failed; retrying next round');
-      continue;
+  for (const { id: docId, mode } of candidates) {
+    // Erase a live document's room first: if y/hub is unreachable the row
+    // stays, and the next purge round retries, rather than losing the only
+    // pointer to it.
+    if (mode === 'live') {
+      try {
+        await deleteDoc(docId);
+      } catch (err) {
+        logger.warn({ docId, err }, 'purge: live document delete failed; retrying next round');
+        continue;
+      }
     }
 
     const versionRows = await db

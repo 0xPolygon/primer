@@ -3,6 +3,7 @@ import { db, sql as pg } from '../db/client.ts';
 import { documents, liveIndexCursor } from '../db/schema.ts';
 import { logger } from '../logger.ts';
 import { hubConfigured, listUpdatedDocs } from '../live/hub-client.ts';
+import { LiveLimitError } from '../live/limits.ts';
 import { reindexLiveDoc } from '../live/search.ts';
 
 // People type into live documents over y/hub's socket, which Primer never
@@ -30,7 +31,7 @@ export async function indexUpdatedLiveDocs(): Promise<LiveIndexReport> {
     try {
       const [stored] = await db.select({ cursor: liveIndexCursor.cursor }).from(liveIndexCursor).where(eq(liveIndexCursor.id, 1));
       let since = stored?.cursor ?? 0;
-      for (let page = 0; page < MAX_PAGES; page++) {
+      pages: for (let page = 0; page < MAX_PAGES; page++) {
         const { documentIds, cursor } = await listUpdatedDocs(since);
         const ids = documentIds.filter((id) => UUID.test(id));
         const live =
@@ -45,9 +46,11 @@ export async function indexUpdatedLiveDocs(): Promise<LiveIndexReport> {
             await reindexLiveDoc(id);
             report.indexed += 1;
           } catch (err) {
-            // The document is re-indexed on its next change.
             report.failed += 1;
             logger.warn({ err, documentId: id }, 'live index: reindex failed');
+            // Over the byte cap stays over it: skip. Anything else (y/hub
+            // down, slots busy) retries this page on the next run.
+            if (!(err instanceof LiveLimitError && !err.retryable)) break pages;
           }
         }
         await db

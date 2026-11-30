@@ -113,7 +113,7 @@ function formatCommentsMarkdown(
     } else if (isElementPathAnchor(anchor)) {
       quote = anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
     } else {
-      quote = '(no quote)';
+      quote = anchor.quote;
     }
     const badge = thread.resolvedAt === null ? '[open]' : '[resolved]';
     const placement = thread.contextChanged ? ' (context changed)' : '';
@@ -1153,7 +1153,7 @@ async function loadThreads(
 function anchorText(anchor: ThreadDTO['anchor']): string {
   if (isTextRangeAnchor(anchor)) return anchor.selectorText;
   if (isElementPathAnchor(anchor)) return anchor.innerText ?? '';
-  return '';
+  return anchor.quote;
 }
 
 /** One flat record per live comment, with the ids an agent needs to reply in

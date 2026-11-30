@@ -79,3 +79,9 @@ export function usePublishExternalShare(docId: string) {
       body: JSON.stringify(body),
     }));
 }
+
+/** A live document: publish its current text (the server stores it as a new immutable version). */
+export function usePublishLiveExternalShare(docId: string) {
+  return useInvalidating<void>(docId, () =>
+    api(`/api/documents/${docId}/external-share/freeze`, { method: 'POST' }));
+}

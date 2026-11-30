@@ -27,6 +27,7 @@ export async function freezeLiveDocument(
     filename: 'live.md',
     format: 'markdown',
     versionNote,
+    liveExport: true,
   });
   if (!result.ok) throw new FreezeError(result.refusal.message);
   return { versionId: result.versionId, versionNumber: result.versionNumber };

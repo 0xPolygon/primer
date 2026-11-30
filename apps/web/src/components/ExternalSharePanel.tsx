@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   useExternalShare, useCreateExternalShare, useRevokeExternalShare,
-  useAddExternalRecipient, useRevokeExternalRecipient, usePublishExternalShare,
+  useAddExternalRecipient, useRevokeExternalRecipient, usePublishExternalShare, usePublishLiveExternalShare,
 } from '../queries/externalShare.ts';
+import { useDocument } from '../queries/documents.ts';
 import { useVersionsQuery } from '../queries/versions.ts';
 import { copyText } from '../lib/clipboardCopy.ts';
 import { ViewActivityModal } from './ViewActivityModal.tsx';
@@ -30,6 +31,8 @@ export function ExternalSharePanel({ docId }: Props) {
   const addRecipient = useAddExternalRecipient(docId);
   const revokeRecipient = useRevokeExternalRecipient(docId);
   const publish = usePublishExternalShare(docId);
+  const publishLive = usePublishLiveExternalShare(docId);
+  const live = useDocument(docId).data?.document.mode === 'live';
   const [email, setEmail] = useState('');
   const [publishTarget, setPublishTarget] = useState('');
   const [confirmRevoke, setConfirmRevoke] = useState(false);
@@ -115,9 +118,19 @@ export function ExternalSharePanel({ docId }: Props) {
                 {latestVersionNumber !== null && data.share.publishedVersionNumber !== latestVersionNumber && (
                   <span className="text-amber-600"> — latest internal is v{latestVersionNumber}</span>
                 )}
-                . New uploads change nothing externally until re-published.
+                . {live ? 'Edits' : 'New uploads'} change nothing externally until re-published.
               </p>
             )}
+            {live ? (
+              <button
+                type="button"
+                disabled={publishLive.isPending}
+                onClick={() => publishLive.mutate()}
+                className="mt-2 rounded bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 px-3 py-1 text-xs font-medium disabled:opacity-40"
+              >
+                Publish the current text
+              </button>
+            ) : (
             <div className="mt-2 flex items-center gap-2">
               <select
                 value={publishTarget}
@@ -138,6 +151,7 @@ export function ExternalSharePanel({ docId }: Props) {
                 Publish to external
               </button>
             </div>
+            )}
           </div>
 
           <form

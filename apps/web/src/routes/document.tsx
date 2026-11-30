@@ -131,6 +131,8 @@ export function DocumentPage() {
       : `/d/${canonicalDocId}`;
     return <Navigate to={target} replace />;
   }
+  // A numbered version is a stored snapshot (a live document's frozen exports too).
+  if (versionNumberParam) return <DocumentPageInner />;
   return <DocumentModeSwitch docId={canonicalDocId ?? ''} />;
 }
 

@@ -99,8 +99,7 @@ export function createPrimerAuth({ primerUrl, secret, org, identityHeader, timeo
         // labelling its own edits could fake agent authorship or make a run
         // undo take human edits with it.
         if (customAttributions !== undefined) throw apiError(403, 'customAttributions are set by Primer only');
-        if (!cookie && !authorization && !identity) return null;
-
+        // Even with no credential Primer decides (its dev mock sign-in needs none).
         const { userid } = await ask({ cookie, authorization, identity });
         if (!userid) return null;
         /** @type {{ userid: string, cookie?: string, authorization?: string, identity?: string }} */

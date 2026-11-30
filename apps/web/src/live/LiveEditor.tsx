@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { BlockNoteView } from '@blocknote/ariakit';
 import { RenderInPortalElement, useCreateBlockNote, useExtension } from '@blocknote/react';
 import { VersioningSidebar } from '@blocknote/react/versioning';
@@ -46,6 +47,7 @@ export default function LiveEditor(props: LiveEditorProps) {
   const [synced, setSynced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const qc = useQueryClient();
 
   // One effect makes and tears down the connection, so a remount (React runs
   // effects twice in development) never reuses a destroyed provider.
@@ -58,6 +60,18 @@ export default function LiveEditor(props: LiveEditorProps) {
         if (cancelled) return;
         created = createLiveConnection(info);
         created.provider.on('sync', (state: boolean) => state && setSynced(true));
+        // y/hub closes with 4401 whenever this person's access changes (a role
+        // change too). Still allowed: reload the role and reconnect at the new level.
+        created.provider.on('closed', (event: { code: number }) => {
+          if (event.code !== 4401 || cancelled) return;
+          fetchLiveInfo(props.documentId)
+            .then(() => {
+              if (cancelled) return;
+              void qc.invalidateQueries({ queryKey: ['document', props.documentId] });
+              setAttempt((n) => n + 1);
+            })
+            .catch(() => undefined);
+        });
         if (created.provider.synced) setSynced(true);
         setLive(created);
       })
@@ -68,7 +82,7 @@ export default function LiveEditor(props: LiveEditorProps) {
       setLive(null);
       created?.destroy();
     };
-  }, [props.documentId, attempt]);
+  }, [props.documentId, attempt, qc]);
 
   if (error) {
     return (
