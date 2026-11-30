@@ -231,7 +231,7 @@ export class MailgunNotifier implements Notifier {
     if (args.addedUserId === args.addedByUserId) return;
 
     const rows = (await db
-      .select({ id: users.id, displayName: actorNameColumn, email: users.email })
+      .select({ id: users.id, displayName: actorNameColumn, email: users.email, kind: users.kind })
       .from(users)
       .where(inArray(users.id, [args.addedUserId, args.addedByUserId]))) as UserRow[];
     const recipient = rows.find((u) => u.id === args.addedUserId);
@@ -239,6 +239,8 @@ export class MailgunNotifier implements Notifier {
       logger.warn({ addedUserId: args.addedUserId }, 'collab: added user not in users table, skipping');
       return;
     }
+    // Agents have no mailbox (auth/agents.ts).
+    if (recipient.kind === 'agent') return;
     const actor = rows.find((u) => u.id === args.addedByUserId);
     const actorName = actor?.displayName ?? 'Someone';
 

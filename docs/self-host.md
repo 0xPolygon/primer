@@ -24,7 +24,7 @@ database. Back up the `primer-pg` and `primer-blobs` volumes.
 | `POSTGRES_PASSWORD` | yes | Password for the bundled Postgres |
 | `AUTH_BASE_URL` | yes | Public URL of the instance (secure cookies, links in emails, OAuth issuer for MCP) |
 | `AUTH_MODE` | yes | `proxy` for this guide (also `okta`, or `mock` for local dev) |
-| `ADMIN_EMAILS` | no | Comma-separated admin emails (may mint service tokens) |
+| `ADMIN_EMAILS` | no | Comma-separated admin emails (may read usage stats) |
 | `PROXY_AUTH_HEADER` | proxy mode | Request header carrying the identity JWT (e.g. `x-identity`) |
 | `PROXY_AUTH_PUBLIC_KEY` | one of | PEM public key (SPKI) that verifies the JWT: Ed25519, RSA or EC. `\n` escapes are accepted |
 | `PROXY_AUTH_JWKS_URL` | one of | URL of a JWKS the proxy publishes (cached, keys rotate). Must be `https://` (`http://` only for localhost) |
