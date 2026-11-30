@@ -1,36 +1,54 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
-import { canEdit, canRead, effectiveRole, loadCollaboratorRole, type Visibility } from '../lib/permissions.ts';
+import { canEdit, canRead, loadEffectiveRole, type EffectiveRole, type Visibility } from '../lib/permissions.ts';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A live, undeleted document and the caller's role on it; null when there is
+ *  none or the caller can't read it (both read as "not found"). */
+async function loadLiveDoc(
+  documentId: string,
+  user: AuthUser,
+): Promise<{ title: string; mode: string; role: EffectiveRole } | null> {
+  if (!UUID.test(documentId)) return null;
+  const [doc] = await db
+    .select({
+      title: documents.title,
+      uploaderId: documents.uploaderId,
+      visibility: documents.visibility,
+      mode: documents.mode,
+      deletedAt: documents.deletedAt,
+    })
+    .from(documents)
+    .where(eq(documents.id, documentId));
+  if (!doc || doc.deletedAt !== null) return null;
+  const visibility = doc.visibility as Visibility;
+  const role = await loadEffectiveRole({ id: documentId, uploaderId: doc.uploaderId, visibility }, user);
+  if (!canRead(visibility, role)) return null;
+  return { title: doc.title, mode: doc.mode, role };
+}
 
 /**
- * What a caller may do on a live document: `none`, `read` (readers,
- * commenters, responders, and every bearer credential: agents write through
- * the MCP tools, never the socket), or `write` (owner and editors).
+ * What a caller may do on a live document's socket: `none` (also for every
+ * immutable document, which has no live copy), `read` (readers, commenters,
+ * responders, and every bearer credential: agents write through the MCP
+ * tools, never the socket), or `write` (owner and editors).
  */
 export type LiveAccess = 'none' | 'read' | 'write';
 
 export async function liveAccess(
-  user: { id: string },
+  user: AuthUser,
   authMethod: 'bearer' | 'cookie' | 'mock' | undefined,
   scopes: readonly ApiTokenScope[] | null,
   documentId: string,
 ): Promise<LiveAccess> {
   if (scopes && !scopes.includes('documents:read')) return 'none';
-  const [doc] = await db
-    .select({ uploaderId: documents.uploaderId, visibility: documents.visibility })
-    .from(documents)
-    .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
-    .limit(1);
-  if (!doc) return 'none';
-  const role = effectiveRole(
-    { uploaderId: doc.uploaderId, visibility: doc.visibility as Visibility },
-    user.id,
-    await loadCollaboratorRole(documentId, user.id),
-  );
-  if (!canRead(doc.visibility as Visibility, role)) return 'none';
-  return authMethod !== 'bearer' && canEdit(role) ? 'write' : 'read';
+  const doc = await loadLiveDoc(documentId, user);
+  if (!doc || doc.mode !== 'live') return 'none';
+  return authMethod !== 'bearer' && canEdit(doc.role) ? 'write' : 'read';
 }
 
 /**
@@ -58,4 +76,25 @@ export function hubPermissions(access: LiveAccess): object | null {
       changeset: '-r--',
     },
   };
+}
+
+export type LiveFailure = { ok: false; code: 'not_found' | 'forbidden' | 'bad_request' | 'rate_limited'; message: string };
+export type LiveDocAccess = { ok: true; title: string };
+
+/**
+ * The caller's access to a live document for the MCP block tools: it must
+ * exist, be readable by the caller (a non-reader is told "not found"), be a
+ * live document, and, when `write` is set, be editable by the caller (owner
+ * or editor).
+ */
+export async function liveDocAccess(documentId: string, user: AuthUser, write: boolean): Promise<LiveDocAccess | LiveFailure> {
+  const doc = await loadLiveDoc(documentId, user);
+  if (!doc) return { ok: false, code: 'not_found', message: 'document not found' };
+  if (doc.mode !== 'live') {
+    return { ok: false, code: 'bad_request', message: 'this is an immutable document; block tools work on live documents only' };
+  }
+  if (write && !canEdit(doc.role)) {
+    return { ok: false, code: 'forbidden', message: 'only the document owner or editor collaborators can edit it' };
+  }
+  return { ok: true, title: doc.title };
 }

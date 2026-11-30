@@ -14,6 +14,8 @@ import {
 } from '../lib/permissions.ts';
 import { generateShareToken } from '../external/tokens.ts';
 import { deleteSessionsForRecipient, deleteSessionsForShare } from '../external/session.ts';
+import { FreezeError, freezeLiveDocument } from '../live/freeze.ts';
+import { LiveLimitError } from '../live/limits.ts';
 
 const DEFAULT_EXPIRY_DAYS = 90;
 const MAX_EXPIRY_DAYS = 365;
@@ -243,6 +245,32 @@ export function registerExternalShareAdminRoutes(
       .where(eq(externalShares.id, share.id));
     logger.info({ docId, shareId: share.id, versionId }, 'external share published');
     return c.json({ ok: true });
+  });
+
+  // Sharing a live document: render it as it is now, store that as an immutable
+  // version, and publish that version to the share. External viewers read the
+  // frozen copy; the live document stays where it is.
+  app.post('/api/documents/:docId/external-share/freeze', async (c) => {
+    const docId = c.req.param('docId');
+    const gate = await loadDocForManage(docId, c.get('user').id);
+    if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
+    if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
+    const share = await activeShare(docId);
+    if (!share) return c.json({ error: 'not_found' }, 404);
+    const [doc] = await db.select({ mode: documents.mode }).from(documents).where(eq(documents.id, docId));
+    if (doc?.mode !== 'live') return c.json({ error: 'not_live' }, 400);
+
+    let frozen;
+    try {
+      frozen = await freezeLiveDocument(deps.storage, docId);
+    } catch (err) {
+      if (err instanceof LiveLimitError) return c.json({ error: 'rate_limited', message: err.message }, 429);
+      if (err instanceof FreezeError) return c.json({ error: 'cannot_freeze', message: err.message }, 400);
+      throw err;
+    }
+    await db.update(externalShares).set({ publishedVersionId: frozen.versionId }).where(eq(externalShares.id, share.id));
+    logger.info({ docId, shareId: share.id, versionId: frozen.versionId }, 'live document frozen and published');
+    return c.json({ ok: true, versionId: frozen.versionId, versionNumber: frozen.versionNumber });
   });
 
   app.get('/api/documents/:docId/external-share/views', async (c) => {

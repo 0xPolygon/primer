@@ -42,6 +42,16 @@ export const documents = pgTable('documents', {
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
 });
 
+// The text of a live document, kept for search. The document itself lives in
+// y/hub; this row is rebuilt from it after agent edits and by a sweep.
+export const documentSearchText = pgTable('document_search_text', {
+  documentId: uuid('document_id')
+    .primaryKey()
+    .references(() => documents.id, { onDelete: 'cascade' }),
+  body: text('body').notNull(),
+  indexedAt: timestamp('indexed_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const versions = pgTable(
   'versions',
   {

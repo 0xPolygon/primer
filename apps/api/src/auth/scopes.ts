@@ -82,6 +82,7 @@ export const NOT_GRANTABLE: readonly { method: Method; path: string; reason: str
   { method: 'POST', path: '/api/documents/:docId/external-share/recipients', reason: 'external sharing leaves the org' },
   { method: 'DELETE', path: '/api/documents/:docId/external-share/recipients/:recipientId', reason: 'external sharing leaves the org' },
   { method: 'POST', path: '/api/documents/:docId/external-share/publish', reason: 'external sharing leaves the org' },
+  { method: 'POST', path: '/api/documents/:docId/external-share/freeze', reason: 'external sharing leaves the org' },
   { method: 'GET', path: '/api/documents/:docId/external-share/views', reason: 'external sharing leaves the org' },
   { method: 'POST', path: '/api/folders', reason: 'per-user library organisation' },
   { method: 'PATCH', path: '/api/folders/:folderId', reason: 'per-user library organisation' },
