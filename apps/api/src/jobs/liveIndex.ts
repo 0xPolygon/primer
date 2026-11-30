@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db, sql as pg } from '../db/client.ts';
 import { documents, liveIndexCursor } from '../db/schema.ts';
 import { logger } from '../logger.ts';
-import { hubConfigured, listUpdatedDocs } from '../live/hub-client.ts';
+import { HubUnavailableError, hubConfigured, listUpdatedDocs } from '../live/hub-client.ts';
 import { LiveLimitError } from '../live/limits.ts';
 import { reindexLiveDoc } from '../live/search.ts';
 
@@ -48,10 +48,11 @@ export async function indexUpdatedLiveDocs(): Promise<LiveIndexReport> {
           } catch (err) {
             report.failed += 1;
             logger.warn({ err, documentId: id }, 'live index: reindex failed');
-            // Busy transform slots retry this page on the next run; any other
-            // failure is this document's own, so it is skipped (re-indexed on
-            // its next change) rather than holding up everyone else's.
-            if (err instanceof LiveLimitError && err.retryable) break pages;
+            // y/hub unavailable or busy transform slots: retry this page on the
+            // next run. Any other failure is this document's own, so it is
+            // skipped (re-indexed on its next change) rather than holding up
+            // everyone else's.
+            if (err instanceof HubUnavailableError || (err instanceof LiveLimitError && err.retryable)) break pages;
           }
         }
         await db

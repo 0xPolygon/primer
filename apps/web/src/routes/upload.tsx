@@ -9,7 +9,8 @@ import { useMe } from '../queries/me.ts';
 
 export function UploadPage() {
   const navigate = useNavigate();
-  const serverRunsLive = useMe().data?.liveDocuments === true;
+  const me = useMe();
+  const serverRunsLive = me.data?.liveDocuments === true;
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -60,7 +61,10 @@ export function UploadPage() {
       fd.append('file', file);
       fd.append('title', title);
       if (description) fd.append('description', description);
-      fd.append('mode', liveAvailable ? mode : 'immutable');
+      // Until /api/me says whether the server runs live documents, a Markdown
+      // upload takes the server's default unless Immutable was picked.
+      if (!markdown || (me.data && !serverRunsLive) || mode === 'immutable') fd.append('mode', 'immutable');
+      else if (serverRunsLive) fd.append('mode', 'live');
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
       if (!res.ok) {

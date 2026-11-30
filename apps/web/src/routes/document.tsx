@@ -131,6 +131,8 @@ export function DocumentPage() {
       : `/d/${canonicalDocId}`;
     return <Navigate to={target} replace />;
   }
+  // Versions after the first are stored snapshots in either mode.
+  if (versionNumberParam && versionNumberParam !== '1') return <DocumentPageInner />;
   return <DocumentModeSwitch docId={canonicalDocId ?? ''} versionNumber={versionNumberParam} />;
 }
 

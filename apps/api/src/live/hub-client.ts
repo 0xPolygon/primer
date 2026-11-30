@@ -41,6 +41,14 @@ function requireHub(): { url: string; secret: string } {
   return hub;
 }
 
+/** y/hub could not answer (down, timed out, or a 5xx): worth retrying. */
+export class HubUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HubUnavailableError';
+  }
+}
+
 async function call(
   hub: { url: string; secret: string },
   method: string,
@@ -50,12 +58,17 @@ async function call(
   const headers: Record<string, string> = { [INTERNAL_HEADER]: hub.secret, accept: 'application/json' };
   if (opts.actorId) headers[ACTOR_HEADER] = opts.actorId;
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
-  const res = await fetch(`${hub.url}${path}`, {
-    method,
-    headers,
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    signal: AbortSignal.timeout(opts.timeoutMs ?? CALL_TIMEOUT_MS),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${hub.url}${path}`, {
+      method,
+      headers,
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? CALL_TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new HubUnavailableError(`y/hub ${method} ${path.split('?')[0]} failed: ${String(err)}`);
+  }
   if (!res.ok) {
     let detail = '';
     try {
@@ -64,7 +77,8 @@ async function call(
     } catch {
       // not json: the status says enough
     }
-    throw new Error(`y/hub ${method} ${path.split('?')[0]} answered ${res.status}${detail ? `: ${detail}` : ''}`);
+    const message = `y/hub ${method} ${path.split('?')[0]} answered ${res.status}${detail ? `: ${detail}` : ''}`;
+    throw res.status >= 500 ? new HubUnavailableError(message) : new Error(message);
   }
   return res;
 }

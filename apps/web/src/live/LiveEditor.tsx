@@ -142,7 +142,13 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
   editorRef.current = editor;
   useEffect(() => {
     store.editor = editor;
-    void store.refresh();
+    // A comment link (#thread-<id>, as notifications send) opens that thread.
+    const linked = /^#thread-(.+)$/.exec(window.location.hash)?.[1];
+    void store.refresh().then(() => {
+      if (!linked || !store.anchorOf(linked)) return;
+      setPanel('comments');
+      editor.getExtension(CommentsExtension)?.selectThread(linked, true);
+    });
     const timer = setInterval(() => void store.refresh(), THREAD_POLL_MS);
     return () => clearInterval(timer);
   }, [store, editor]);
