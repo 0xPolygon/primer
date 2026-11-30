@@ -18,8 +18,15 @@ describe('accepting all suggestions', () => {
     (branch.get(tabFragmentName('main')) as unknown as { insert(i: number, c: unknown[]): void }).insert(1, ['y']);
     addTab(main, 'Added by an editor', 'notes');
     expect(branchDiffersOutside(main, branch, tabFragmentName('main'))).toBe(false);
-    // A reader slips a tab into the branch.
-    addTab(branch, 'Slipped in', 'other');
+    // Formatting alone, in another tab's text, counts too.
+    const notes = (doc: Y.Doc) => doc.get(tabFragmentName('notes')) as unknown as { insert(i: number, c: unknown): void; format(i: number, n: number, f: object): void };
+    notes(main).insert(0, 'plain');
+    expect(branchDiffersOutside(main, branch, tabFragmentName('main'))).toBe(false);
+    notes(branch).format(0, 2, { bold: true });
     expect(branchDiffersOutside(main, branch, tabFragmentName('main'))).toBe(true);
+    // As does a tab a reader slips into the branch.
+    const other = fork(main);
+    addTab(other, 'Slipped in', 'other');
+    expect(branchDiffersOutside(main, other, tabFragmentName('main'))).toBe(true);
   });
 });

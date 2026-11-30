@@ -7,6 +7,8 @@ type Editor = ReturnType<typeof useCreateBlockNote>;
 /** The suggestion under the cursor, as BlockNote locates it. */
 type Located = { from: number; to: number } | null;
 
+const SUGGESTION_MARKS = ['y-attributed-insert', 'y-attributed-delete', 'y-attributed-format'];
+
 /**
  * Review controls, shown while reviewing. They are BlockNote's own commands
  * (accept and reject one suggestion, or all of them): accepting applies the
@@ -29,7 +31,11 @@ export function SuggestionBar({
 
   useEffect(() => {
     const locate = () => {
-      const found = editor.getExtension(SuggestionsExtension)?.getSuggestionAtSelection();
+      // The renderer marks suggestions y-attributed-*; BlockNote 0.57's
+      // getSuggestionAtSelection looks for other mark names, so look here.
+      const ext = editor.getExtension(SuggestionsExtension);
+      const { empty, anchor } = editor.prosemirrorState.selection;
+      const found = !ext || !empty ? undefined : SUGGESTION_MARKS.map((name) => ext.getMarkAtPos(anchor, name)).find(Boolean);
       setAt(found ? { from: found.range.from, to: found.range.to } : null);
       setNotice(null);
     };

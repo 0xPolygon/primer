@@ -202,7 +202,8 @@ export function branchDiffersOutside(main: Y.Doc, branch: Y.Doc, shown: string):
   const names = new Set([...main.share.keys(), ...branch.share.keys()]);
   names.delete(shown);
   for (const name of names) {
-    if (JSON.stringify(main.get(name).toJSON()) !== JSON.stringify(branch.get(name).toJSON())) return true;
+    // The deep delta carries formatting and attributes, which toJSON leaves out.
+    if (JSON.stringify(main.get(name).toDeltaDeep()) !== JSON.stringify(branch.get(name).toDeltaDeep())) return true;
   }
   return false;
 }

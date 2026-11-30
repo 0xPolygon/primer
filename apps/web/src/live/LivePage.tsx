@@ -40,7 +40,7 @@ export default function LivePage(props: LivePageProps) {
   const [synced, setSynced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const reloads = useRef(0);
+  const reloads = useRef({ started: 0, applied: 0 });
 
   useEffect(() => {
     let cancelled = false;
@@ -84,10 +84,14 @@ export default function LivePage(props: LivePageProps) {
   // A new HTML version is a new base: the frame, its elements and their
   // editors start over on it (the text people wrote stays in the live doc).
   const reloadBase = () => {
-    const request = ++reloads.current;
+    const request = ++reloads.current.started;
     void fetchPageInfo(props.documentId)
-      // Only the latest read lands: an older one never puts back an older base.
-      .then((next) => request === reloads.current && setInfo((cur) => (cur && cur.versionId === next.versionId ? cur : next)))
+      .then((next) => {
+        // A read older than one already applied never puts back an older base.
+        if (request < reloads.current.applied) return;
+        reloads.current.applied = request;
+        setInfo((cur) => (cur && cur.versionId === next.versionId ? cur : next));
+      })
       .catch(() => undefined);
   };
   return <LivePageView key={info.versionId} live={live} info={info} onNewBase={reloadBase} {...props} />;

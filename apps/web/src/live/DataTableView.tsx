@@ -131,7 +131,10 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
       </div>
       {error && (
         <p role="alert" className="primer-data-table-error">
-          {error}
+          {error}{' '}
+          <button type="button" onClick={load}>
+            Try again
+          </button>
         </p>
       )}
       <div className="primer-data-table-scroll">
