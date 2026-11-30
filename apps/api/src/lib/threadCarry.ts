@@ -159,16 +159,18 @@ function lowerBound(list: number[], value: number): number {
 function quoteInOrigin(
   anchor: TextRangeAnchor,
   origin: BodyText,
-): { prefix: string; quote: string; suffix: string } | null {
+): { prefix: string; quote: string; suffix: string; docContext: boolean } | null {
   const quote = collapse(anchor.selectorText).trim();
   if (quote.length === 0) return null;
 
-  // Legacy anchors carry their own context.
+  // Legacy anchors carry their own context, relative to their block unless they
+  // were placed by this code (containerPath 'body'): empty there is not a document edge.
   if (typeof anchor.prefix === 'string' && typeof anchor.suffix === 'string') {
     return {
       prefix: wholeChars(collapse(anchor.prefix).slice(-CONTEXT_CHARS), 'prefix'),
       quote,
       suffix: wholeChars(collapse(anchor.suffix).slice(0, CONTEXT_CHARS), 'suffix'),
+      docContext: anchor.containerPath === 'body',
     };
   }
 
@@ -192,6 +194,7 @@ function quoteInOrigin(
     prefix: wholeChars(origin.text.slice(Math.max(0, at[0] - CONTEXT_CHARS), at[0]), 'prefix'),
     quote,
     suffix: wholeChars(origin.text.slice(at[1], at[1] + CONTEXT_CHARS), 'suffix'),
+    docContext: true,
   };
 }
 
@@ -217,8 +220,9 @@ export function placeTextRange(
   const found = new Map<number, number>();
   // Empty context means the quote sat at the document's start (or end): that
   // only counts as evidence where the target has the same boundary. A quote
-  // with no context on either side is the whole document and stands alone.
-  const bare = q.prefix.trim() === '' && q.suffix.trim() === '';
+  // with no context on either side is the whole document and stands alone, and
+  // block-relative legacy context says nothing about the document's edges.
+  const bare = !q.docContext || (q.prefix.trim() === '' && q.suffix.trim() === '');
   const startsDoc = (at: number): boolean => target.text.slice(0, at).trim() === '';
   const endsDoc = (at: number): boolean => target.text.slice(at).trim() === '';
   for (const [from] of occurrences(target, q.prefix + q.quote)) {
