@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { desc, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { liveConnections } from '../db/schema.ts';
 
@@ -7,9 +7,6 @@ import { liveConnections } from '../db/schema.ts';
 // signed-out user's or a revoked token's open sockets, Primer remembers which
 // documents each credential asked y/hub about (the auth plugin asks on every
 // connect), and rechecks those documents when the credential goes away.
-
-/** At most this many documents are rechecked for one revocation (the most recent). */
-const MAX_DOCS_PER_REVOCATION = 200;
 
 /** sha-256 hex of a bearer token: how tokens are stored, and the key a revocation finds sockets by. */
 export const hashBearer = (token: string): string => createHash('sha256').update(token.trim(), 'utf8').digest('hex');
@@ -28,11 +25,11 @@ export async function noteLiveConnection(userId: string, documentId: string, cre
 /** The documents `match` (a user, or one bearer credential's sha-256) may have open sockets on. */
 export async function liveDocumentsOf(match: { userId: string } | { credentialHash: string }): Promise<string[]> {
   const where = 'userId' in match ? eq(liveConnections.userId, match.userId) : eq(liveConnections.credentialHash, match.credentialHash);
-  const rows = await db
-    .selectDistinct({ documentId: liveConnections.documentId, lastSeenAt: liveConnections.lastSeenAt })
-    .from(liveConnections)
-    .where(where)
-    .orderBy(desc(liveConnections.lastSeenAt))
-    .limit(MAX_DOCS_PER_REVOCATION);
-  return [...new Set(rows.map((r) => r.documentId))];
+  const rows = await db.selectDistinct({ documentId: liveConnections.documentId }).from(liveConnections).where(where);
+  return rows.map((r) => r.documentId);
+}
+
+/** A revoked bearer credential can never open a socket again: forget it, so repeating its revocation rechecks nothing. */
+export async function forgetCredential(credentialHash: string): Promise<void> {
+  await db.delete(liveConnections).where(eq(liveConnections.credentialHash, credentialHash));
 }

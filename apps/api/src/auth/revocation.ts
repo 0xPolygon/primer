@@ -4,7 +4,7 @@ import type { AppVariables, AuthUser } from '../app.ts';
 import type { UserResolver } from './resolver.ts';
 import { logger } from '../logger.ts';
 import { recheckAccess as recheckLiveDoc } from '../live/hub-client.ts';
-import { hashBearer, liveDocumentsOf } from '../live/connections.ts';
+import { forgetCredential, hashBearer, liveDocumentsOf } from '../live/connections.ts';
 
 // Long-lived connections (live-sync sockets, event streams) authenticate once
 // and then stay open. Event streams register here; live-sync sockets live on
@@ -63,6 +63,9 @@ export type AccessMatch = { documentId: string } | { userId: string } | { creden
 /** What a watched connection is keyed by. */
 export type AccessKey = { userId: string; credentialHash?: string; documentId?: string };
 
+/** Live documents rechecked at once (each call is a bounded request to y/hub). */
+const RECHECK_BATCH = 20;
+
 const watchers = new Set<{ key: AccessKey; recheck: () => void }>();
 
 /** Registers one open connection (an event stream). `recheck` re-resolves its
@@ -92,7 +95,10 @@ export async function recheckAccess(match: AccessMatch): Promise<void> {
   // or a token's revocation rechecks every document that credential opened a
   // socket on (live_connections), so the dead credential loses them now.
   const documentIds = 'documentId' in match ? [match.documentId] : await liveDocumentsOf(match).catch(() => []);
-  await Promise.all(documentIds.map((id) => recheckLiveDoc(id)));
+  for (let i = 0; i < documentIds.length; i += RECHECK_BATCH) {
+    await Promise.all(documentIds.slice(i, i + RECHECK_BATCH).map((id) => recheckLiveDoc(id)));
+  }
+  if ('credentialHash' in match) await forgetCredential(match.credentialHash).catch(() => undefined);
 }
 
 /** What a connection was opened with: its user, how it authenticated and (for

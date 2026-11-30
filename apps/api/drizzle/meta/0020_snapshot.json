@@ -1,5 +1,5 @@
 {
-  "id": "6f9311c4-dadf-4d51-b913-dbca3b9a21ec",
+  "id": "5d324a1b-54ee-4816-a991-47053f2cd774",
   "prevId": "78b20d4d-ff18-4dd0-a097-6f7b1be1b62a",
   "version": "7",
   "dialect": "postgresql",
@@ -1570,6 +1570,21 @@
           "columns": [
             {
               "expression": "credential_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "live_connections_document_idx": {
+          "name": "live_connections_document_idx",
+          "columns": [
+            {
+              "expression": "document_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

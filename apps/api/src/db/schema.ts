@@ -250,6 +250,7 @@ export const liveConnections = pgTable(
   (t) => ({
     pk: primaryKey({ columns: [t.userId, t.documentId, t.credentialHash] }),
     byCredential: index('live_connections_credential_idx').on(t.credentialHash),
+    byDocument: index('live_connections_document_idx').on(t.documentId),
   }),
 );
 

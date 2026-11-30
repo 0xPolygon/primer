@@ -27,7 +27,7 @@ export function attributionFor(user: Caller, runId: string): HubAttribution {
 
 function failure(err: unknown): Failure {
   if (err instanceof LiveLimitError) return { ok: false, code: 'rate_limited', message: err.message };
-  if (err instanceof HubUnavailableError) return { ok: false, code: 'rate_limited', message: 'The live document service is unavailable.', fix: 'Try again in a few seconds.' };
+  if (err instanceof HubUnavailableError) return { ok: false, code: 'rate_limited', message: 'The live document service did not answer.', fix: 'Read the document again before retrying: an edit sent just now may already be applied.' };
   if (err instanceof OpsError) return { ok: false, code: 'bad_request', message: `op ${err.index}: ${err.message}`, fix: err.fix };
   throw err;
 }
