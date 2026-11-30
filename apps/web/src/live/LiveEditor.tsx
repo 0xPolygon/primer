@@ -12,6 +12,10 @@ import { ConnectionStatus } from './ConnectionStatus.tsx';
 import { CommentsPanel } from './CommentsPanel.tsx';
 import { CommentHighlights } from './commentHighlights.ts';
 import { PrimerThreadStore, type StoreViewer } from './PrimerThreadStore.ts';
+import { primerSchema, PrimerBlocksContext, type PrimerBlockServices } from '@primer/blocks';
+import { DataTableView } from './DataTableView.tsx';
+import { WidgetView } from './WidgetView.tsx';
+import { LiveEnvContext } from './liveEnv.ts';
 import { LIVE_FRAGMENT, createLiveConnection, fetchLiveInfo, type LiveConnection } from './liveConnection.ts';
 
 export type LiveEditorProps = {
@@ -25,6 +29,9 @@ export type LiveEditorProps = {
 };
 
 type Panel = 'none' | 'comments' | 'history';
+
+/** The live blocks the editor draws itself (the schema holds only their placeholders). */
+const BLOCK_SERVICES: PrimerBlockServices = { WidgetView, DataTableView };
 
 /** Threads change on the server without a socket event; the list is re-read this often. */
 const THREAD_POLL_MS = 15_000;
@@ -94,6 +101,7 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
   const [panel, setPanel] = useState<Panel>('none');
   const [panelEl, setPanelEl] = useState<HTMLDivElement | null>(null);
 
+  const env = useMemo(() => ({ documentId, doc: live.doc, canWrite: canWrite && panel !== 'history', theme }), [documentId, live.doc, canWrite, panel, theme]);
   const store = useMemo(() => new PrimerThreadStore(versionId, viewer), [versionId, viewer]);
   const highlights = useMemo(
     () => new CommentHighlights(store, (id) => {
@@ -113,6 +121,7 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
 
   const editor = useCreateBlockNote(
     withCollaboration({
+      schema: primerSchema,
       collaboration: {
         provider: live.provider,
         fragment: live.doc.get(LIVE_FRAGMENT),
@@ -164,6 +173,8 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
       </div>
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto py-4">
+          <LiveEnvContext.Provider value={env}>
+          <PrimerBlocksContext.Provider value={BLOCK_SERVICES}>
           <BlockNoteView editor={editor} theme={theme} editable={canWrite && panel !== 'history'}>
             {panelEl && panel !== 'none' && (
               <RenderInPortalElement target={panelEl}>
@@ -175,6 +186,8 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
               </RenderInPortalElement>
             )}
           </BlockNoteView>
+          </PrimerBlocksContext.Provider>
+          </LiveEnvContext.Provider>
         </div>
         {panel !== 'none' && <aside ref={(el) => setPanelEl(el as HTMLDivElement | null)} aria-label={panel === 'history' ? 'Version history' : 'Comments'} className="w-80 shrink-0 overflow-y-auto border-l border-neutral-200 dark:border-neutral-800" />}
       </div>
