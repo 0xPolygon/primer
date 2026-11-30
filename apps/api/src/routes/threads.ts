@@ -1,16 +1,19 @@
 import type { Hono } from 'hono';
+import { placeReopened } from '../lib/threadCarry.ts';
 import { eq, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
-import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
-import type { AppVariables, AppDeps } from '../app.ts';
+import { isTextRangeAnchor, isElementPathAnchor, type Refusal } from '@polygonlabs/primer-api-types';
+import type { AppVariables, AppDeps, AuthUser } from '../app.ts';
 import { logger } from '../logger.ts';
 import type { CommentDTO, CreateThreadRequest, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
-import { threads, comments, users } from '../db/schema.ts';
+import { threads, threadPlacements, versions, comments, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
+import { actorName, authorColumns } from '../lib/actors.ts';
+import { transactionWithEvents } from '../lib/events.ts';
 import { validateAndCleanMentions } from '../notifications/mentions.ts';
 import type { Visibility } from '../lib/permissions.ts';
-import { effectiveRole, canRead, canComment, loadCollaboratorRole } from '../lib/permissions.ts';
+import { loadEffectiveRole, canRead, canComment, ownerPersonOf } from '../lib/permissions.ts';
 
 async function loadDocContextForVersion(
   versionId: string,
@@ -68,7 +71,10 @@ async function loadDocContextForThread(
 interface ThreadRow {
   id: string;
   versionId: string;
+  versionNumber: number;
   anchor: unknown;
+  /** Present when listing a version: the anchor there (null = context changed). */
+  placementAnchor?: unknown;
   resolvedAt: Date | null;
   resolvedBy: string | null;
   resolvedByDisplayName: string | null;
@@ -80,6 +86,8 @@ interface CommentRow {
   threadId: string;
   authorId: string;
   authorDisplayName: string;
+  authorKind: 'person' | 'agent';
+  authorVia: string | null;
   body: string;
   mentions: string[];
   createdAt: Date;
@@ -94,6 +102,8 @@ function commentToDTO(row: CommentRow): CommentDTO {
     threadId: row.threadId,
     authorId: row.authorId,
     authorDisplayName: row.authorDisplayName,
+    authorKind: row.authorKind,
+    authorVia: row.authorVia,
     body: isTombstoned ? '' : row.body,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
@@ -103,10 +113,13 @@ function commentToDTO(row: CommentRow): CommentDTO {
 }
 
 function threadToDTO(row: ThreadRow, threadComments: CommentRow[]): ThreadDTO {
+  const placed = row.placementAnchor === undefined ? row.anchor : row.placementAnchor;
   return {
     id: row.id,
     versionId: row.versionId,
-    anchor: row.anchor as ThreadDTO['anchor'],
+    versionNumber: row.versionNumber,
+    anchor: (placed ?? row.anchor) as ThreadDTO['anchor'],
+    contextChanged: placed === null,
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
     resolvedByDisplayName: row.resolvedByDisplayName,
@@ -124,9 +137,10 @@ async function computeVersionEtag(versionId: string): Promise<string> {
       ), 'epoch'::timestamptz) AS max_ts,
       COUNT(DISTINCT t.id)::int AS thread_count,
       COUNT(c.id)::int AS comment_count
-    FROM threads t
+    FROM thread_placements p
+    INNER JOIN threads t ON t.id = p.thread_id
     LEFT JOIN comments c ON c.thread_id = t.id
-    WHERE t.version_id = ${versionId}
+    WHERE p.version_id = ${versionId}
   `);
   const row = (result as unknown as { max_ts: string | Date; thread_count: number; comment_count: number }[])[0];
   const maxTsIso = row.max_ts instanceof Date ? row.max_ts.toISOString() : new Date(row.max_ts).toISOString();
@@ -155,13 +169,15 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
     .select({
       id: threads.id,
       versionId: threads.versionId,
+      versionNumber: versions.versionNumber,
       anchor: threads.anchor,
       resolvedAt: threads.resolvedAt,
       resolvedBy: threads.resolvedBy,
-      resolvedByDisplayName: users.displayName,
+      resolvedByDisplayName: actorName,
       createdAt: threads.createdAt,
     })
     .from(threads)
+    .innerJoin(versions, eq(versions.id, threads.versionId))
     .leftJoin(users, eq(users.id, threads.resolvedBy))
     .where(eq(threads.id, threadId))) as ThreadRow[];
   if (!row) return null;
@@ -171,7 +187,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       id: comments.id,
       threadId: comments.threadId,
       authorId: comments.authorId,
-      authorDisplayName: users.displayName,
+      ...authorColumns,
       body: comments.body,
       mentions: comments.mentions,
       createdAt: comments.createdAt,
@@ -186,6 +202,34 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
   return threadToDTO(row, commentRows);
 }
 
+export type ResolveResult =
+  | { ok: true; thread: ThreadDTO }
+  | { ok: false; status: 403 | 404; error: 'forbidden' | 'not_found'; refusal: Refusal };
+
+/** Resolves a thread as `user`. Shared by the REST route and the MCP
+ *  resolve tool; see authorizeThreadMutation for who may. */
+export async function resolveThread(user: AuthUser, threadId: string): Promise<ResolveResult> {
+  const authz = await authorizeThreadMutation(threadId, user);
+  if (!authz.ok) return authz;
+  const { ctx } = authz;
+
+  await transactionWithEvents(async (tx, emit) => {
+    await tx
+      .update(threads)
+      .set({ resolvedAt: new Date(), resolvedBy: user.id })
+      .where(eq(threads.id, threadId));
+    emit({
+      documentId: ctx.docId,
+      actorId: user.id,
+      type: 'thread.resolved',
+      payload: { document_id: ctx.docId, thread_id: threadId, by: user.id },
+    });
+  });
+  const dto = await loadThreadDTO(threadId);
+  if (!dto) return { ok: false, status: 404, error: 'not_found', refusal: THREAD_NOT_FOUND };
+  return { ok: true, thread: dto };
+}
+
 export function registerThreadRoutes(
   app: Hono<{ Variables: AppVariables }>,
   deps: AppDeps
@@ -196,8 +240,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForVersion(versionId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
-    const eff = effectiveRole(ctx, user.id, collabRole);
+    const eff = await loadEffectiveRole({ id: ctx.docId, uploaderId: ctx.uploaderId, visibility: ctx.visibility as Visibility }, user);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
     const currentEtag = await computeVersionEtag(versionId);
@@ -213,15 +256,19 @@ export function registerThreadRoutes(
       .select({
         id: threads.id,
         versionId: threads.versionId,
+        versionNumber: versions.versionNumber,
         anchor: threads.anchor,
         resolvedAt: threads.resolvedAt,
         resolvedBy: threads.resolvedBy,
-        resolvedByDisplayName: users.displayName,
+        resolvedByDisplayName: actorName,
         createdAt: threads.createdAt,
+        placementAnchor: threadPlacements.anchor,
       })
-      .from(threads)
+      .from(threadPlacements)
+      .innerJoin(threads, eq(threads.id, threadPlacements.threadId))
+      .innerJoin(versions, eq(versions.id, threads.versionId))
       .leftJoin(users, eq(users.id, threads.resolvedBy))
-      .where(eq(threads.versionId, versionId))
+      .where(eq(threadPlacements.versionId, versionId))
       .orderBy(threads.createdAt)) as ThreadRow[];
 
     const commentRows =
@@ -232,7 +279,7 @@ export function registerThreadRoutes(
               id: comments.id,
               threadId: comments.threadId,
               authorId: comments.authorId,
-              authorDisplayName: users.displayName,
+              ...authorColumns,
               body: comments.body,
               mentions: comments.mentions,
               createdAt: comments.createdAt,
@@ -276,8 +323,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForVersion(versionId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
-    const eff = effectiveRole(ctx, user.id, collabRole);
+    const eff = await loadEffectiveRole({ id: ctx.docId, uploaderId: ctx.uploaderId, visibility: ctx.visibility as Visibility }, user);
     if (!canComment(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
     let payload: Partial<CreateThreadRequest>;
@@ -309,7 +355,7 @@ export function registerThreadRoutes(
              v.id AS version_id,
              d.id AS doc_id,
              d.title AS doc_title,
-             d.uploader_id AS uploader_id
+             ${ownerPersonOf(sql`d.uploader_id`)} AS uploader_id
       FROM versions v
       INNER JOIN documents d ON d.id = v.document_id
       INNER JOIN versions v2 ON v2.document_id = d.id
@@ -350,12 +396,21 @@ export function registerThreadRoutes(
     const commentId = uuidv7();
     const insertedAt = new Date();
 
-    await db.transaction(async (tx) => {
+    // Lock the document row (a publish holds it exclusively) and recheck: a publish that
+    // committed since the check above would leave this thread placed only on the old version.
+    const stale = await transactionWithEvents(async (tx, emit) => {
+      await tx.execute(sql`SELECT id FROM documents WHERE id = ${latestRow.doc_id} FOR SHARE`);
+      const [now] = (await tx.execute(sql`
+        SELECT MAX(version_number)::int AS max_n FROM versions WHERE document_id = ${latestRow.doc_id}
+      `)) as unknown as { max_n: number }[];
+      if (now?.max_n !== latestRow.this_n) return true;
       await tx.insert(threads).values({
         id: threadId,
+        documentId: latestRow.doc_id,
         versionId,
         anchor: payload.anchor!,
       });
+      await tx.insert(threadPlacements).values({ threadId, versionId, anchor: payload.anchor! });
       await tx.insert(comments).values({
         id: commentId,
         threadId,
@@ -363,7 +418,24 @@ export function registerThreadRoutes(
         body: bodyValidation.body,
         mentions: cleanedMentions,
       });
+      emit({
+        documentId: latestRow.doc_id,
+        versionId,
+        actorId: user.id,
+        type: 'comment.created',
+        payload: {
+          document_id: latestRow.doc_id,
+          version_id: versionId,
+          thread_id: threadId,
+          comment_id: commentId,
+          author_id: user.id,
+        },
+      });
+      return false;
     });
+    if (stale) {
+      return c.json({ error: 'not_latest_version', message: 'Cannot post to a non-latest version.' }, 409);
+    }
 
     void deps.notifier
       .notifyComment({
@@ -384,77 +456,94 @@ export function registerThreadRoutes(
   });
 
   app.post('/api/threads/:threadId/resolve', async (c) => {
-    const threadId = c.req.param('threadId');
-
-    const ctx = await loadDocContextForThread(threadId);
-    if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
-    const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
-    const eff = effectiveRole(ctx, user.id, collabRole);
-    if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
-
-    const authz = await authorizeThreadMutation(threadId, user.id);
-    if (authz === 'not_found') return c.json({ error: 'not_found' }, 404);
-    if (authz === 'forbidden') return c.json({ error: 'forbidden' }, 403);
-
-    await db
-      .update(threads)
-      .set({ resolvedAt: new Date(), resolvedBy: user.id })
-      .where(eq(threads.id, threadId));
-    const dto = await loadThreadDTO(threadId);
-    if (!dto) return c.json({ error: 'not_found' }, 404);
-    return c.json(dto, 200);
+    const out = await resolveThread(c.get('user'), c.req.param('threadId'));
+    if (!out.ok) return c.json({ error: out.error, refusal: out.refusal }, out.status);
+    return c.json(out.thread, 200);
   });
 
   app.post('/api/threads/:threadId/reopen', async (c) => {
     const threadId = c.req.param('threadId');
-
-    const ctx = await loadDocContextForThread(threadId);
-    if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
-    const eff = effectiveRole(ctx, user.id, collabRole);
-    if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
+    const authz = await authorizeThreadMutation(threadId, user);
+    if (!authz.ok) return c.json({ error: authz.error, refusal: authz.refusal }, authz.status);
+    const { ctx } = authz;
 
-    const authz = await authorizeThreadMutation(threadId, user.id);
-    if (authz === 'not_found') return c.json({ error: 'not_found' }, 404);
-    if (authz === 'forbidden') return c.json({ error: 'forbidden' }, 403);
-
-    await db
-      .update(threads)
-      .set({ resolvedAt: null, resolvedBy: null })
-      .where(eq(threads.id, threadId));
+    await transactionWithEvents(async (tx, emit) => {
+      await tx
+        .update(threads)
+        .set({ resolvedAt: null, resolvedBy: null })
+        .where(eq(threads.id, threadId));
+      await placeReopened(tx, threadId);
+      emit({
+        documentId: ctx.docId,
+        actorId: user.id,
+        type: 'thread.updated',
+        payload: { document_id: ctx.docId, thread_id: threadId, by: user.id },
+      });
+    });
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);
   });
 }
 
+const THREAD_NOT_FOUND: Refusal = {
+  code: 'not_found',
+  message: 'Thread not found.',
+  fix: 'Check the thread id; list threads with primer_get_comments.',
+};
+
 /**
- * Resolve/reopen are permitted for either the document uploader or the
- * thread's first-comment author (the thread starter).
+ * Who may resolve or reopen a thread: the document owner or the thread's
+ * starter (its first comment's author). An agent additionally may only when
+ * no person has written in the thread (deleted comments included): a
+ * person's feedback is closed by a person.
  */
 async function authorizeThreadMutation(
   threadId: string,
-  userId: string
-): Promise<'ok' | 'not_found' | 'forbidden'> {
-  const [row] = (await db.execute(sql`
-    SELECT d.uploader_id AS "uploaderId",
-           (
-             SELECT c.author_id FROM comments c
-             WHERE c.thread_id = t.id
-             ORDER BY c.created_at ASC
-             LIMIT 1
-           ) AS "firstAuthorId"
-    FROM threads t
-    INNER JOIN versions v ON v.id = t.version_id
-    INNER JOIN documents d ON d.id = v.document_id
-    WHERE t.id = ${threadId}
-    LIMIT 1
-  `)) as unknown as { uploaderId: string; firstAuthorId: string | null }[];
+  user: AuthUser,
+): Promise<
+  | { ok: true; ctx: { docId: string } }
+  | { ok: false; status: 403 | 404; error: 'forbidden' | 'not_found'; refusal: Refusal }
+> {
+  const ctx = await loadDocContextForThread(threadId);
+  const notFound = { ok: false, status: 404, error: 'not_found', refusal: THREAD_NOT_FOUND } as const;
+  if (!ctx.ok) return notFound;
+  const eff = await loadEffectiveRole({ id: ctx.docId, uploaderId: ctx.uploaderId, visibility: ctx.visibility }, user);
+  if (!canRead(ctx.visibility, eff)) return notFound;
 
-  if (!row) return 'not_found';
-  if (row.uploaderId === userId) return 'ok';
-  if (row.firstAuthorId !== null && row.firstAuthorId === userId) return 'ok';
-  return 'forbidden';
+  const [row] = (await db.execute(sql`
+    SELECT
+      (SELECT c.author_id FROM comments c
+        WHERE c.thread_id = ${threadId}
+        ORDER BY c.created_at ASC
+        LIMIT 1) AS "firstAuthorId",
+      EXISTS (SELECT 1 FROM comments c
+                INNER JOIN users u ON u.id = c.author_id
+               WHERE c.thread_id = ${threadId} AND u.kind = 'person') AS "personWrote"
+  `)) as unknown as { firstAuthorId: string | null; personWrote: boolean }[];
+
+  if (user.kind === 'agent' && row.personWrote) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'forbidden',
+      refusal: {
+        code: 'forbidden',
+        message: 'A person wrote in this thread, so an agent cannot resolve or reopen it.',
+        fix: 'Reply in the thread and ask a person to resolve it.',
+      },
+    };
+  }
+  if (eff === 'owner' || row.firstAuthorId === user.id) return { ok: true, ctx };
+  return {
+    ok: false,
+    status: 403,
+    error: 'forbidden',
+    refusal: {
+      code: 'forbidden',
+      message: 'Only the document owner or the person who started the thread can resolve or reopen it.',
+      fix: 'Reply in the thread instead.',
+    },
+  };
 }
