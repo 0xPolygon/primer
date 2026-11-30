@@ -277,6 +277,11 @@ html .bn-suggestion-mark--delete {
   text-decoration: line-through;
 }
 
+/* A read-only document has no trailing empty block: keep a gap below its last line. */
+html .bn-editor[contenteditable='false'] {
+  padding-bottom: 24px;
+}
+
 /* Phones: BlockNote's 54px side gutters leave a narrow column of text. */
 @media (max-width: 639px) {
   html .bn-editor {
