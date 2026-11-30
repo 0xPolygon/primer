@@ -94,10 +94,11 @@ async function load(widgetId: string): Promise<Row | null> {
  * for a page's widgets arrive together; they share one read for 1.5 s, so a
  * busy page cannot take every transform slot.
  */
-const editedCache = new Map<string, { at: number; read: Promise<Record<string, string>> }>();
+const editedCache = new Map<string, { settledAt: number | null; read: Promise<Record<string, string>> }>();
+const CACHE_MS = 1500;
 function allEditedLabels(documentId: string): Promise<Record<string, string>> {
   const hit = editedCache.get(documentId);
-  if (hit && Date.now() - hit.at < 1500) return hit.read;
+  if (hit && (hit.settledAt === null || Date.now() - hit.settledAt < CACHE_MS)) return hit.read;
   const read = withLiveDoc(documentId, async ({ ydoc }) => {
     const out: Record<string, string> = Object.create(null);
     for (const [key, value] of Object.entries(ydoc.get(WIDGET_LABELS_MAP).getAttrs() as Record<string, unknown>)) {
@@ -106,16 +107,22 @@ function allEditedLabels(documentId: string): Promise<Record<string, string>> {
     }
     return out;
   });
-  editedCache.set(documentId, { at: Date.now(), read });
-  read.catch(() => editedCache.delete(documentId));
-  for (const [k, v] of editedCache) if (Date.now() - v.at >= 1500) editedCache.delete(k);
+  const entry = { settledAt: null as number | null, read };
+  editedCache.set(documentId, entry);
+  read.then(
+    () => { entry.settledAt = Date.now(); },
+    () => { if (editedCache.get(documentId) === entry) editedCache.delete(documentId); },
+  );
+  for (const [k, v] of editedCache) if (v.settledAt !== null && Date.now() - v.settledAt >= CACHE_MS) editedCache.delete(k);
   return read;
 }
 
-/** The words people see on each published label now: their edits over the publish. */
-async function currentLabels(row: Row): Promise<Record<string, string>> {
+/** The words people see on each published label now: their edits over the publish. `fresh` skips the shared image-request read (a frozen export must not embed a stale label). */
+async function currentLabels(row: Row, fresh = false): Promise<Record<string, string>> {
   const published = row.publishedSvgLight ? labelsOf(row.publishedSvgLight) : {};
-  const edited = await allEditedLabels(row.documentId);
+  const edited = fresh
+    ? await withLiveDoc(row.documentId, async ({ ydoc }) => editedLabels(ydoc, row.id)).then((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [labelKey(row.id, k), v])))
+    : await allEditedLabels(row.documentId);
   return Object.fromEntries(Object.entries(published).map(([id, text]) => [id, edited[labelKey(row.id, id)] ?? text]));
 }
 
@@ -286,7 +293,6 @@ async function publishWidgetInner(
     return { ok: false, code: 'conflict', message: 'The widget changed while publishing.', fix: 'Read the widget, draft again and publish the new preview.' };
   }
 
-  editedCache.delete(row.documentId);
   const by = aiBy(user);
   const base = row.publishedSvgLight ? labelsOf(row.publishedSvgLight) : {};
   const edited = await withLiveDoc(row.documentId, async ({ ydoc }) => editedLabels(ydoc, widgetId));
@@ -298,6 +304,7 @@ async function publishWidgetInner(
       for (const textId of carried.drop) node.setAttr(labelKey(widgetId, textId), '');
     });
   }
+  editedCache.delete(row.documentId);
   await setWidgetBlockProps(row.documentId, by, row.blockId, {
     widgetId,
     hash: rendered.hash,
@@ -388,7 +395,7 @@ async function widgetImageInner(user: Caller, widgetId: string, theme: WidgetThe
 export async function frozenWidgetSvg(documentId: string, widgetId: string): Promise<string | null> {
   const row = await load(widgetId);
   if (!row || row.documentId !== documentId || !row.publishedSvgLight) return null;
-  return withLabels(row.publishedSvgLight, await currentLabels(row));
+  return withLabels(row.publishedSvgLight, await currentLabels(row, true));
 }
 
 export const draftWidget = (...args: Parameters<typeof draftWidgetInner>) => guarded(() => draftWidgetInner(...args)) as ReturnType<typeof draftWidgetInner>;

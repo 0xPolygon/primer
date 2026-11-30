@@ -25,7 +25,7 @@ const MAX_LABEL = 500;
 
 /** The edited words of this widget's labels in the shared map, by text id. */
 function editedLabels(attrs: Record<string, unknown>, widgetId: string): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   const prefix = `${widgetId}/`;
   for (const [key, value] of Object.entries(attrs)) {
     if (key.startsWith(prefix) && typeof value === 'string' && value !== '') out[key.slice(prefix.length)] = value.slice(0, MAX_LABEL);

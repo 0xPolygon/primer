@@ -111,21 +111,18 @@ function render(
 }
 
 /**
- * Uploads to one document run one after another on this pod, so two uploads
- * of a live page cannot both pass the stale-base pre-check and then both
- * rewrite its text in y/hub before the loser is refused.
+ * Uploads to one document run one after another across every API replica: a
+ * Postgres advisory lock, held on its own connection until the upload is done,
+ * so two uploads of a live page cannot both pass the stale-base pre-check and
+ * both rewrite its text in y/hub before the loser is refused.
  */
-const publishQueues = new Map<string, Promise<unknown>>();
 export async function publishDocument(storage: Storage, input: PublishInput): Promise<PublishResult> {
   const key = input.documentId;
   if (key === undefined) return publishDocumentUnlocked(storage, input);
-  const turn = (publishQueues.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => publishDocumentUnlocked(storage, input));
-  publishQueues.set(key, turn);
-  try {
-    return await turn;
-  } finally {
-    if (publishQueues.get(key) === turn) publishQueues.delete(key);
-  }
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${key}`}, 0))`);
+    return publishDocumentUnlocked(storage, input);
+  });
 }
 
 async function publishDocumentUnlocked(storage: Storage, input: PublishInput): Promise<PublishResult> {
