@@ -1,0 +1,93 @@
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { createApp } from '../app.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { db } from '../db/client.ts';
+import { documents } from '../db/schema.ts';
+import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer-api-types';
+import { CSRF_HEADERS } from '../test/harness.ts';
+
+// y/hub is configured; a new live document's content is seeded into its room.
+const seeded = vi.hoisted(() => [] as { documentId: string; creatorId: string; markdown: string }[]);
+vi.mock('../live/hub-client.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../live/hub-client.ts')>()),
+  hubConfigured: () => true,
+}));
+vi.mock('../live/service.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../live/service.ts')>()),
+  seedLiveDoc: async (documentId: string, creator: { id: string }, markdown: string) => {
+    seeded.push({ documentId, creatorId: creator.id, markdown });
+  },
+}));
+
+function form(mode?: string): FormData {
+  const fd = new FormData();
+  fd.append('file', new Blob(['# Hello\n\nbody'], { type: 'text/markdown' }), 'a.md');
+  fd.append('title', 'Mode test');
+  if (mode !== undefined) fd.append('mode', mode);
+  return fd;
+}
+
+async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
+  const root = await mkdtemp(join(tmpdir(), 'primer-mode-test-'));
+  try {
+    return await fn(createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+describe('documents.mode', () => {
+  beforeEach(() => void (seeded.length = 0));
+
+  it('creating a document defaults to live, seeded with its content as its creator', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });
+      expect(res.status).toBe(200);
+      const { documentId } = (await res.json()) as UploadResponse;
+      expect(seeded).toEqual([{ documentId, creatorId: 'mock-user-1', markdown: '# Hello\n\nbody' }]);
+      const detail = await app.request(`/api/documents/${documentId}`);
+      expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('live');
+    });
+  });
+
+  it('creating an immutable document keeps it immutable; an unknown mode is refused', async () => {
+    await withApp(async (app) => {
+      const ok = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('immutable') });
+      const { documentId } = (await ok.json()) as UploadResponse;
+      const detail = await app.request(`/api/documents/${documentId}`);
+      expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
+
+      const html = new FormData();
+      html.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'a.html');
+      html.append('title', 'Html');
+      html.append('mode', 'live');
+      expect((await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: html })).status).toBe(400);
+
+      const bad = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('draft') });
+      expect(bad.status).toBe(400);
+    });
+  });
+
+  it('an existing document (a row written without a mode) reads as immutable', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });
+      const { documentId } = (await res.json()) as UploadResponse;
+      // Rows that predate the column take the column default; mimic one.
+      await db.execute(sqlReset(documentId));
+      const [row] = await db.select({ mode: documents.mode }).from(documents).where(eq(documents.id, documentId));
+      expect(row.mode).toBe('immutable');
+      const detail = await app.request(`/api/documents/${documentId}`);
+      expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
+    });
+  });
+});
+
+import { sql } from 'drizzle-orm';
+function sqlReset(id: string) {
+  return sql`UPDATE documents SET mode = DEFAULT WHERE id = ${id}`;
+}

@@ -13,7 +13,7 @@ import {
   index,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { AnchorData } from '@polygonlabs/primer-api-types';
+import type { DocumentMode, AnchorData } from '@polygonlabs/primer-api-types';
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(),                                       // Okta sub (Phase 2) or "mock-user-1" (Phase 1)
@@ -35,8 +35,29 @@ export const documents = pgTable('documents', {
   description: text('description'),
   uploaderId: text('uploader_id').notNull().references(() => users.id),
   visibility: text('visibility', { enum: ['org', 'private'] }).notNull().default('org'),
+  // Fixed at creation. Documents that predate the column are immutable; new
+  // documents are created live unless the caller asks for immutable.
+  mode: text('mode').$type<DocumentMode>().notNull().default('immutable'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
+});
+
+// The text of a live document, kept for search. The document itself lives in
+// y/hub; this row is rebuilt from it after agent edits and by the live index
+// job (jobs/liveIndex.ts), which follows y/hub's updated-documents feed.
+export const documentSearchText = pgTable('document_search_text', {
+  documentId: uuid('document_id')
+    .primaryKey()
+    .references(() => documents.id, { onDelete: 'cascade' }),
+  body: text('body').notNull(),
+  indexedAt: timestamp('indexed_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// One row: how far the live index job has read y/hub's updated-documents feed
+// (y/hub's stream clock, unix ms).
+export const liveIndexCursor = pgTable('live_index_cursor', {
+  id: integer('id').primaryKey().default(1),
+  cursor: bigint('cursor', { mode: 'number' }).notNull(),
 });
 
 export const versions = pgTable(
@@ -203,6 +224,33 @@ export const documentCollaborators = pgTable(
       t.userId,
     ),
     byUser: index('document_collaborators_user_id_idx').on(t.userId),
+  }),
+);
+
+/**
+ * Which live documents each credential has opened a socket on, so logout and
+ * token revocation can have y/hub recheck exactly those documents (y/hub
+ * rechecks per document, not per user). Written when y/hub asks Primer about
+ * a socket; a row only ever causes one extra recheck, so it is never pruned
+ * except by cascade. `credential_hash` is the bearer token's sha-256, or ''
+ * for cookie and proxy sessions.
+ */
+export const liveConnections = pgTable(
+  'live_connections',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    credentialHash: text('credential_hash').notNull().default(''),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.userId, t.documentId, t.credentialHash] }),
+    byCredential: index('live_connections_credential_idx').on(t.credentialHash),
+    byDocument: index('live_connections_document_idx').on(t.documentId),
   }),
 );
 

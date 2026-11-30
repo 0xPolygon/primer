@@ -14,17 +14,21 @@
 // version's threads.
 import { eq, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import type { PublishFormat, Refusal } from '@polygonlabs/primer-api-types';
+import type { DocumentMode, PublishFormat, Refusal } from '@polygonlabs/primer-api-types';
 import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { documents, versions } from '../db/schema.ts';
 import type { Storage } from '../storage/types.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
-import { markdownToHtml, textToHtml } from '../upload/markdown.ts';
+import { markdownBody, markdownToHtml, textToHtml } from '../upload/markdown.ts';
 import { MAX_BYTES, MAX_DESCRIPTION, MAX_TITLE } from '../upload/validate.ts';
 import { transactionWithEvents } from './events.ts';
 import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissions.ts';
 import { carryOpenThreads, loadCarryOrigins } from './threadCarry.ts';
+import { parseDocumentMode } from './documentMode.ts';
+import { deleteDoc, hubConfigured } from '../live/hub-client.ts';
+import { seedLiveDoc } from '../live/service.ts';
+import { logger } from '../logger.ts';
 
 export const MAX_VERSION_NOTE = 500;
 
@@ -41,6 +45,12 @@ export interface PublishInput {
   /** The version the caller read. When set and the document has moved on,
    *  the publish is refused with `stale_base`. */
   baseVersionNumber?: number;
+  /** New documents only: the mode the caller asked for, unparsed
+   *  (`parseDocumentMode`). Fixed at creation. */
+  mode?: unknown;
+  /** A live document's frozen export (live/freeze.ts), the only version a
+   *  live document gains after its first: its threads stay on version 1. */
+  liveExport?: true;
 }
 
 export type PublishResult =
@@ -90,7 +100,11 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
 
   let title: string | undefined;
   let description: string | null = null;
+  let mode: DocumentMode = 'immutable';
   if (existingId === undefined) {
+    const parsed = parseDocumentMode(input.mode, input.format, hubConfigured());
+    if (!parsed.ok) return refuse(400, 'bad_request', parsed.message, "Pass mode 'immutable', or publish Markdown.", 'validation_failed');
+    mode = parsed.mode;
     title = (input.title ?? '').trim();
     if (title.length === 0 || title.length > MAX_TITLE) {
       return refuse(400, 'bad_request', `Title must be 1–${MAX_TITLE} characters.`, 'Pass a non-empty title.', 'missing_title');
@@ -101,7 +115,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     }
   } else {
     const [doc] = await db
-      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt })
+      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt, mode: documents.mode })
       .from(documents)
       .where(eq(documents.id, existingId));
     const notFound = refuse(404, 'not_found', 'Document not found.', 'Check the document id, or create a new document.');
@@ -110,6 +124,15 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     if (!canRead(doc.visibility as Visibility, eff)) return notFound;
     if (!canEdit(eff)) {
       return refuse(403, 'forbidden', 'Only the document owner or an editor can add versions.', 'Ask the owner for editor access, or leave a comment instead.');
+    }
+    if ((doc.mode === 'live') !== (input.liveExport === true)) {
+      return refuse(
+        409,
+        'bad_request',
+        'This is a live document: it is edited in place, not by uploading versions.',
+        'Edit it with primer_apply_ops (read it with primer_get_live_doc), or in the browser.',
+        'live_document',
+      );
     }
   }
 
@@ -132,8 +155,15 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     for (const key of [storageKey, originalKey]) {
       try { await storage.delete(key); } catch {}
     }
+    if (mode === 'live') {
+      await deleteDoc(documentId).catch((e) => logger.warn({ err: e, documentId }, 'publish: live room cleanup failed'));
+    }
   };
   try {
+    // A new live document starts with the upload's body as its content,
+    // written into its (empty) y/hub room as its creator before Primer
+    // records the document; the upload itself is kept as version 1.
+    if (mode === 'live') await seedLiveDoc(documentId, actor, markdownBody(new TextDecoder('utf-8').decode(input.content)));
     await storage.put(storageKey, htmlBytes);
     await storage.put(originalKey, input.content);
   } catch (e) {
@@ -154,6 +184,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
           title: title!,
           description,
           uploaderId: actor.id,
+          mode,
           ...(actor.kind === 'agent' ? { visibility: 'private' as const } : {}),
         });
       } else {
@@ -177,7 +208,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
         originalKey,
         sourceFormat: input.format,
       });
-      if (existingId !== undefined) {
+      if (existingId !== undefined && !input.liveExport) {
         await carryOpenThreads(tx, storage, { documentId, versionId, html: rendered.html, origins });
       }
       emit({

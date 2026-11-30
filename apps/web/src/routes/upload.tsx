@@ -5,12 +5,16 @@ import { FileDropZone } from '../components/FileDropZone.tsx';
 import { DesktopOnly } from '../components/DesktopOnly.tsx';
 import { api } from '../lib/fetch.ts';
 import { extractFrontmatterTitle } from '../lib/frontmatterTitle.ts';
+import { useMe } from '../queries/me.ts';
 
 export function UploadPage() {
   const navigate = useNavigate();
+  const me = useMe();
+  const serverRunsLive = me.data?.liveDocuments === true;
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [mode, setMode] = useState<'live' | 'immutable'>('live');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,6 +61,10 @@ export function UploadPage() {
       fd.append('file', file);
       fd.append('title', title);
       if (description) fd.append('description', description);
+      // Until /api/me says whether the server runs live documents, a Markdown
+      // upload takes the server's default unless Immutable was picked.
+      if (!markdown || (me.data && !serverRunsLive) || mode === 'immutable') fd.append('mode', 'immutable');
+      else if (serverRunsLive) fd.append('mode', 'live');
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
       if (!res.ok) {
@@ -73,6 +81,10 @@ export function UploadPage() {
     }
   }
 
+  // Live editing supports Markdown for now; HTML uploads are immutable.
+  const lowerName = file?.name.toLowerCase() ?? '';
+  const markdown = !file || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
+  const liveAvailable = serverRunsLive && markdown;
   const canSubmit = file !== null && title.trim().length > 0 && !submitting;
 
   return (
@@ -104,6 +116,41 @@ export function UploadPage() {
             className="block w-full rounded-md border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700"
           />
         </label>
+
+        <fieldset className="space-y-2">
+          <legend className="mb-1 text-sm font-medium">Type</legend>
+          {(
+            [
+              ['live', 'Live (editable)', 'Edited in the browser by several people at once, with version history.'],
+              ['immutable', 'Immutable', 'Only gains uploaded versions; never edited in place.'],
+            ] as const
+          ).map(([value, label, hint]) => {
+            const disabled = value === 'live' && !liveAvailable;
+            return (
+              <label key={value} className={`flex items-start gap-2 ${disabled ? 'opacity-60' : ''}`}>
+                <input
+                  type="radio"
+                  name="mode"
+                  value={value}
+                  checked={(liveAvailable ? mode : 'immutable') === value}
+                  disabled={disabled}
+                  onChange={() => setMode(value)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="block text-sm font-medium">{label}</span>
+                  <span className="block text-xs text-neutral-600 dark:text-neutral-400">
+                    {disabled
+                      ? serverRunsLive
+                        ? 'Live editing supports Markdown for now. HTML uploads are immutable.'
+                        : 'This server does not run live documents.'
+                      : hint}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
 
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
 

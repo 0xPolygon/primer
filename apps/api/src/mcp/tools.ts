@@ -12,6 +12,7 @@ import { addCollaborator, listCollaborators, lookupUserByEmail } from '../routes
 import { resolveThread } from '../routes/threads.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
 import { publishDocument } from '../lib/publish.ts';
+import { LIVE_TOOL_CONFIGS, LIVE_TOOL_HANDLERS, LIVE_TOOL_NAMES, LIVE_TOOL_SCOPES, liveToolsEnabled } from './liveTools.ts';
 import { logger } from '../logger.ts';
 import { isCollaboratorRole } from '@polygonlabs/primer-api-types';
 import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, PublishFormat, Refusal } from '@polygonlabs/primer-api-types';
@@ -112,7 +113,7 @@ function formatCommentsMarkdown(
     } else if (isElementPathAnchor(anchor)) {
       quote = anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
     } else {
-      quote = '(no quote)';
+      quote = anchor.quote;
     }
     const badge = thread.resolvedAt === null ? '[open]' : '[resolved]';
     const placement = thread.contextChanged ? ' (context changed)' : '';
@@ -147,6 +148,7 @@ export const TOOL_NAMES = [
   'primer_lookup_user',
   'primer_add_collaborator',
   'primer_list_collaborators',
+  ...LIVE_TOOL_NAMES,
 ] as const;
 
 // Default and maximum page sizes for paginated tools.
@@ -205,12 +207,15 @@ export const TOOL_SCOPES: Record<ToolName, ApiTokenScope | null> = {
   primer_lookup_user: 'users:read',
   primer_add_collaborator: 'collaborators:manage',
   primer_list_collaborators: 'collaborators:manage',
+  ...LIVE_TOOL_SCOPES,
 };
 
 /** Tools available to a request with the given token scopes (null = all). */
 export function toolsForScopes(scopes: readonly ApiTokenScope[] | null): ToolName[] {
-  if (scopes === null) return [...TOOL_NAMES];
-  return TOOL_NAMES.filter((name) => {
+  const live = liveToolsEnabled();
+  const offered = TOOL_NAMES.filter((name) => !(LIVE_TOOL_NAMES as readonly string[]).includes(name) || (live as readonly string[]).includes(name));
+  if (scopes === null) return [...offered];
+  return offered.filter((name) => {
     const needed = TOOL_SCOPES[name];
     return needed === null || scopes.includes(needed);
   });
@@ -218,6 +223,7 @@ export function toolsForScopes(scopes: readonly ApiTokenScope[] | null): ToolNam
 
 export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandler> {
   return {
+    ...LIVE_TOOL_HANDLERS,
     primer_whoami: async (_args, user) => ok(user),
 
     primer_resolve_url: async (args) => {
@@ -248,6 +254,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           deletedAt: documents.deletedAt,
           uploaderDisplayName: actorName,
@@ -297,6 +304,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: doc.uploaderId,
           uploaderDisplayName: doc.uploaderDisplayName,
           visibility: doc.visibility,
+          mode: doc.mode,
           createdAt: doc.createdAt.toISOString(),
         },
         latestVersion: {
@@ -454,11 +462,12 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         versionId = args.versionId;
       } else if (typeof args.documentId === 'string' && args.documentId.length > 0) {
         const docId = args.documentId;
-        // Resolve to latest version
+        // Resolve to the latest version; a live document's threads are on version 1.
         const [latestVersion] = await db
           .select({ id: versions.id, versionNumber: versions.versionNumber })
           .from(versions)
-          .where(eq(versions.documentId, docId))
+          .innerJoin(documents, eq(documents.id, versions.documentId))
+          .where(and(eq(versions.documentId, docId), sql`(${documents.mode} <> 'live' OR ${versions.versionNumber} = 1)`))
           .orderBy(desc(versions.versionNumber))
           .limit(1);
         if (!latestVersion) return err('not_found', 'document has no versions');
@@ -518,6 +527,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         content: new TextEncoder().encode(content),
         filename: `content.${FORMAT_EXTENSION[format]}`,
         format,
+        mode: args.mode,
       });
       if (!result.ok) return refusalErr(result.refusal);
       return ok({
@@ -597,6 +607,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           uploaderDisplayName: actorName,
         })
@@ -616,6 +627,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderId: r.uploaderId,
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
+        mode: r.mode,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -652,7 +664,8 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       // Escape LIKE wildcards in the user query so they are matched literally.
       const escaped = query.replace(/[\\%_]/g, (ch) => `\\${ch}`);
       const pattern = `%${escaped}%`;
-      const matchPredicate = sql`(${documents.title} ILIKE ${pattern} ESCAPE '\\' OR ${documents.description} ILIKE ${pattern} ESCAPE '\\')`;
+      // Live documents are also matched on their indexed text (live/search.ts).
+      const matchPredicate = sql`(${documents.title} ILIKE ${pattern} ESCAPE '\\' OR ${documents.description} ILIKE ${pattern} ESCAPE '\\' OR EXISTS (SELECT 1 FROM document_search_text st WHERE st.document_id = ${documents.id} AND st.body ILIKE ${pattern} ESCAPE '\\'))`;
       const me = libraryOwnerId(user);
       const scopePredicate =
         scope === 'mine' ? isSelfOrAgentOf(documents.uploaderId, me) : undefined;
@@ -669,6 +682,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           description: documents.description,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
+          mode: documents.mode,
           createdAt: documents.createdAt,
           uploaderDisplayName: actorName,
         })
@@ -688,6 +702,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderId: r.uploaderId,
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
+        mode: r.mode,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -1139,7 +1154,7 @@ async function loadThreads(
 function anchorText(anchor: ThreadDTO['anchor']): string {
   if (isTextRangeAnchor(anchor)) return anchor.selectorText;
   if (isElementPathAnchor(anchor)) return anchor.innerText ?? '';
-  return '';
+  return anchor.quote;
 }
 
 /** One flat record per live comment, with the ids an agent needs to reply in
@@ -1165,6 +1180,7 @@ function commentRecords(list: ThreadDTO[]) {
 }
 
 export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: Record<string, ZodTypeAny> }> = {
+  ...LIVE_TOOL_CONFIGS,
   primer_whoami: {
     description: 'Return the authenticated Primer user (id, email, displayName).',
     inputSchema: {},
@@ -1196,12 +1212,13 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
     inputSchema: { versionId: z.string().optional(), documentId: z.string().optional() },
   },
   primer_create_document: {
-    description: 'Create a new Primer document and upload the initial version. Returns the doc URL.',
+    description: "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default for markdown; html is immutable for now) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards.",
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),
       content: z.string(),
       format: z.enum(['html', 'markdown', 'text']),
+      mode: z.enum(['live', 'immutable']).optional(),
     },
   },
   primer_add_version: {
@@ -1226,7 +1243,7 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
   },
   primer_find_document: {
     description:
-      "Search Primer documents by a case-insensitive substring over title and description. scope controls whose documents are searched: 'all' (default) searches every document, 'mine' searches only the current user's own uploads. ASK THE USER whether they want to search their own documents or all documents before choosing scope. Paginated like primer_list_documents. Returns { query, scope, documents, nextCursor, hasMore }.",
+      "Search Primer documents by a case-insensitive substring over title, description and, for live documents, their text. scope controls whose documents are searched: 'all' (default) searches every document, 'mine' searches only the current user's own uploads. ASK THE USER whether they want to search their own documents or all documents before choosing scope. Paginated like primer_list_documents. Returns { query, scope, documents, nextCursor, hasMore }.",
     inputSchema: {
       query: z.string(),
       scope: z.enum(['all', 'mine']).optional(),

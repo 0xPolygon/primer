@@ -31,6 +31,7 @@ import { CommentSidebar } from '../components/CommentSidebar.tsx';
 import { EditableField } from '../components/EditableField.tsx';
 import { HeaderActions, type ActionFeedback } from '../components/HeaderActions.tsx';
 import { PrivateLockIcon } from '../components/PrivateLockIcon.tsx';
+import { LiveDocumentPage } from './liveDocument.tsx';
 import { AddVersionModal } from '../components/AddVersionModal.tsx';
 import { ShareModal } from '../components/ShareModal.tsx';
 import { NotebookLmModal } from '../components/NotebookLmModal.tsx';
@@ -130,6 +131,23 @@ export function DocumentPage() {
       : `/d/${canonicalDocId}`;
     return <Navigate to={target} replace />;
   }
+  // Versions after the first are stored snapshots in either mode.
+  if (versionNumberParam && versionNumberParam !== '1') return <DocumentPageInner />;
+  return <DocumentModeSwitch docId={canonicalDocId ?? ''} versionNumber={versionNumberParam} />;
+}
+
+/**
+ * Live documents have their own page; immutable ones render exactly as before.
+ * A live document's version 1 is its live text (its threads hang there, and
+ * comment links name it); its later versions are frozen exports, shown as
+ * stored snapshots.
+ */
+function DocumentModeSwitch({ docId, versionNumber }: { docId: string; versionNumber: string | undefined }) {
+  const docQuery = useDocument(docId);
+  if (docQuery.isPending) return <p className="p-6 text-sm text-neutral-600 dark:text-neutral-400">Loading…</p>;
+  if (docQuery.data?.document.mode === 'live' && (versionNumber === undefined || versionNumber === '1')) {
+    return <LiveDocumentPage docId={docId} />;
+  }
   return <DocumentPageInner />;
 }
 
@@ -162,6 +180,10 @@ function DocumentPageInner() {
     latestNumber === undefined ||
     currentVersion.versionNumber === latestNumber;
   const readMostly = !isViewingLatest;
+  // A live document's versions 2+ are frozen copies made for sharing: the API
+  // refuses comments on them and uploaded versions on the document.
+  const frozenLive = docQuery.data?.document.mode === 'live';
+  const noNewComments = readMostly || frozenLive;
   // True when this navigation started on the latest version and a newer one
   // was published since (vs. deliberately opening an older /v/:n).
   const newerPublishedWhileOpen = requestedNumber === undefined && readMostly;
@@ -226,7 +248,7 @@ function DocumentPageInner() {
   const anchorsForCompanion = useMemo(
     () =>
       threads
-        .filter((t) => hasAnyComments(t) && !t.contextChanged)
+        .filter((t) => hasAnyComments(t) && !t.contextChanged && t.anchor.type !== 'live-range')
         .map((t) => ({ id: t.id, data: t.anchor })),
     [threads]
   );
@@ -400,7 +422,7 @@ function DocumentPageInner() {
     (msg: InboundProtocolMessage) => {
       switch (msg.type) {
         case 'selection_captured':
-          if (!readMostly) {
+          if (!noNewComments) {
             setPendingSelection({ anchor: msg.anchor, clientRects: msg.clientRects, versionId: currentVersionId });
             setPendingPick(null);
           }
@@ -411,7 +433,7 @@ function DocumentPageInner() {
           }
           break;
         case 'element_picked':
-          if (!readMostly) {
+          if (!noNewComments) {
             setPendingPick({ anchor: msg.anchor, clientRect: msg.clientRect, versionId: currentVersionId });
             setPendingSelection(null);
             setPickMode(false);
@@ -519,7 +541,7 @@ function DocumentPageInner() {
           break;
       }
     },
-    [readMostly, currentVersionId, docId, me.data?.id, docQuery.data, ackSubmitResult, postSubmission]
+    [noNewComments, currentVersionId, docId, me.data?.id, docQuery.data, ackSubmitResult, postSubmission]
   );
 
   function openFullScreen() {
@@ -742,7 +764,7 @@ function DocumentPageInner() {
   // conservative fallback size, then re-measures via pillRef.
   useLayoutEffect(() => {
     if (
-      readMostly ||
+      noNewComments ||
       isMobile ||
       !pendingSelection ||
       pendingSelection.clientRects.length === 0
@@ -768,7 +790,7 @@ function DocumentPageInner() {
     compute();
     window.addEventListener('resize', compute, { passive: true });
     return () => window.removeEventListener('resize', compute);
-  }, [readMostly, isMobile, pendingSelection]);
+  }, [noNewComments, isMobile, pendingSelection]);
 
   if (docQuery.isLoading) return <div className="text-neutral-500">Loading…</div>;
   if (docQuery.error) {
@@ -805,7 +827,7 @@ function DocumentPageInner() {
     versions,
     currentVersionNumber,
     isViewingLatest,
-    onAddVersion: canEdit && !readMostly ? () => setShowAddVersion(true) : undefined,
+    onAddVersion: canEdit && !readMostly && !frozenLive ? () => setShowAddVersion(true) : undefined,
     isUploader,
     onShare: () => setShowShare(true),
     onOpenFullScreen: openFullScreen,
@@ -899,7 +921,7 @@ function DocumentPageInner() {
             )}
             <HeaderActions variant="desktop" {...headerActionsProps} />
           </div>
-          {!readMostly && (
+          {!noNewComments && (
             <button
               type="button"
               onClick={togglePickMode}
@@ -1035,8 +1057,8 @@ function DocumentPageInner() {
             onHighlight={onHighlight}
             positionsByAnchorId={positionsByAnchorId}
             focusedThreadId={focusedThreadId}
-            onAddCommentClick={readMostly ? undefined : togglePickMode}
-            addCommentActive={readMostly ? false : pickMode}
+            onAddCommentClick={noNewComments ? undefined : togglePickMode}
+            addCommentActive={noNewComments ? false : pickMode}
             onGoToLatest={() => void switchToLatest()}
           />
         </BottomSheet>

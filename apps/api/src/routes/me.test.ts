@@ -29,6 +29,7 @@ describe('GET /api/me', () => {
         isAdmin: false,
         kind: 'person',
         viaUserId: null,
+        liveDocuments: false,
       });
     } finally {
       await rm(root, { recursive: true, force: true });

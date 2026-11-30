@@ -9,14 +9,23 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:browser": "vitest run --config vitest.browser.config.ts"
   },
   "dependencies": {
+    "@blocknote/ariakit": "0.57.0",
+    "@blocknote/core": "0.57.0",
+    "@blocknote/react": "0.57.0",
     "@polygonlabs/primer-api-types": "workspace:^",
     "@tanstack/react-query": "^5.100.6",
+    "@tiptap/pm": "3.34.0",
+    "@y/prosemirror": "2.0.0-15",
+    "@y/protocols": "1.0.6-rc.1",
+    "@y/websocket": "4.0.0-rc.5",
+    "@y/y": "14.0.0-rc.29",
     "react": "^19.2.5",
-    "react-dom": "^19.2.5",
     "react-diff-viewer-continued": "4.2.2",
+    "react-dom": "^19.2.5",
     "react-router-dom": "^7.18.2"
   },
   "devDependencies": {
@@ -28,6 +37,7 @@
     "tailwindcss": "^4.2.4",
     "typescript": "^6.0.3",
     "vite": "^8.0.16",
-    "vitest": "^4.1.5"
+    "vitest": "^4.1.5",
+    "playwright-core": "^1.62.1"
   }
 }

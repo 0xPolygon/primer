@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import type { AppVariables } from '../app.ts';
 import type { MeResponse } from '@polygonlabs/primer-api-types';
 import { isAdmin } from '../auth/admin.ts';
+import { hubConfigured } from '../live/hub-client.ts';
 
 export function registerMeRoute(
   app: Hono<{ Variables: AppVariables }>,
@@ -16,6 +17,7 @@ export function registerMeRoute(
       isAdmin: u.kind === 'person' && isAdmin(u, opts.adminEmails),
       kind: u.kind,
       viaUserId: u.viaUserId,
+      liveDocuments: hubConfigured(),
     };
     return c.json(body, 200);
   });

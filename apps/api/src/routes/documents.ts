@@ -30,6 +30,7 @@ export function registerDocumentRoutes(
         description: documents.description,
         uploaderId: documents.uploaderId,
         visibility: documents.visibility,
+        mode: documents.mode,
         createdAt: documents.createdAt,
         deletedAt: documents.deletedAt,
         uploaderDisplayName: actorName,
@@ -82,6 +83,7 @@ export function registerDocumentRoutes(
         uploaderId: doc.uploaderId,
         uploaderDisplayName: doc.uploaderDisplayName,
         visibility: doc.visibility as 'org' | 'private',
+        mode: doc.mode,
         createdAt: doc.createdAt.toISOString(),
         externallyShared: Boolean(ext?.externallyShared),
       } satisfies DocumentDetail,
@@ -203,6 +205,7 @@ export function registerDocumentRoutes(
         description: documents.description,
         uploaderId: documents.uploaderId,
         visibility: documents.visibility,
+        mode: documents.mode,
         createdAt: documents.createdAt,
       })
       .from(documents)
@@ -221,6 +224,7 @@ export function registerDocumentRoutes(
         uploaderId: updated.uploaderId,
         uploaderDisplayName: uploader?.displayName ?? '',
         visibility: updated.visibility as 'org' | 'private',
+        mode: updated.mode,
         createdAt: updated.createdAt.toISOString(),
       },
       200
@@ -266,6 +270,7 @@ export function registerDocumentRoutes(
         description: documents.description,
         uploaderId: documents.uploaderId,
         visibility: documents.visibility,
+        mode: documents.mode,
         createdAt: documents.createdAt,
         deletedAt: documents.deletedAt,
       })
@@ -301,6 +306,7 @@ export function registerDocumentRoutes(
         uploaderId: existing.uploaderId,
         uploaderDisplayName: uploader?.displayName ?? '',
         visibility: existing.visibility as 'org' | 'private',
+        mode: existing.mode,
         createdAt: existing.createdAt.toISOString(),
       } satisfies DocumentSummary,
       200

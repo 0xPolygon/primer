@@ -31,6 +31,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/library', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId/versions', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:docId/live', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/content', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/threads', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events', scope: 'documents:read' },
@@ -81,6 +82,7 @@ export const NOT_GRANTABLE: readonly { method: Method; path: string; reason: str
   { method: 'POST', path: '/api/documents/:docId/external-share/recipients', reason: 'external sharing leaves the org' },
   { method: 'DELETE', path: '/api/documents/:docId/external-share/recipients/:recipientId', reason: 'external sharing leaves the org' },
   { method: 'POST', path: '/api/documents/:docId/external-share/publish', reason: 'external sharing leaves the org' },
+  { method: 'POST', path: '/api/documents/:docId/external-share/freeze', reason: 'external sharing leaves the org' },
   { method: 'GET', path: '/api/documents/:docId/external-share/views', reason: 'external sharing leaves the org' },
   { method: 'POST', path: '/api/folders', reason: 'per-user library organisation' },
   { method: 'PATCH', path: '/api/folders/:folderId', reason: 'per-user library organisation' },
@@ -98,6 +100,10 @@ export const NOT_GRANTABLE: readonly { method: Method; path: string; reason: str
   { method: 'POST', path: '/api/device/deny', reason: 'device login (session-only)' },
   { method: 'GET', path: '/api/admin/stats', reason: 'admin (session-only)' },
   { method: 'POST', path: '/auth/logout', reason: 'browser session' },
+  // Called by y/hub with the internal secret; the forwarded credential's own
+  // scopes are checked in the handler (live/access.ts).
+  { method: 'GET', path: '/internal/live/permissions', reason: 'server to server (y/hub auth plugin)' },
+  { method: 'POST', path: '/hub/api/rollback/v1/:org/:docId', reason: 'browser version restore (session-only)' },
 ];
 
 function compile(path: string): RegExp {

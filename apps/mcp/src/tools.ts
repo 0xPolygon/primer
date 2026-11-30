@@ -251,7 +251,8 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
         const title = String(args.title);
         const format = args.format as DocumentFormat;
         const description = typeof args.description === 'string' ? args.description : undefined;
-        const result = await auth.client.createDocument({ title, content: content.value, format, description });
+        const mode = args.mode === 'live' || args.mode === 'immutable' ? args.mode : undefined;
+        const result = await auth.client.createDocument({ title, content: content.value, format, description, mode });
         return ok(result);
       } catch (e) {
         return errFromException(e);
@@ -384,9 +385,14 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
           resolvedVersionId = versionId;
         } else {
           const detail = await auth.client.getDocument(documentId!);
-          resolvedVersionId = detail.latestVersion.id;
+          // A live document's threads are on version 1 (its later versions are frozen exports).
+          const target =
+            detail.document.mode === 'live'
+              ? ((await auth.client.listVersions(documentId!)).versions.find((v) => v.versionNumber === 1) ?? detail.latestVersion)
+              : detail.latestVersion;
+          resolvedVersionId = target.id;
           docTitle = detail.document.title;
-          versionNumber = detail.latestVersion.versionNumber;
+          versionNumber = target.versionNumber;
         }
         const threads = await auth.client.getVersionThreads(resolvedVersionId);
         return ok({
@@ -574,6 +580,7 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
       content: z.string().optional(),
       contentPath: z.string().optional(),
       format: z.enum(['html', 'markdown', 'text']),
+      mode: z.enum(['live', 'immutable']).optional().describe("'live' (default for markdown): edited in the browser by several people at once. 'immutable': only gains uploaded versions. Fixed at creation."),
     },
   },
   primer_add_version: {

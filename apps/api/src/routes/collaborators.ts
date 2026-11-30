@@ -237,6 +237,8 @@ export async function addCollaborator(
   void notifier
     .notifyCollaboratorAdded({ docId, docTitle: doc.title, addedUserId, addedByUserId: actor.id, role })
     .catch((err) => logger.error({ err, docId, addedUserId }, 'notifier notifyCollaboratorAdded failed'));
+  // An open read-only socket picks up the new role.
+  await recheckAccess({ documentId: docId });
 
   return {
     ok: true,

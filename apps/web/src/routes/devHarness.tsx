@@ -183,7 +183,7 @@ export function DevHarnessPage() {
                     {a.id} — {a.data.type}
                   </div>
                   <div className="truncate text-neutral-600 dark:text-neutral-400">
-                    {a.data.type === 'text-range' ? `"${a.data.selectorText}"` : a.data.path}
+                    {a.data.type === 'element-path' ? a.data.path : `"${a.data.type === 'text-range' ? a.data.selectorText : a.data.quote}"`}
                   </div>
                   <div className="mt-1 flex gap-2">
                     <button onClick={() => highlight(a.id)} className="rounded border px-2">

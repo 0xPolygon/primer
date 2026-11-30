@@ -3,7 +3,7 @@ import { lockDocumentForThreads, placeReopened, type Tx } from '../lib/threadCar
 import { eq, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
-import { isTextRangeAnchor, isElementPathAnchor, type Refusal } from '@polygonlabs/primer-api-types';
+import { isAnchorData, type Refusal } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AppDeps, AuthUser } from '../app.ts';
 import { logger } from '../logger.ts';
 import type { CommentDTO, CreateThreadRequest, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
@@ -164,10 +164,6 @@ function validateBody(raw: unknown): { ok: true; body: string } | { ok: false } 
   const trimmed = raw.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_BODY) return { ok: false };
   return { ok: true, body: trimmed };
-}
-
-function validateAnchor(raw: unknown): boolean {
-  return isTextRangeAnchor(raw) || isElementPathAnchor(raw);
 }
 
 async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
@@ -342,9 +338,9 @@ export function registerThreadRoutes(
       return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
     }
 
-    if (!validateAnchor(payload.anchor)) {
+    if (!isAnchorData(payload.anchor)) {
       return c.json(
-        { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor or ElementPathAnchor.' },
+        { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor, ElementPathAnchor or LiveRangeAnchor.' },
         400
       );
     }
@@ -364,13 +360,15 @@ export function registerThreadRoutes(
              v.id AS version_id,
              d.id AS doc_id,
              d.title AS doc_title,
+             d.mode AS mode,
              ${ownerPersonOf(sql`d.uploader_id`)} AS uploader_id
       FROM versions v
       INNER JOIN documents d ON d.id = v.document_id
       INNER JOIN versions v2 ON v2.document_id = d.id
       WHERE v.id = ${versionId}
-      GROUP BY v.version_number, v.id, d.id, d.title, d.uploader_id
+      GROUP BY v.version_number, v.id, d.id, d.title, d.mode, d.uploader_id
     `)) as unknown as {
+      mode: string;
       max_n: number | null;
       this_n: number | null;
       version_id: string;
@@ -382,8 +380,23 @@ export function registerThreadRoutes(
     if (!latestRow || latestRow.this_n === null) {
       return c.json({ error: 'not_found' }, 404);
     }
-    if (latestRow.this_n !== latestRow.max_n) {
+    // A live document's threads hang on version 1 (the live text); its later
+    // versions are frozen exports.
+    const live = latestRow.mode === 'live';
+    if (live ? latestRow.this_n !== 1 : latestRow.this_n !== latestRow.max_n) {
       return c.json({ error: 'not_latest_version', message: 'Cannot post to a non-latest version.' }, 409);
+    }
+
+    // A live document anchors by Yjs relative positions, an immutable one by
+    // text or element: the other kind can never be placed (or carried).
+    if (live !== (payload.anchor.type === 'live-range')) {
+      return c.json(
+        {
+          error: 'invalid_anchor',
+          message: live ? 'A live document takes live-range anchors only.' : 'live-range anchors belong to live documents.',
+        },
+        400
+      );
     }
 
     // Validate mentions before touching the DB.
@@ -412,7 +425,7 @@ export function registerThreadRoutes(
       const [now] = (await tx.execute(sql`
         SELECT MAX(version_number)::int AS max_n FROM versions WHERE document_id = ${latestRow.doc_id}
       `)) as unknown as { max_n: number }[];
-      if (now?.max_n !== latestRow.this_n) return true;
+      if (!live && now?.max_n !== latestRow.this_n) return true;
       await tx.insert(threads).values({
         id: threadId,
         documentId: latestRow.doc_id,
