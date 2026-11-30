@@ -8,6 +8,9 @@ imports it. This package adds only:
   every caller (forwarding the browser's cookie or `Authorization`), with no cache, so
   `recheckAuth` always sees the current ACL. Primer's own calls carry `x-primer-internal`
   (the shared secret) and may act as a user with `x-primer-actor`.
+- Revocation: y/hub rechecks per document, so Primer records which documents each credential
+  asked about (`live_connections`, written by `GET /internal/live/permissions`) and, on logout,
+  user deactivation or token revocation, calls `recheckAuth` for exactly those documents.
 - `src/server.js`: the entry script, configured by env, plus a `recheckAuth` REST route only
   Primer may call.
 

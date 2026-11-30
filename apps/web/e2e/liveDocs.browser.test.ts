@@ -21,8 +21,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const YHUB_URL = process.env.YHUB_URL ?? 'http://localhost:4400';
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://primer:primer_local_dev@localhost:5432/primer';
-const WEB = 'http://localhost:5174';
-const API = 'http://localhost:3000';
+// Ports default to 3000 / 5174; override when another dev stack holds them.
+const API_PORT = process.env.PRIMER_API_PORT ?? '3000';
+const WEB_PORT = process.env.PRIMER_WEB_PORT ?? '5174';
+const WEB = `http://localhost:${WEB_PORT}`;
+const API = `http://localhost:${API_PORT}`;
 const repo = resolve(import.meta.dirname, '../../..');
 
 const children: ChildProcess[] = [];
@@ -53,11 +56,11 @@ beforeAll(async () => {
     AUTH_MODE: 'mock',
     YHUB_URL,
     PRIMER_INTERNAL_SECRET: process.env.PRIMER_INTERNAL_SECRET ?? 'primer_local_internal_secret',
-    PORT: '3000',
+    PORT: API_PORT,
     STORAGE_ROOT: mkdtempSync(join(tmpdir(), 'primer-e2e-')),
     LOG_LEVEL: 'warn',
   });
-  start('pnpm', ['exec', 'vite', '--port', '5174', '--strictPort'], join(repo, 'apps/web'), {});
+  start('pnpm', ['exec', 'vite', '--port', WEB_PORT, '--strictPort'], join(repo, 'apps/web'), { PRIMER_API_PORT: API_PORT });
   await Promise.all([waitFor(`${API}/api/health`), waitFor(`${WEB}/`)]);
   browser = await chromium.launch({ channel: 'chrome', headless: true });
 });

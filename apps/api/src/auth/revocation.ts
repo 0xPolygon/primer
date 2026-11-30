@@ -1,13 +1,15 @@
-import { createHash } from 'node:crypto';
 import type { Context } from 'hono';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AuthUser } from '../app.ts';
 import type { UserResolver } from './resolver.ts';
 import { logger } from '../logger.ts';
 import { recheckAccess as recheckLiveDoc } from '../live/hub-client.ts';
+import { hashBearer, liveDocumentsOf } from '../live/connections.ts';
 
 // Long-lived connections (live-sync sockets, event streams) authenticate once
-// and then stay open. Everything here keeps them honest: they can re-resolve
+// and then stay open. Event streams register here; live-sync sockets live on
+// y/hub, which rechecks per document, so live_connections remembers the
+// documents each credential opened. Everything here keeps them honest: they can re-resolve
 // their credentials, and every handler that removes credentials or access
 // rechecks the affected ones at once.
 
@@ -49,7 +51,7 @@ export async function resolveFromHeaders(
   if (scopes) auth.scopes = scopes;
   const bearer = headers.get('authorization');
   if (authMethod === 'bearer' && bearer?.startsWith('Bearer ')) {
-    auth.credentialHash = createHash('sha256').update(bearer.slice('Bearer '.length).trim(), 'utf8').digest('hex');
+    auth.credentialHash = hashBearer(bearer.slice('Bearer '.length));
   }
   return auth;
 }
@@ -86,9 +88,11 @@ function matches(key: AccessKey, match: AccessMatch): boolean {
  */
 export async function recheckAccess(match: AccessMatch): Promise<void> {
   for (const watcher of watchers) if (matches(watcher.key, match)) watcher.recheck();
-  // Live-document sockets live on y/hub, which rechecks by document. A user's
-  // or a token's revocation reaches them on their next connect.
-  if ('documentId' in match) await recheckLiveDoc(match.documentId);
+  // Live-document sockets live on y/hub, which rechecks by document: a user's
+  // or a token's revocation rechecks every document that credential opened a
+  // socket on (live_connections), so the dead credential loses them now.
+  const documentIds = 'documentId' in match ? [match.documentId] : await liveDocumentsOf(match).catch(() => []);
+  await Promise.all(documentIds.map((id) => recheckLiveDoc(id)));
 }
 
 /** What a connection was opened with: its user, how it authenticated and (for

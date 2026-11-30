@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,6 +42,8 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
 }
 
 describe('documents.mode', () => {
+  beforeEach(() => void (seeded.length = 0));
+
   it('creating a document defaults to live, seeded with its content as its creator', async () => {
     await withApp(async (app) => {
       const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });

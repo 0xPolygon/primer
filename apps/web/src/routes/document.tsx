@@ -180,6 +180,10 @@ function DocumentPageInner() {
     latestNumber === undefined ||
     currentVersion.versionNumber === latestNumber;
   const readMostly = !isViewingLatest;
+  // A live document's versions 2+ are frozen copies made for sharing: the API
+  // refuses comments on them and uploaded versions on the document.
+  const frozenLive = docQuery.data?.document.mode === 'live';
+  const noNewComments = readMostly || frozenLive;
   // True when this navigation started on the latest version and a newer one
   // was published since (vs. deliberately opening an older /v/:n).
   const newerPublishedWhileOpen = requestedNumber === undefined && readMostly;
@@ -418,7 +422,7 @@ function DocumentPageInner() {
     (msg: InboundProtocolMessage) => {
       switch (msg.type) {
         case 'selection_captured':
-          if (!readMostly) {
+          if (!noNewComments) {
             setPendingSelection({ anchor: msg.anchor, clientRects: msg.clientRects, versionId: currentVersionId });
             setPendingPick(null);
           }
@@ -429,7 +433,7 @@ function DocumentPageInner() {
           }
           break;
         case 'element_picked':
-          if (!readMostly) {
+          if (!noNewComments) {
             setPendingPick({ anchor: msg.anchor, clientRect: msg.clientRect, versionId: currentVersionId });
             setPendingSelection(null);
             setPickMode(false);
@@ -537,7 +541,7 @@ function DocumentPageInner() {
           break;
       }
     },
-    [readMostly, currentVersionId, docId, me.data?.id, docQuery.data, ackSubmitResult, postSubmission]
+    [noNewComments, currentVersionId, docId, me.data?.id, docQuery.data, ackSubmitResult, postSubmission]
   );
 
   function openFullScreen() {
@@ -760,7 +764,7 @@ function DocumentPageInner() {
   // conservative fallback size, then re-measures via pillRef.
   useLayoutEffect(() => {
     if (
-      readMostly ||
+      noNewComments ||
       isMobile ||
       !pendingSelection ||
       pendingSelection.clientRects.length === 0
@@ -786,7 +790,7 @@ function DocumentPageInner() {
     compute();
     window.addEventListener('resize', compute, { passive: true });
     return () => window.removeEventListener('resize', compute);
-  }, [readMostly, isMobile, pendingSelection]);
+  }, [noNewComments, isMobile, pendingSelection]);
 
   if (docQuery.isLoading) return <div className="text-neutral-500">Loading…</div>;
   if (docQuery.error) {
@@ -823,7 +827,7 @@ function DocumentPageInner() {
     versions,
     currentVersionNumber,
     isViewingLatest,
-    onAddVersion: canEdit && !readMostly ? () => setShowAddVersion(true) : undefined,
+    onAddVersion: canEdit && !readMostly && !frozenLive ? () => setShowAddVersion(true) : undefined,
     isUploader,
     onShare: () => setShowShare(true),
     onOpenFullScreen: openFullScreen,
@@ -917,7 +921,7 @@ function DocumentPageInner() {
             )}
             <HeaderActions variant="desktop" {...headerActionsProps} />
           </div>
-          {!readMostly && (
+          {!noNewComments && (
             <button
               type="button"
               onClick={togglePickMode}
@@ -1053,8 +1057,8 @@ function DocumentPageInner() {
             onHighlight={onHighlight}
             positionsByAnchorId={positionsByAnchorId}
             focusedThreadId={focusedThreadId}
-            onAddCommentClick={readMostly ? undefined : togglePickMode}
-            addCommentActive={readMostly ? false : pickMode}
+            onAddCommentClick={noNewComments ? undefined : togglePickMode}
+            addCommentActive={noNewComments ? false : pickMode}
             onGoToLatest={() => void switchToLatest()}
           />
         </BottomSheet>

@@ -23,16 +23,19 @@ function hubRouteAllowed(method: string | undefined, url: string | undefined): b
 /** Headers only Primer may send to y/hub. */
 const PRIVATE_HUB_HEADERS = ['x-primer-internal', 'x-primer-actor'];
 
+/** Where the dev server proxies the API (PRIMER_API_PORT when 3000 is taken). */
+const API = `http://localhost:${process.env.PRIMER_API_PORT ?? '3000'}`;
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:3000',
-      '/companion': 'http://localhost:3000',
-      '/auth': 'http://localhost:3000',
+      '/api': API,
+      '/companion': API,
+      '/auth': API,
       // Restoring a version: Primer checks the body and forwards it (routes/live.ts).
-      '/hub/api/rollback/': 'http://localhost:3000',
+      '/hub/api/rollback/': API,
       '/hub/': {
         target: `http://localhost:${process.env.YHUB_PORT ?? '4400'}`,
         ws: true,

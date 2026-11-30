@@ -166,8 +166,6 @@ function validateBody(raw: unknown): { ok: true; body: string } | { ok: false } 
   return { ok: true, body: trimmed };
 }
 
-
-
 async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
   const [row] = (await db
     .select({
@@ -387,6 +385,18 @@ export function registerThreadRoutes(
     const live = latestRow.mode === 'live';
     if (live ? latestRow.this_n !== 1 : latestRow.this_n !== latestRow.max_n) {
       return c.json({ error: 'not_latest_version', message: 'Cannot post to a non-latest version.' }, 409);
+    }
+
+    // A live document anchors by Yjs relative positions, an immutable one by
+    // text or element: the other kind can never be placed (or carried).
+    if (live !== (payload.anchor.type === 'live-range')) {
+      return c.json(
+        {
+          error: 'invalid_anchor',
+          message: live ? 'A live document takes live-range anchors only.' : 'live-range anchors belong to live documents.',
+        },
+        400
+      );
     }
 
     // Validate mentions before touching the DB.

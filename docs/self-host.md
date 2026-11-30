@@ -153,6 +153,7 @@ sends no email.
 Primer was built for one organization and some interface text still says
 "Polygon". Primer's API is stateless: run as many replicas as you like, with
 rolling updates. Postgres and object storage hold all state.
+
 ## Live documents
 
 Live documents are served by [y/hub](https://github.com/yjs/yhub), which runs next to the

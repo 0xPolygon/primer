@@ -4,6 +4,7 @@ import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import { tokenScopes } from '../auth/scopes.ts';
 import { hubPermissions, liveAccess } from '../live/access.ts';
+import { hashBearer, noteLiveConnection } from '../live/connections.ts';
 import { bodyLimit } from 'hono/body-limit';
 import { decodeAny } from 'lib0/buffer';
 import { hubRoom, INTERNAL_HEADER, restoreToVersion, type RestoreRequest } from '../live/hub-client.ts';
@@ -61,7 +62,17 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
     if (documentId === undefined) return c.json({ userid: user.id }, 200);
     if (!UUID_RE.test(documentId)) return c.json({ userid: user.id, permissions: null }, 200);
 
-    const access = await liveAccess(user, c.get('authMethod'), tokenScopes(c), documentId);
+    const authMethod = c.get('authMethod');
+    const access = await liveAccess(user, authMethod, tokenScopes(c), documentId);
+    if (access !== 'none') {
+      // Remember who has a socket here, so logout or revoking this token can
+      // have y/hub recheck (and close) it. A failed write must not refuse the
+      // socket, but then a revocation would miss it: fail the check instead
+      // (y/hub answers a retryable 503 and the client reconnects).
+      const bearer = c.req.header('authorization');
+      const credentialHash = authMethod === 'bearer' && bearer?.startsWith('Bearer ') ? hashBearer(bearer.slice('Bearer '.length)) : '';
+      await noteLiveConnection(user.id, documentId, credentialHash);
+    }
     return c.json({ userid: user.id, permissions: hubPermissions(access) }, 200);
   });
 
