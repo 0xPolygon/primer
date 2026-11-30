@@ -11,6 +11,7 @@ import { ShareModal } from '../components/ShareModal.tsx';
 
 // BlockNote and Yjs are large and only live documents need them.
 const LiveEditor = lazy(() => import('../live/LiveEditor.tsx'));
+const LivePage = lazy(() => import('../live/LivePage.tsx'));
 
 /**
  * A live document: edited in the browser by several people at once, with
@@ -98,7 +99,11 @@ export function LiveDocumentPage({ docId }: { docId: string }) {
         </div>
       </header>
       <Suspense fallback={<p className="p-6 text-sm text-neutral-600 dark:text-neutral-400">Loading editor…</p>}>
-        <LiveEditor documentId={docId} versionId={latestVersion.id} canWrite={canEdit} viewer={viewer} theme={theme} />
+        {document.format === 'html' ? (
+          <LivePage documentId={docId} canWrite={canEdit} viewer={viewer} theme={theme} />
+        ) : (
+          <LiveEditor documentId={docId} versionId={latestVersion.id} canWrite={canEdit} viewer={viewer} theme={theme} />
+        )}
       </Suspense>
       {showShare && <ShareModal open docId={docId} onClose={() => setShowShare(false)} />}
     </div>

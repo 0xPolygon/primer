@@ -38,11 +38,12 @@ export function readPageTexts(ydoc: Y.Doc): Map<string, string> {
 }
 
 /**
- * Sets `pid`'s text to `text`, starting from `base` when the pid has no entry
- * yet. Only the changed middle (between the common prefix and suffix) is
- * replaced. Returns whether anything changed.
+ * Sets `pid`'s text to `text`. A pid with no entry yet reads as `base` (its
+ * stamped text; null always creates the entry). Only the changed middle
+ * (between the common prefix and suffix) is replaced. Returns whether
+ * anything changed.
  */
-export function writePageText(ydoc: Y.Doc, pid: string, text: string, base: string): boolean {
+export function writePageText(ydoc: Y.Doc, pid: string, text: string, base: string | null): boolean {
   const map = ydoc.get(PAGE_TEXT);
   const node = map.getAttr(pid) as unknown;
   const current = nodeText(node);

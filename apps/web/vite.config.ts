@@ -20,6 +20,9 @@ function hubRouteAllowed(method: string | undefined, url: string | undefined): b
   return false;
 }
 
+/** The Primer API in dev (PRIMER_API_PORT, default 3000). */
+const API = `http://localhost:${process.env.PRIMER_API_PORT ?? '3000'}`;
+
 /** Headers only Primer may send to y/hub. */
 const PRIVATE_HUB_HEADERS = ['x-primer-internal', 'x-primer-actor'];
 
@@ -28,9 +31,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:3000',
-      '/companion': 'http://localhost:3000',
-      '/auth': 'http://localhost:3000',
+      '/api': API,
+      '/companion': API,
+      '/auth': API,
       '/hub/': {
         target: `http://localhost:${process.env.YHUB_PORT ?? '4400'}`,
         ws: true,

@@ -9,6 +9,11 @@
   /** @type {{ id: string, data: any }[]} */
   let knownAnchors = [];
 
+  /** Bridge features the host granted at init (see protocol.ts
+   *  BridgeFeature). null until init; immutable documents grant none.
+   *  @type {string[] | null} */
+  let features = null;
+
   /** @type {Set<string>} */
   const driftedIds = new Set();
 
@@ -417,6 +422,9 @@
       readyTimer = null;
     }
 
+    features = Array.isArray(incoming.features) ? incoming.features.filter((f) => typeof f === 'string') : [];
+    startPage();
+
     if (Array.isArray(incoming.anchors)) {
       knownAnchors = incoming.anchors;
       log.info('init received, anchors:', knownAnchors.length);
@@ -521,6 +529,9 @@
           error: typeof msg.error === 'string' ? msg.error : undefined,
         });
         break;
+      case 'set_page_texts':
+        if (hasFeature('page-text') && msg.texts && typeof msg.texts === 'object') setPageTexts(msg.texts);
+        break;
       default:
         log.warn('unknown inbound', msg.type);
     }
@@ -542,6 +553,130 @@
       return;
     }
     port.postMessage({ type: 'open_external', url });
+  }
+
+  // ── Live page text (feature `page-text`) ─────────────────────────
+  // A live page's text lives in Primer's document, not in the page: people
+  // edit it in an editor Primer draws over the element, in its own window,
+  // so no keystroke reaches the page's scripts. The bridge only reports each
+  // stamped element (`data-pid`) with its DOM text and rect, reports clicks
+  // on them, and sets text the host sends, as text: `\n` becomes <br>,
+  // nothing is ever parsed as markup. Interactive elements, and everything
+  // inside them, are never touched (the server never stamps them either; a
+  // script could still move a pid there).
+  const INTERACTIVE_SELECTOR =
+    'a,button,label,select,option,summary,input,textarea,[role=button],[contenteditable]';
+  const VALID_PID = /^[A-Za-z0-9_-]{1,64}$/;
+
+  function hasFeature(name) {
+    return features !== null && features.indexOf(name) !== -1;
+  }
+
+  /** Whether the element is, or sits inside, an interactive element or one
+   *  with an inline handler, up to <body> (the server's rule: stamp.ts
+   *  isSkipped, checked from body's children down). */
+  function isInteractive(el) {
+    for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (n.matches(INTERACTIVE_SELECTOR)) return true;
+      const names = n.getAttributeNames();
+      for (let i = 0; i < names.length; i++) if (names[i].slice(0, 2).toLowerCase() === 'on') return true;
+    }
+    return false;
+  }
+
+  /** The stamped elements people may edit. */
+  function pidElements() {
+    return Array.prototype.filter.call(document.querySelectorAll('[data-pid]'), (el) => {
+      const pid = el.getAttribute('data-pid');
+      return pid !== null && VALID_PID.test(pid) && !isInteractive(el);
+    });
+  }
+
+  /** An element's text by the server's rule (page/stamp.ts pageText): <br>
+   *  is a newline; outside <pre> every whitespace run collapses to one space
+   *  and each line is trimmed. */
+  function pidText(el) {
+    const pre = !!el.closest('pre');
+    const flow = (text) => (pre ? text : text.replace(/[ \t\n\r\f]+/g, ' '));
+    let raw = '';
+    el.childNodes.forEach((node) => {
+      if (node.nodeType === Node.TEXT_NODE) raw += flow(node.nodeValue);
+      else if (node.nodeName === 'BR') raw += '\n';
+      else if (node.nodeType === Node.ELEMENT_NODE) raw += flow(node.textContent || '');
+    });
+    if (pre) return raw;
+    return raw
+      .split('\n')
+      .map((line) => line.trim())
+      .join('\n');
+  }
+
+  function rectOf(el) {
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
+  }
+
+  let pageStarted = false;
+  let rectsQueued = false;
+
+  function startPage() {
+    if (pageStarted || !hasFeature('page-text')) return;
+    pageStarted = true;
+    // After the page's own load handlers ran, so text a script draws on load
+    // is reported as drawn (and stays read-only).
+    const report = () =>
+      setTimeout(() => {
+        if (!port) return;
+        port.postMessage({
+          type: 'page_elements',
+          elements: pidElements().map((el) => ({ pid: el.getAttribute('data-pid'), text: pidText(el), rect: rectOf(el) })),
+        });
+        window.addEventListener('scroll', queuePageRects, true);
+        window.addEventListener('resize', queuePageRects);
+        document.addEventListener('click', onPageClick, true);
+      }, 0);
+    if (document.readyState === 'complete') report();
+    else window.addEventListener('load', report, { once: true });
+  }
+
+  function queuePageRects() {
+    if (rectsQueued) return;
+    rectsQueued = true;
+    requestAnimationFrame(() => {
+      rectsQueued = false;
+      if (!port) return;
+      const rects = {};
+      pidElements().forEach((el) => {
+        rects[el.getAttribute('data-pid')] = rectOf(el);
+      });
+      port.postMessage({ type: 'page_rects', rects });
+    });
+  }
+
+  function onPageClick(event) {
+    if (!port || !(event.target instanceof Element)) return;
+    // A click on a control is the page's: it never opens the editor.
+    if (isInteractive(event.target)) return;
+    const el = event.target.closest('[data-pid]');
+    if (!el || isInteractive(el)) return;
+    const pid = el.getAttribute('data-pid');
+    if (pid !== null && VALID_PID.test(pid)) port.postMessage({ type: 'pid_clicked', pid });
+  }
+
+  function setPageTexts(texts) {
+    Object.keys(texts).forEach((pid) => {
+      const text = texts[pid];
+      if (typeof text !== 'string' || !VALID_PID.test(pid)) return;
+      document.querySelectorAll('[data-pid="' + pid + '"]').forEach((el) => {
+        if (isInteractive(el) || pidText(el) === text) return;
+        el.textContent = '';
+        text.split('\n').forEach((line, i) => {
+          if (i > 0) el.appendChild(document.createElement('br'));
+          if (line) el.appendChild(document.createTextNode(line));
+        });
+      });
+    });
+    queuePageRects();
   }
 
   // ── Document events: consent-gated submit relay (issue #78) ──────

@@ -4,7 +4,8 @@ import * as Y from '@y/y';
 import { db } from '../db/client.ts';
 import { versions } from '../db/schema.ts';
 import { liveDocAccess } from '../live/docAccess.ts';
-import { patchDoc } from '../live/hub-client.ts';
+import { patchDoc, type HubAttribution } from '../live/hub-client.ts';
+import { logger } from '../logger.ts';
 import { LiveLimitError } from '../live/limits.ts';
 import { attributionFor, type Failure, type Outcome } from '../live/service.ts';
 import { withLiveDoc } from '../live/transform.ts';
@@ -34,6 +35,26 @@ export async function loadPageSource(storage: Storage, documentId: string): Prom
   if (!first) return null;
   const html = await new Response(await storage.get(first.storageKey)).text();
   return { versionId: first.id, html, pids: readPids(html) };
+}
+
+/**
+ * Gives every pid of a new page its text node, holding its stamped text, so
+ * people's first edits and comment anchors all land in nodes that already
+ * exist (two people creating the same pid's node at once would keep only
+ * one). Runs once, at creation, before anyone can open the page. A hub that
+ * is down or not configured leaves the page unseeded: writers then create a
+ * pid's node on their first edit.
+ */
+export async function seedLivePage(documentId: string, stamped: string, by: HubAttribution): Promise<void> {
+  const ydoc = new Y.Doc();
+  try {
+    for (const p of readPids(stamped)) writePageText(ydoc, p.pid, p.text, null);
+    await patchDoc(documentId, Y.encodeStateAsUpdate(ydoc), by);
+  } catch (err) {
+    logger.warn({ documentId, error: String(err) }, 'live page: seeding page text failed');
+  } finally {
+    ydoc.destroy();
+  }
 }
 
 function failure(err: unknown): Failure {

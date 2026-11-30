@@ -58,7 +58,7 @@ export function UploadPage() {
       fd.append('file', file);
       fd.append('title', title);
       if (description) fd.append('description', description);
-      fd.append('mode', liveAvailable ? mode : 'immutable');
+      fd.append('mode', mode);
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
       if (!res.ok) {
@@ -77,7 +77,7 @@ export function UploadPage() {
 
   // Live editing supports Markdown for now; HTML uploads are immutable.
   const lowerName = file?.name.toLowerCase() ?? '';
-  const liveAvailable = !file || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
+  const isHtml = !!file && !lowerName.endsWith('.md') && !lowerName.endsWith('.markdown');
   const canSubmit = file !== null && title.trim().length > 0 && !submitting;
 
   return (
@@ -118,22 +118,20 @@ export function UploadPage() {
               ['immutable', 'Immutable', 'Only gains uploaded versions; never edited in place.'],
             ] as const
           ).map(([value, label, hint]) => {
-            const disabled = value === 'live' && !liveAvailable;
             return (
-              <label key={value} className={`flex items-start gap-2 ${disabled ? 'opacity-60' : ''}`}>
+              <label key={value} className="flex items-start gap-2">
                 <input
                   type="radio"
                   name="mode"
                   value={value}
-                  checked={(liveAvailable ? mode : 'immutable') === value}
-                  disabled={disabled}
+                  checked={mode === value}
                   onChange={() => setMode(value)}
                   className="mt-1"
                 />
                 <span>
                   <span className="block text-sm font-medium">{label}</span>
                   <span className="block text-xs text-neutral-600 dark:text-neutral-400">
-                    {disabled ? 'Live editing supports Markdown for now. HTML uploads are immutable.' : hint}
+                    {value === 'live' && isHtml ? 'People edit the page’s text in place; its buttons, links and scripts keep working as written.' : hint}
                   </span>
                 </span>
               </label>

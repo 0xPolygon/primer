@@ -13,6 +13,7 @@ import { logger } from '../logger.ts';
 import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import { parseDocumentMode } from '../lib/documentMode.ts';
+import { seedLivePage } from '../page/service.ts';
 import { stampOrRefuse } from '../page/stamp.ts';
 import {
   canRead, canEdit, effectiveRole, loadCollaboratorRole, type Visibility,
@@ -547,6 +548,9 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       } catch (e) {
         try { await deps.storage.delete(storageKey); } catch {}
         return err('bad_request', 'Failed to persist document.');
+      }
+      if (mode === 'live' && format === 'html') {
+        await seedLivePage(documentId, transformed.html, { source: 'ai', actorId: user.id });
       }
 
       return ok({

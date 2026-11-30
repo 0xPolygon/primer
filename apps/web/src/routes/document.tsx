@@ -222,7 +222,7 @@ function DocumentPageInner() {
   const anchorsForCompanion = useMemo(
     () =>
       threads.flatMap((t) =>
-        hasAnyComments(t) && t.anchor.type !== 'live-range' ? [{ id: t.id, data: t.anchor }] : [],
+        hasAnyComments(t) && t.anchor.type !== 'live-range' && t.anchor.type !== 'page-text' ? [{ id: t.id, data: t.anchor }] : [],
       ),
     [threads]
   );

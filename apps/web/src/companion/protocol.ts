@@ -47,6 +47,11 @@ export interface Anchor {
 // Parent → Iframe
 export type Theme = 'light' | 'dark';
 
+/** What the host grants a frame beyond comments. `page-text`: a live HTML
+ *  page reports its stamped elements and clicks on them, and shows the text
+ *  the host sends (`set_page_texts`). Immutable documents grant nothing. */
+export type BridgeFeature = 'page-text';
+
 export interface MsgInit {
   type: 'init';
   anchors: Anchor[];
@@ -54,6 +59,13 @@ export interface MsgInit {
    *  document.documentElement.dataset.theme accordingly. Older companion
    *  snapshots ignore unknown init fields, so this is forward-compatible. */
   theme: Theme;
+  /** Absent for immutable documents. */
+  features?: BridgeFeature[];
+}
+/** People's current text for a live page's pids, shown as text (never markup). */
+export interface MsgSetPageTexts {
+  type: 'set_page_texts';
+  texts: Record<string, string>;
 }
 export interface MsgUpdateAnchors {
   type: 'update_anchors';
@@ -111,7 +123,8 @@ export type OutboundProtocolMessage =
   | MsgRequestAnchorPositions
   | MsgThemeChanged
   | MsgEventsRelay
-  | MsgSubmitResult;
+  | MsgSubmitResult
+  | MsgSetPageTexts;
 
 // Iframe → Parent
 export interface MsgSelectionCaptured {
@@ -180,6 +193,23 @@ export interface MsgSubmitEvents {
   events: EventInput[];
 }
 
+/** A live page's stamped elements, after its own load scripts ran: each
+ *  pid with its DOM text (to spot text a script drew) and its rect. */
+export interface MsgPageElements {
+  type: 'page_elements';
+  elements: { pid: string; text: string; rect: SerializableRect }[];
+}
+/** The stamped elements' rects after a scroll, resize or text change. */
+export interface MsgPageRects {
+  type: 'page_rects';
+  rects: Record<string, SerializableRect>;
+}
+/** A click on a stamped element (never on a control). */
+export interface MsgPidClicked {
+  type: 'pid_clicked';
+  pid: string;
+}
+
 export type InboundProtocolMessage =
   | MsgSelectionCaptured
   | MsgSelectionCleared
@@ -191,7 +221,10 @@ export type InboundProtocolMessage =
   | MsgOpenExternal
   | MsgAnchorClicked
   | MsgCompanionLog
-  | MsgSubmitEvents;
+  | MsgSubmitEvents
+  | MsgPageElements
+  | MsgPageRects
+  | MsgPidClicked;
 
 /** Window-level handshake messages — go via window.postMessage (not the
  *  port) because they exist for the case where the port isn't established
@@ -299,9 +332,38 @@ export function parseInboundMessage(raw: unknown): InboundProtocolMessage | null
       }
       return { type: 'submit_events', events };
     }
+    case 'page_elements': {
+      if (!Array.isArray(raw.elements) || raw.elements.length > MAX_PAGE_ELEMENTS) return null;
+      const elements: MsgPageElements['elements'] = [];
+      for (const e of raw.elements) {
+        if (!isObject(e) || !isPid(e.pid) || !isString(e.text) || !isRect(e.rect)) return null;
+        elements.push({ pid: e.pid, text: e.text, rect: e.rect });
+      }
+      return { type: 'page_elements', elements };
+    }
+    case 'page_rects': {
+      if (!isObject(raw.rects)) return null;
+      const entries = Object.entries(raw.rects);
+      if (entries.length > MAX_PAGE_ELEMENTS) return null;
+      const rects: Record<string, SerializableRect> = {};
+      for (const [pid, rect] of entries) {
+        if (!isPid(pid) || !isRect(rect)) return null;
+        rects[pid] = rect;
+      }
+      return { type: 'page_rects', rects };
+    }
+    case 'pid_clicked':
+      return isPid(raw.pid) ? { type: 'pid_clicked', pid: raw.pid } : null;
     default:
       return null;
   }
+}
+
+/** Most stamped elements one page message may carry. */
+const MAX_PAGE_ELEMENTS = 20_000;
+
+function isPid(v: unknown): v is string {
+  return isString(v) && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 }
 
 /** Validates one untrusted event of a submit batch against the api-types

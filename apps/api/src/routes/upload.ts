@@ -9,6 +9,7 @@ import { markdownToHtml } from '../upload/markdown.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
 import { parseDocumentMode } from '../lib/documentMode.ts';
+import { seedLivePage } from '../page/service.ts';
 import { stampOrRefuse } from '../page/stamp.ts';
 
 export function registerUploadRoute(
@@ -126,6 +127,10 @@ export function registerUploadRoute(
         logger.warn({ err: cleanupErr, storageKey }, 'compensating delete also failed');
       }
       return c.json({ error: 'internal', message: 'Failed to persist upload.' }, 500);
+    }
+
+    if (mode === 'live' && !isMarkdown) {
+      await seedLivePage(documentId, transformed.html, { source: 'human', actorId: c.get('user').id });
     }
 
     const body: UploadResponse = { documentId, versionId, url: `/d/${documentId}` };
