@@ -34,7 +34,7 @@ export function Avatar({ actor, size = 'md' }: { actor: PresentActor; size?: 'sm
         style={{ backgroundColor: avatarColour(actor.id) }}
         aria-hidden
       >
-        {initials(actor.name)}
+        {size === 'sm' ? initials(actor.name).slice(0, 1) : initials(actor.name)}
       </span>
       {agent && <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-neutral-950" aria-hidden />}
     </span>
@@ -45,7 +45,7 @@ export function Avatar({ actor, size = 'md' }: { actor: PresentActor; size?: 'sm
 export function AvatarStack({ actors, max, size }: { actors: PresentActor[]; max: number; size?: 'sm' | 'md' }) {
   const shown = actors.slice(0, max);
   return (
-    <span className="flex items-center -space-x-1.5">
+    <span className="flex items-center -space-x-0.5">
       {shown.map((a) => (
         <Avatar key={a.id} actor={a} size={size} />
       ))}
@@ -109,8 +109,10 @@ export function usePresence(documentId: string, provider: WebsocketProvider | nu
       setOpen(ids);
     };
     read();
-    awareness.on('change', read);
-    return () => awareness.off('change', read);
+    // The editor sets its own awareness while it renders: read after, never during, a render.
+    const onChange = () => queueMicrotask(read);
+    awareness.on('change', onChange);
+    return () => awareness.off('change', onChange);
   }, [provider, viewerId]);
 
   // Agents hold no socket; people count while their editor is open.

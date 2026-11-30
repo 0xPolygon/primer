@@ -300,26 +300,36 @@ html .bn-editor[contenteditable='false'] {
 /* Reading width: prose sits in a centred ~760px column. Wide blocks break
    out: columns, data tables, charts, embeds, PDFs and Mermaid take the
    editor's full width; tables and images take what they need, never less
-   than the prose column (so their left edge lines up with it). */
-html .bn-editor > .bn-block-group > * {
+   than the prose column (so their left edge lines up with it). Top-level
+   blocks only (a suggested block sits inside display:contents wrappers). */
+html .bn-editor > .bn-block-group :is(.bn-block-outer, .node-columnList, .bn-trailing-block):not(.bn-block-group .bn-block-group *, .node-columnList *) {
   max-width: 760px;
   margin-inline: auto;
 }
-html .bn-editor > .bn-block-group > :is(
+html .bn-editor > .bn-block-group :is(
     .node-columnList,
     .bn-block-outer:has(> .bn-block > :is(.node-dataTable, .node-widget, .node-diagram, .node-embed, .node-pdf))
-  ) {
+  ):not(.bn-block-group .bn-block-group *, .node-columnList *) {
   max-width: none;
 }
-html .bn-editor > .bn-block-group > .bn-block-outer:has(> .bn-block > :is([data-content-type='table'], [data-content-type='image'])) {
+html .bn-editor > .bn-block-group .bn-block-outer:has(> .bn-block > :is([data-content-type='table'], [data-content-type='image'])):not(.bn-block-group .bn-block-group *, .node-columnList *) {
   width: fit-content;
   min-width: min(760px, 100%);
   max-width: 100%;
 }
 
-/* The suggestion picked in the review bar (click, or Previous/Next). */
-html .bn-suggestion-mark[data-picked] {
+/* The suggestion picked in the review bar (click, or Previous/Next). Its
+   wrapper is display:contents, so the outline goes on what it wraps. */
+html :is(.bn-suggestion-mark[data-picked], [data-picked] .bn-suggestion-mark, [data-picked] .bn-block-content) {
   outline: 2px solid var(--pe-accent);
   outline-offset: 1px;
   border-radius: 2px;
+}
+
+/* Phones: every control in a live document is at least 44px square to tap. */
+@media (max-width: 639px) {
+  html :is([data-live-editor], [data-live-page]) :is(button, [role='tab'], select) {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }

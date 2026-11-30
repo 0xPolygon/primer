@@ -122,7 +122,7 @@ export async function liveDocAccess(documentId: string, user: AuthUser, write: b
     return { ok: false, code: 'forbidden', message: 'only the document owner or editor collaborators can edit it' };
   }
   // Reading or writing it through these tools is being in it: an agent shows as
-  // working on it (connections.ts). Never fails or slows the call.
-  void noteLiveConnection(user.id, documentId, '').catch((err) => logger.warn({ err, documentId }, 'live: presence note failed'));
+  // working on it (connections.ts). A failed note never fails the call.
+  await noteLiveConnection(user.id, documentId, '').catch((err) => logger.warn({ err, documentId }, 'live: presence note failed'));
   return { ok: true, title: doc.title, format: doc.format };
 }
