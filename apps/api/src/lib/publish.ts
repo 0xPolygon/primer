@@ -83,6 +83,16 @@ function staleBase(latest: number, base: number | undefined): PublishResult {
   );
 }
 
+/** The lock wait ran out; thrown to roll the transaction back, answered with `busy()`. */
+class LockBusy extends Error {}
+
+/** Access was withdrawn while the publish waited for the document row. */
+class Refused extends Error {
+  constructor(readonly result: PublishResult) {
+    super('refused');
+  }
+}
+
 class StaleBase extends Error {
   constructor(readonly latest: number) {
     super('stale base');
@@ -112,7 +122,9 @@ function render(
 
 /**
  * A new base for a live HTML page rewrites its text in y/hub before its version
- * row exists, so those uploads to one document run one after another: in turn
+ * row exists, so every version of a live HTML page (a base upload or a frozen
+ * export, which advances the version a base check compares) runs one after
+ * another: in turn
  * on this pod, and across replicas by a Postgres advisory lock held by the
  * transaction that also writes the version and its events. Every other upload
  * relies on the document row lock alone and never waits here. The lock holds
@@ -179,7 +191,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
   const target = await resolveTarget(input.documentId, input);
   if (!target.ok) return target.result;
   const canonical = { ...input, documentId: target.doc.id };
-  if (target.doc.mode !== 'live' || target.doc.format !== 'html' || input.liveExport) {
+  if (target.doc.mode !== 'live' || target.doc.format !== 'html') {
     return publishDocumentUnlocked(storage, canonical, target.doc);
   }
   return publishLivePage(storage, canonical);
@@ -196,13 +208,14 @@ async function publishLivePage(storage: Storage, input: PublishInput): Promise<P
     try {
       let touched: Touched = [];
       const result = await db.transaction(async (tx) => {
+        // The pool may have kept this request waiting for a connection past its deadline.
+        if (Date.now() >= deadline) throw new LockBusy();
         try {
           await tx.execute(sql`SELECT set_config('lock_timeout', ${`${Math.max(1, deadline - Date.now())}ms`}, true)`);
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${id}`}, 0))`);
           await tx.execute(sql`SELECT set_config('lock_timeout', '0', true)`);
         } catch (e) {
-          if (isLockTimeout(e)) return busy();
-          throw e;
+          throw isLockTimeout(e) ? new LockBusy() : e;
         }
         const session: LockSession = { tx, touched: [] };
         const r = await publishDocumentUnlocked(storage, input, undefined, session);
@@ -211,6 +224,9 @@ async function publishLivePage(storage: Storage, input: PublishInput): Promise<P
       });
       notifyEventsCommitted(touched);
       return result;
+    } catch (e) {
+      if (e instanceof LockBusy) return busy();
+      throw e;
     } finally {
       lockSlots.release();
     }
@@ -392,6 +408,11 @@ async function publishDocumentUnlocked(
         // NO KEY UPDATE still serialises version allocation but does not conflict with the KEY SHARE
         // an events writer takes (FK check) while holding the events lock.
         await tx.execute(sql`SELECT id FROM documents WHERE id = ${documentId} FOR NO KEY UPDATE`);
+        // Access may have been withdrawn while this publish waited for the row.
+        if (!session) {
+          const again = await resolveTarget(documentId, input);
+          if (!again.ok) throw new Refused(again.result);
+        }
         const [row] = (await tx.execute(sql`
           SELECT COALESCE(MAX(version_number), 0)::int AS latest FROM versions WHERE document_id = ${documentId}
         `)) as unknown as { latest: number }[];
@@ -434,6 +455,7 @@ async function publishDocumentUnlocked(
     }
   } catch (err) {
     await cleanup();
+    if (err instanceof Refused) return err.result;
     if (err instanceof StaleBase) return staleBase(err.latest, input.baseVersionNumber);
     throw err;
   }
