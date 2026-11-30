@@ -16,6 +16,9 @@ import { NOT_GRANTABLE, ROUTE_SCOPES, findScopedRoute, parseRequestedScopes } fr
 import { TOOL_NAMES, toolsForScopes } from '../mcp/tools.ts';
 import type { ApiTokenScope, CreateTokenResponse } from '@polygonlabs/primer-api-types';
 
+// primer_undo_run is listed only with this flag; the scope tables are checked with every tool on.
+process.env.LIVE_RUN_UNDO = '1';
+
 const ADMIN_ID = 'admin-user';
 const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;
 const HUMAN_ID = 'human-1';
@@ -152,6 +155,8 @@ describe('route scope table', () => {
       'primer_whoami',
       'primer_create_document',
       'primer_add_version',
+      'primer_apply_ops',
+      'primer_undo_run',
     ]);
   });
 });
