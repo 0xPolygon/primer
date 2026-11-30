@@ -712,6 +712,9 @@ export function startEventWakePoller(
   const tick = async () => {
     if (lastSeen === null) {
       lastSeen = await latestEventId();
+      // Streams may have opened before this baseline was read; an event another
+      // replica committed in that gap is behind it and would never wake them.
+      for (const wakes of [...wakesByDoc.values(), ...wakesByOwner.values()]) for (const wake of [...wakes]) wake();
       return;
     }
     const rows = (await db.execute(sql`

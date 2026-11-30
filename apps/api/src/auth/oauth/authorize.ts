@@ -120,9 +120,18 @@ async function mintCodeAndRedirect(
 
 export interface AuthorizeOptions {
   sessionCookieName: string;
+  /** Proxy auth: the verified proxy identity stands in for the session cookie. */
+  proxyUser?: (c: Context) => Promise<{ id: string } | null>;
 }
 
 export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptions): void {
+  const signedInUser = async (c: Context): Promise<{ id: string } | null> => {
+    if (opts.proxyUser) return opts.proxyUser(c);
+    const sid = parseCookie(c.req.header('cookie') ?? null, opts.sessionCookieName);
+    const session = sid ? await lookupSession(sid) : null;
+    return session ? { id: session.user.id } : null;
+  };
+
   app.get('/oauth/authorize', async (c) => {
     const url = new URL(c.req.url, 'http://x');
     const p = readParams(url);
@@ -135,8 +144,7 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     const paramCheck = validateOauthParams(p);
     if (!paramCheck.ok) return errorRedirect(c, p.redirectUri, 'invalid_request', paramCheck.reason, p.state);
 
-    const sid = parseCookie(c.req.header('cookie') ?? null, opts.sessionCookieName);
-    const session = sid ? await lookupSession(sid) : null;
+    const session = await signedInUser(c);
     if (!session) {
       const returnTo = encodeURIComponent(`${url.pathname}${url.search}`);
       return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
@@ -144,12 +152,12 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
 
     const existing = (await db.execute(sql`
       SELECT id FROM oauth_consents
-      WHERE user_id = ${session.user.id} AND client_id = ${p.clientId}
+      WHERE user_id = ${session.id} AND client_id = ${p.clientId}
       LIMIT 1
     `)) as unknown as { id: string }[];
 
     if (existing.length > 0) {
-      return mintCodeAndRedirect(c, { userId: session.user.id, clientId: p.clientId, p });
+      return mintCodeAndRedirect(c, { userId: session.id, clientId: p.clientId, p });
     }
 
     return renderConsent(c, client, p);
@@ -168,8 +176,7 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     const paramCheck = validateOauthParams(p);
     if (!paramCheck.ok) return errorRedirect(c, p.redirectUri, 'invalid_request', paramCheck.reason, p.state);
 
-    const sid = parseCookie(c.req.header('cookie') ?? null, opts.sessionCookieName);
-    const session = sid ? await lookupSession(sid) : null;
+    const session = await signedInUser(c);
     if (!session) return errorPage(c, 'not_authenticated', 'session missing');
 
     if (p.decision !== 'allow') {
@@ -179,11 +186,11 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     // Upsert the consent row.
     await db.execute(sql`
       INSERT INTO oauth_consents (id, user_id, client_id, scopes, updated_at)
-      VALUES (${uuidv7()}, ${session.user.id}, ${p.clientId}, ${JSON.stringify(p.scope.split(' ').filter((s) => s.length > 0))}, now())
+      VALUES (${uuidv7()}, ${session.id}, ${p.clientId}, ${JSON.stringify(p.scope.split(' ').filter((s) => s.length > 0))}, now())
       ON CONFLICT (user_id, client_id)
       DO UPDATE SET scopes = EXCLUDED.scopes, updated_at = now()
     `);
 
-    return mintCodeAndRedirect(c, { userId: session.user.id, clientId: p.clientId, p });
+    return mintCodeAndRedirect(c, { userId: session.id, clientId: p.clientId, p });
   });
 }

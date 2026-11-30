@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { placeReopened } from '../lib/threadCarry.ts';
+import { lockDocumentForThreads, placeReopened } from '../lib/threadCarry.ts';
 import { v7 as uuidv7 } from 'uuid';
 import { eq, sql } from 'drizzle-orm';
 import type { AppVariables, AppDeps, AuthUser } from '../app.ts';
@@ -278,7 +278,12 @@ export async function replyToThread(
     .map((r) => r.author_id)
     .filter((id) => id !== user.id && !mentionSet.has(id));
 
+  // The version the reply lands on: the thread's newest placement, or the
+  // latest version when the reply reopens (and so places) the thread there.
+  let landed = { id: threadCtx.version_id, number: threadCtx.version_number };
   await transactionWithEvents(async (tx, emit) => {
+    // Orders the reply and any reopen against a publish (see lockDocumentForThreads).
+    await lockDocumentForThreads(tx, threadCtx.doc_id);
     await tx.insert(comments).values({
       id: commentId,
       threadId,
@@ -299,16 +304,20 @@ export async function replyToThread(
         .update(threads)
         .set({ resolvedAt: null, resolvedBy: null })
         .where(eq(threads.id, threadId));
-      await placeReopened(tx, threadId);
+      const placedId = await placeReopened(tx, threadId);
+      if (placedId && placedId !== landed.id) {
+        const [v] = await tx.select({ n: versions.versionNumber }).from(versions).where(eq(versions.id, placedId));
+        if (v) landed = { id: placedId, number: v.n };
+      }
     }
     emit({
       documentId: threadCtx.doc_id,
-      versionId: threadCtx.version_id,
+      versionId: landed.id,
       actorId: user.id,
       type: 'comment.created',
       payload: {
         document_id: threadCtx.doc_id,
-        version_id: threadCtx.version_id,
+        version_id: landed.id,
         thread_id: threadId,
         comment_id: commentId,
         author_id: user.id,
@@ -319,7 +328,7 @@ export async function replyToThread(
   void notifier
     .notifyComment({
       doc: { id: threadCtx.doc_id, title: threadCtx.doc_title },
-      version: { id: threadCtx.version_id, versionNumber: threadCtx.version_number },
+      version: { id: landed.id, versionNumber: landed.number },
       thread: { id: threadId },
       comment: { id: commentId, body: validation.body, createdAt: insertedAt },
       mentionedUserIds: cleanedMentions,
@@ -499,7 +508,12 @@ export function registerCommentRoutes(
         );
       }
       await transactionWithEvents(async (tx, emit) => {
+        await lockDocumentForThreads(tx, ctx.docId);
         await tx.update(comments).set({ deletedAt: null }).where(eq(comments.id, commentId));
+        // A publish while this was deleted skipped the thread; an open thread
+        // that is live again needs its place on the latest version back.
+        const [thread] = await tx.select({ resolvedAt: threads.resolvedAt }).from(threads).where(eq(threads.id, existing.threadId));
+        if (thread && thread.resolvedAt === null) await placeReopened(tx, existing.threadId);
         emit(threadUpdated(ctx.docId, existing.threadId, user.id));
       });
       logger.info({ commentId, userId: user.id }, 'comment delete undone');

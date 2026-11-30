@@ -138,6 +138,9 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
     registerOAuthRoutes(app, {
       issuer,
       sessionCookieName: deps.authCookieName ?? 'primer_sid',
+      // Proxy deployments have no session cookie; the proxy identity signs the
+      // person in for /oauth/authorize and /oauth/consent.
+      ...(deps.proxyAuth ? { proxyUser: async (c) => { const u = await resolver(c); return u?.kind === 'person' ? u : null; } } : {}),
     });
     registerMcpRoute(app, {
       storage: deps.storage,

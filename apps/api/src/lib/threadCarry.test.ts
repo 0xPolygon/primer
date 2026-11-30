@@ -251,4 +251,22 @@ describe('selections across block boundaries', () => {
     const target = bodyText('<p>First paragraph.</p><p>Third paragraph.</p>');
     expect(placeTextRange({ type: 'text-range', selectorText: cases[0].text }, origin, target)).toBeNull();
   });
+  it('keeps the real newline between blocks, so the stored quote is found in the DOM text', () => {
+    const html = '<p>First paragraph.</p>\n<p>Second paragraph.</p>';
+    const origin = bodyText(html);
+    const placed = placeTextRange({ type: 'text-range', selectorText: 'First paragraph.\n\nSecond paragraph.' }, origin, bodyText(html));
+    expect(placed).not.toBeNull();
+    const dom = [...origin.text].filter((_, i) => !origin.synthetic[i]).join('');
+    expect(dom).toContain(placed!.selectorText);
+  });
+
+  it('never cuts a surrogate pair when carrying context', () => {
+    // 31 characters, then an emoji: a 32-unit context would end inside it.
+    const html = `<p>${'a'.repeat(31)}😀 target ${'b'.repeat(31)}😀</p>`;
+    const origin = bodyText(html);
+    const placed = placeTextRange({ type: 'text-range', selectorText: 'target' }, origin, bodyText(html));
+    expect(placed).not.toBeNull();
+    expect(placed!.prefix).not.toMatch(/^[\uDC00-\uDFFF]/);
+    expect(placed!.suffix).not.toMatch(/[\uD800-\uDBFF]$/);
+  });
 });
