@@ -86,13 +86,6 @@ function staleBase(latest: number, base: number | undefined): PublishResult {
 /** The lock wait ran out; thrown to roll the transaction back, answered with `busy()`. */
 class LockBusy extends Error {}
 
-/** Access was withdrawn while the publish waited for the document row. */
-class Refused extends Error {
-  constructor(readonly result: PublishResult) {
-    super('refused');
-  }
-}
-
 class StaleBase extends Error {
   constructor(readonly latest: number) {
     super('stale base');
@@ -408,11 +401,6 @@ async function publishDocumentUnlocked(
         // NO KEY UPDATE still serialises version allocation but does not conflict with the KEY SHARE
         // an events writer takes (FK check) while holding the events lock.
         await tx.execute(sql`SELECT id FROM documents WHERE id = ${documentId} FOR NO KEY UPDATE`);
-        // Access may have been withdrawn while this publish waited for the row.
-        if (!session) {
-          const again = await resolveTarget(documentId, input);
-          if (!again.ok) throw new Refused(again.result);
-        }
         const [row] = (await tx.execute(sql`
           SELECT COALESCE(MAX(version_number), 0)::int AS latest FROM versions WHERE document_id = ${documentId}
         `)) as unknown as { latest: number }[];
@@ -455,7 +443,6 @@ async function publishDocumentUnlocked(
     }
   } catch (err) {
     await cleanup();
-    if (err instanceof Refused) return err.result;
     if (err instanceof StaleBase) return staleBase(err.latest, input.baseVersionNumber);
     throw err;
   }

@@ -51,13 +51,14 @@ export async function freezeLiveDocument(
     liveExport: true,
     decorate: drawings.size > 0 ? (html) => placeDrawings(html, drawings) : undefined,
   });
-  if (!result.ok) throw new FreezeError(result.refusal.message);
+  if (!result.ok) throw new FreezeError(result.refusal.message, result.status === 503);
   return { versionId: result.versionId, versionNumber: result.versionNumber };
 }
 
 /** The document can't be frozen as it is (empty, or the publish was refused). */
 export class FreezeError extends Error {
-  constructor(message: string) {
+  /** `busy`: other uploads hold the document; the caller may retry. */
+  constructor(message: string, readonly busy = false) {
     super(message);
     this.name = 'FreezeError';
   }
