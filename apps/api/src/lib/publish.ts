@@ -110,7 +110,25 @@ function render(
   return t.ok ? { ok: true, html: t.html } : { ok: false, message: t.message };
 }
 
+/**
+ * Uploads to one document run one after another on this pod, so two uploads
+ * of a live page cannot both pass the stale-base pre-check and then both
+ * rewrite its text in y/hub before the loser is refused.
+ */
+const publishQueues = new Map<string, Promise<unknown>>();
 export async function publishDocument(storage: Storage, input: PublishInput): Promise<PublishResult> {
+  const key = input.documentId;
+  if (key === undefined) return publishDocumentUnlocked(storage, input);
+  const turn = (publishQueues.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => publishDocumentUnlocked(storage, input));
+  publishQueues.set(key, turn);
+  try {
+    return await turn;
+  } finally {
+    if (publishQueues.get(key) === turn) publishQueues.delete(key);
+  }
+}
+
+async function publishDocumentUnlocked(storage: Storage, input: PublishInput): Promise<PublishResult> {
   const { actor, documentId: existingId } = input;
 
   if (input.content.byteLength > MAX_BYTES) {

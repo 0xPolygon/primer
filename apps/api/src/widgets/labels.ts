@@ -18,7 +18,7 @@ export function cleanLabel(text: string): string {
 
 /** The edited words of a widget's labels in a document state, by text id. */
 export function editedLabels(ydoc: Y.Doc, widgetId: string): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   const prefix = `${widgetId}/`;
   for (const [key, value] of Object.entries(ydoc.get(WIDGET_LABELS_MAP).getAttrs() as Record<string, unknown>)) {
     const text = typeof value === 'string' ? cleanLabel(value) : '';
@@ -41,7 +41,7 @@ export function carryLabels(
   mine: Record<string, string>,
   theirs: Record<string, string>,
 ): { texts: Record<string, string>; outcomes: WidgetLabelOutcome[]; drop: string[] } {
-  const texts: Record<string, string> = {};
+  const texts: Record<string, string> = Object.create(null);
   const outcomes: WidgetLabelOutcome[] = [];
   const drop: string[] = [];
   for (const [textId, agentText] of Object.entries(theirs)) {

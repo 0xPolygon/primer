@@ -106,7 +106,7 @@ export type SerializedSvg = {
 export function serializeSvg(tree: WidgetNode, ctx: SerializeContext): SerializedSvg | { errors: WidgetError[] } {
   const errors: string[] = [];
   const warnings = new Set<string>();
-  const labels: Record<string, string> = {};
+  const labels: Record<string, string> = Object.create(null);
   let nodes = 0;
 
   if (typeof tree !== 'object' || tree === null || Array.isArray(tree) || tree.t !== 'svg' || !isNode(tree)) {
@@ -197,7 +197,7 @@ export function serializeSvg(tree: WidgetNode, ctx: SerializeContext): Serialize
     if (textId !== undefined) {
       const id = String(textId);
       if (!ctx.textIds.has(id)) errors.push(`data-text-id="${id}" is not a literal id in the source.`);
-      else if (id in labels) errors.push(`data-text-id="${id}" is drawn more than once.`);
+      else if (Object.hasOwn(labels, id)) errors.push(`data-text-id="${id}" is drawn more than once.`);
       else if (node.c.some((c) => typeof c !== 'string')) errors.push(`<${tag} data-text-id="${id}"> must hold only its words.`);
       else labels[id] = node.c.join('');
     }
@@ -261,7 +261,7 @@ export function withLabels(svg: string, labels: Record<string, string>): string 
 
 /** Each label's words in a serialized widget SVG, by text id. */
 export function labelsOf(svg: string): Record<string, string> {
-  const labels: Record<string, string> = {};
+  const labels: Record<string, string> = Object.create(null);
   for (const m of svg.matchAll(/<(\w+)[^>]*\sdata-text-id="([^"]+)"[^>]*>([^<]*)<\/\1>/g)) {
     labels[m[2]!] = m[3]!.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   }

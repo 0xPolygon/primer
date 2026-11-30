@@ -132,6 +132,7 @@ function scan(html: string): { elements: Candidate[]; strays: Element[] } {
   const htmlEl = doc.childNodes.find((n): n is Element => 'tagName' in n && n.tagName === 'html');
   const body = htmlEl?.childNodes.find((n): n is Element => 'tagName' in n && n.tagName === 'body');
   if (htmlEl) {
+    if (hasPidAttr(htmlEl)) strays.push(htmlEl);
     // Nothing outside <body> is page text.
     for (const child of childElements(htmlEl)) if (child !== body) strayAll(child, 1);
   }

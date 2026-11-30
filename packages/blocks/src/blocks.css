@@ -30,7 +30,7 @@ html.dark .primer-callout[data-primer-callout='note'] { border-left-color: #a78b
   border: none;
 }
 .primer-callout-body { flex: 1; min-width: 0; }
-.primer-columns { width: 100%; }
+.primer-columns { width: 100%; max-width: 1100px; margin-inline: auto; }
 .primer-columns-row { display: flex; gap: 16px; align-items: flex-start; }
 .primer-column { flex: 1 1 0; min-width: 0; }
 .primer-columns-add,
@@ -60,7 +60,7 @@ html.dark .primer-callout[data-primer-callout='note'] { border-left-color: #a78b
 }
 .primer-embed-form button:disabled { opacity: 0.6; cursor: default; }
 .primer-embed,
-.primer-pdf { width: 100%; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.primer-pdf { width: 100%; max-width: 1100px; margin-inline: auto; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .primer-embed-frame { width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--pe-border, #e5e5e5); border-radius: 6px; }
 .primer-embed-link { color: var(--pe-accent-text, #5b21b6); text-decoration: underline; word-break: break-all; }
 .primer-embed-form { display: flex; gap: 6px; width: 100%; }

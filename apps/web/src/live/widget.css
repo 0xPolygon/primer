@@ -1,5 +1,5 @@
 /* Widget blocks (WidgetView.tsx): the SVG fills the column; editable labels show they can be clicked. */
-.primer-widget { width: 100%; margin: 4px 0; }
+.primer-widget { width: 100%; max-width: 1100px; margin: 4px auto; }
 .primer-widget-svg svg { display: block; width: 100%; height: auto; }
 .primer-widget-svg.primer-widget-editable [data-text-id] { cursor: text; }
 .primer-widget-svg.primer-widget-editable [data-text-id]:hover { text-decoration: underline dotted; }

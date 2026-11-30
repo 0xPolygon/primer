@@ -21,4 +21,11 @@ describe('stampPage', () => {
     expect(stamped).toBe(page.replace('<p>', '<p data-pid="p1">').replace(' data-pid="p9"', ''));
     expect(readPids(stamped)).toEqual(pids);
   });
+
+  it('removes a pid from <html> and <body> so the bridge never writes into them', () => {
+    const { stamped, pids } = stampPage('<!doctype html><html data-pid="p1"><head></head><body data-pid="p2"><p>Hi</p></body></html>');
+    expect(stamped).not.toContain('<html data-pid');
+    expect(stamped).not.toContain('<body data-pid');
+    expect(pids.map((p) => p.text)).toEqual(['Hi']);
+  });
 });

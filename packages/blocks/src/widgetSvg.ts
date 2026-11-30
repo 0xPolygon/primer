@@ -34,18 +34,23 @@ const WIDGET_VALUE_GRAMMAR: Record<string, (value: string) => boolean> = {
   ...Object.fromEntries(['mask', 'clip-path', 'filter', 'marker-start', 'marker-mid', 'marker-end'].map((name) => [name, (v: string) => REFERENCE.test(v.trim())])),
   ...Object.fromEntries(['fill', 'stroke', 'stop-color'].map((name) => [name, (v: string) => PAINT.test(v.trim())])),
   transform: isTransform,
+  gradientTransform: isTransform,
+  patternTransform: isTransform,
 };
 
 /**
  * Whether a widget SVG attribute value is allowed: references only as
  * `url(#id)` where an attribute takes one, paint as a colour, `none`,
- * `currentColor` or `url(#id)`, transforms as numbers only; any other
+ * `currentColor` or `url(#id)`, transforms as numbers only; data-* and aria-*
+ * attributes are text without a backslash or character reference; any other
  * attribute holds no `(`, backslash or character reference at all. Every
  * check is linear in the value, and lengths are capped before it.
  */
 export function isWidgetAttributeValue(name: string, value: string): boolean {
   if (value.length > MAX_VALUE) return false;
-  const grammar = WIDGET_VALUE_GRAMMAR[name];
+  const grammar = Object.hasOwn(WIDGET_VALUE_GRAMMAR, name) ? WIDGET_VALUE_GRAMMAR[name] : undefined;
   if (grammar) return value.length <= MAX_GRAMMAR_VALUE && grammar(value);
+  // data-* and aria-* are plain text (a label like "Revenue (USD)"): nothing reads them as a reference.
+  if (/^(data|aria)-/.test(name)) return !/[\\]|&#/.test(value);
   return !/[(\\]|&#/.test(value);
 }

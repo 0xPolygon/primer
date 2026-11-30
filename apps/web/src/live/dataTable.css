@@ -1,5 +1,5 @@
 /* Data-table blocks (DataTableView.tsx): a compact grid over a records collection. */
-.primer-data-table { width: 100%; margin: 4px 0; font-size: 13px; color: var(--pe-text); }
+.primer-data-table { width: 100%; max-width: 1100px; margin: 4px auto; font-size: 13px; color: var(--pe-text); }
 .primer-data-table-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; color: var(--pe-muted); }
 .primer-data-table-name { font-weight: 500; }
 .primer-data-table-column { display: flex; align-items: center; gap: 6px; }
@@ -17,7 +17,9 @@
 .primer-data-table-actions { width: 1%; white-space: nowrap; }
 .primer-data-table td.primer-data-table-actions { padding: 2px 4px; }
 .primer-data-table-actions button { border-color: transparent; background: transparent; color: var(--pe-muted); }
-.primer-data-table-empty, .primer-data-table-more { color: var(--pe-muted); text-align: center; padding: 8px; }
+.primer-data-table-empty { color: var(--pe-text); font-size: 14px; text-align: center; padding: 12px 8px; }
+.primer-data-table-more { color: var(--pe-muted); text-align: center; padding: 8px; }
+.primer-data-table-column input::placeholder, .primer-data-table-setup input::placeholder { color: var(--pe-muted); opacity: 1; }
 .primer-data-table-error { margin: 0 0 4px; color: #b91c1c; }
 html.dark .primer-data-table-error { color: #fca5a5; }
 .primer-data-table-setup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border: 1px dashed var(--pe-border-strong); border-radius: 8px; }

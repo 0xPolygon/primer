@@ -123,6 +123,6 @@ export async function liveDocAccess(documentId: string, user: AuthUser, write: b
   }
   // Reading or writing it through these tools is being in it: an agent shows as
   // working on it (connections.ts). A failed note never fails the call.
-  await noteLiveConnection(user.id, documentId, '').catch((err) => logger.warn({ err, documentId }, 'live: presence note failed'));
+  if (user.kind === 'agent') await noteLiveConnection(user.id, documentId, '').catch((err) => logger.warn({ err, documentId }, 'live: presence note failed'));
   return { ok: true, title: doc.title, format: doc.format };
 }

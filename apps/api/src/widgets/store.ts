@@ -9,6 +9,8 @@ import type { HubAttribution } from '../live/hub-client.ts';
 import { patchLiveDoc, WIDGET_LABELS_MAP } from '../live/mapPatch.ts';
 import { checkRateLimit } from '../lib/rateLimiter.ts';
 import { withLiveDoc } from '../live/transform.ts';
+import { HubUnavailableError } from '../live/hub-client.ts';
+import { LiveLimitError } from '../live/limits.ts';
 import { RECORD_COLLECTION_RE } from '../records/store.ts';
 import { placeWidgetBlock, setWidgetBlockProps } from './blockProps.ts';
 import { carryLabels, cleanLabel, editedLabels, labelKey, type WidgetLabelOutcome } from './labels.ts';
@@ -34,6 +36,17 @@ type Row = typeof widgets.$inferSelect;
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const MAX_ROWS_BYTES = 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A busy or unreachable y/hub is a retryable refusal (429), never a raw 500 or tool error. */
+async function guarded<T>(run: () => Promise<WidgetResult<T>>): Promise<WidgetResult<T>> {
+  try {
+    return await run();
+  } catch (err) {
+    if (err instanceof LiveLimitError) return { ok: false, code: 'rate_limited', message: err.message, fix: 'Retry shortly.' };
+    if (err instanceof HubUnavailableError) return { ok: false, code: 'rate_limited', message: 'The live document service did not answer.', fix: 'Retry shortly; read the widget first: the last call may already be applied.' };
+    throw err;
+  }
+}
 
 const aiBy = (user: Caller): HubAttribution => ({ source: 'ai', actorId: user.id, runId: randomUUID() });
 
@@ -76,11 +89,34 @@ async function load(widgetId: string): Promise<Row | null> {
   return row ?? null;
 }
 
+/**
+ * The labels people edited on one document, read from y/hub. Image requests
+ * for a page's widgets arrive together; they share one read for 1.5 s, so a
+ * busy page cannot take every transform slot.
+ */
+const editedCache = new Map<string, { at: number; read: Promise<Record<string, string>> }>();
+function allEditedLabels(documentId: string): Promise<Record<string, string>> {
+  const hit = editedCache.get(documentId);
+  if (hit && Date.now() - hit.at < 1500) return hit.read;
+  const read = withLiveDoc(documentId, async ({ ydoc }) => {
+    const out: Record<string, string> = Object.create(null);
+    for (const [key, value] of Object.entries(ydoc.get(WIDGET_LABELS_MAP).getAttrs() as Record<string, unknown>)) {
+      const text = typeof value === 'string' ? cleanLabel(value) : '';
+      if (text !== '') out[key] = text;
+    }
+    return out;
+  });
+  editedCache.set(documentId, { at: Date.now(), read });
+  read.catch(() => editedCache.delete(documentId));
+  for (const [k, v] of editedCache) if (Date.now() - v.at >= 1500) editedCache.delete(k);
+  return read;
+}
+
 /** The words people see on each published label now: their edits over the publish. */
 async function currentLabels(row: Row): Promise<Record<string, string>> {
   const published = row.publishedSvgLight ? labelsOf(row.publishedSvgLight) : {};
-  const edited = await withLiveDoc(row.documentId, async ({ ydoc }) => editedLabels(ydoc, row.id));
-  return Object.fromEntries(Object.entries(published).map(([id, text]) => [id, edited[id] ?? text]));
+  const edited = await allEditedLabels(row.documentId);
+  return Object.fromEntries(Object.entries(published).map(([id, text]) => [id, edited[labelKey(row.id, id)] ?? text]));
 }
 
 export type WidgetDraftRequest = {
@@ -109,7 +145,7 @@ function checkInput(req: WidgetDraftRequest): WidgetError[] {
  * draft with errors changes no live widget. The previews show the draft as
  * people will see it once published, label edits carried.
  */
-export async function draftWidget(
+async function draftWidgetInner(
   user: Caller,
   documentId: string,
   req: WidgetDraftRequest,
@@ -192,7 +228,7 @@ export async function draftWidget(
  * and the block gets the new hash so every viewer redraws. The last good
  * publish stays live until this one lands.
  */
-export async function publishWidget(
+async function publishWidgetInner(
   user: Caller,
   widgetId: string,
   previewHash: string,
@@ -201,6 +237,12 @@ export async function publishWidget(
   if (!row) return notFound;
   const access = await liveDocAccess(row.documentId, user, true);
   if (!access.ok) return access;
+  if (row.draftSource === null && row.publishedHash !== null && row.publishedHash === previewHash && row.publishedSvgLight) {
+    // A publish that committed but could not reach y/hub: retrying it finishes the block update.
+    editedCache.delete(row.documentId);
+    await setWidgetBlockProps(row.documentId, aiBy(user), row.blockId, { widgetId, hash: row.publishedHash, textIds: Object.keys(labelsOf(row.publishedSvgLight)).join(' ') });
+    return { ok: true, value: { widgetId, blockId: row.blockId, publishedHash: row.publishedHash, labels: [] } };
+  }
   if (row.draftSource === null || row.draftErrors !== null) {
     return invalid('There is no valid draft to publish.', (row.draftErrors as WidgetError[] | null) ?? []);
   }
@@ -244,6 +286,7 @@ export async function publishWidget(
     return { ok: false, code: 'conflict', message: 'The widget changed while publishing.', fix: 'Read the widget, draft again and publish the new preview.' };
   }
 
+  editedCache.delete(row.documentId);
   const by = aiBy(user);
   const base = row.publishedSvgLight ? labelsOf(row.publishedSvgLight) : {};
   const edited = await withLiveDoc(row.documentId, async ({ ydoc }) => editedLabels(ydoc, widgetId));
@@ -278,7 +321,7 @@ export type WidgetDTO = {
 };
 
 /** The widget as an agent reads it: the published source and rows, each label with the words people see now. */
-export async function getWidget(user: Caller, widgetId: string): Promise<WidgetResult<WidgetDTO>> {
+async function getWidgetInner(user: Caller, widgetId: string): Promise<WidgetResult<WidgetDTO>> {
   const row = await load(widgetId);
   if (!row) return notFound;
   const read = await liveDocAccess(row.documentId, user, false);
@@ -296,7 +339,7 @@ export async function getWidget(user: Caller, widgetId: string): Promise<WidgetR
       rows: row.rows,
       collection: row.collection,
       publishedHash: row.publishedHash,
-      labels: Object.entries(published).map(([textId, words]) => ({ textId, text: edited[textId] ?? words, published: words, edited: Object.hasOwn(edited, textId) })),
+      labels: Object.entries(published).map(([textId, words]) => ({ textId, text: Object.hasOwn(edited, textId) ? edited[textId]! : words, published: words, edited: Object.hasOwn(edited, textId) })),
       // A draft is the editors' work in progress; readers see only what is published.
       draft:
         row.draftSource === null || !write.ok
@@ -308,7 +351,7 @@ export async function getWidget(user: Caller, widgetId: string): Promise<WidgetR
 }
 
 /** Sets a published label's words (what a person's in-place edit does), as an agent. */
-export async function setWidgetLabel(user: Caller, widgetId: string, textId: string, text: string): Promise<WidgetResult<{ widgetId: string; textId: string; text: string }>> {
+async function setWidgetLabelInner(user: Caller, widgetId: string, textId: string, text: string): Promise<WidgetResult<{ widgetId: string; textId: string; text: string }>> {
   const row = await load(widgetId);
   if (!row) return notFound;
   const access = await liveDocAccess(row.documentId, user, true);
@@ -318,6 +361,7 @@ export async function setWidgetLabel(user: Caller, widgetId: string, textId: str
     return { ok: false, code: 'bad_request', message: `The widget has no label ${JSON.stringify(textId)}.`, fix: `Use one of: ${Object.keys(published).join(', ') || '(none; publish first)'}.` };
   }
   const clean = cleanLabel(text);
+  editedCache.delete(row.documentId);
   await patchLiveDoc(row.documentId, aiBy(user), (ydoc) => {
     ydoc.get(WIDGET_LABELS_MAP).setAttr(labelKey(widgetId, textId), clean);
   });
@@ -325,7 +369,7 @@ export async function setWidgetLabel(user: Caller, widgetId: string, textId: str
 }
 
 /** The live widget as people see it (their label edits applied), as SVG or PNG. */
-export async function widgetImage(user: Caller, widgetId: string, theme: WidgetTheme, format: 'svg' | 'png'): Promise<WidgetResult<{ svg: string } | { png: Buffer }>> {
+async function widgetImageInner(user: Caller, widgetId: string, theme: WidgetTheme, format: 'svg' | 'png'): Promise<WidgetResult<{ svg: string } | { png: Buffer }>> {
   const row = await load(widgetId);
   if (!row) return notFound;
   const access = await liveDocAccess(row.documentId, user, false);
@@ -346,3 +390,9 @@ export async function frozenWidgetSvg(documentId: string, widgetId: string): Pro
   if (!row || row.documentId !== documentId || !row.publishedSvgLight) return null;
   return withLabels(row.publishedSvgLight, await currentLabels(row));
 }
+
+export const draftWidget = (...args: Parameters<typeof draftWidgetInner>) => guarded(() => draftWidgetInner(...args)) as ReturnType<typeof draftWidgetInner>;
+export const publishWidget = (...args: Parameters<typeof publishWidgetInner>) => guarded(() => publishWidgetInner(...args)) as ReturnType<typeof publishWidgetInner>;
+export const getWidget = (...args: Parameters<typeof getWidgetInner>) => guarded(() => getWidgetInner(...args)) as ReturnType<typeof getWidgetInner>;
+export const setWidgetLabel = (...args: Parameters<typeof setWidgetLabelInner>) => guarded(() => setWidgetLabelInner(...args)) as ReturnType<typeof setWidgetLabelInner>;
+export const widgetImage = (...args: Parameters<typeof widgetImageInner>) => guarded(() => widgetImageInner(...args)) as ReturnType<typeof widgetImageInner>;
