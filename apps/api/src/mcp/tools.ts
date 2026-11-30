@@ -475,11 +475,12 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const description = typeof args.description === 'string' ? args.description.trim() || undefined : undefined;
       const content = typeof args.content === 'string' ? args.content : '';
       const format = args.format === 'markdown' ? 'markdown' : 'html';
-      const mode = parseDocumentMode(args.mode);
+      const modeResult = parseDocumentMode(args.mode, format);
 
       if (!title) return err('bad_request', 'title is required');
       if (!content) return err('bad_request', 'content is required');
-      if (mode === null) return err('bad_request', "mode must be 'live' or 'immutable'");
+      if (!modeResult.ok) return err('bad_request', modeResult.message);
+      const mode = modeResult.mode;
 
       let preparedHtml: string;
       if (format === 'markdown') {
@@ -1172,7 +1173,7 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
     inputSchema: { versionId: z.string().optional(), documentId: z.string().optional() },
   },
   primer_create_document: {
-    description: "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards.",
+    description: "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default for markdown; html is immutable for now) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards.",
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),

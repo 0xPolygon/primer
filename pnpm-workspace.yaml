@@ -47,6 +47,9 @@ allowBuilds:
 # inside the 14-day minimumReleaseAge gate when it was last resolved — hence
 # explicit floors, so a future re-resolve cannot silently drop back.
 overrides:
+  # One lib0 for BlockNote and every @y/* package: BlockNote 0.57 pins rc.36 exactly, and the
+  # Yjs 14 delta classes must not be duplicated across copies.
+  lib0: '1.0.0-rc.36'
   esbuild: '^0.25.0'
   undici: '^7.29.0'
   'js-yaml@3': '^3.15.2'   # gray-matter (api) — GHSA-52cp-r559-cp3m, !!omap quadratic CPU, GHSA-2883-xcg3-v3hh

@@ -141,7 +141,9 @@ export function CommentSidebar({
               key={t.id}
               type="button"
               title={
-                t.anchor.type === 'text-range'
+                t.anchor.type === 'live-range'
+                  ? t.anchor.quote
+                  : t.anchor.type === 'text-range'
                   ? t.anchor.selectorText
                   : (t.anchor.innerText && t.anchor.innerText.length > 0
                       ? t.anchor.innerText

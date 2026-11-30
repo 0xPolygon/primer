@@ -46,6 +46,12 @@ describe('documents.mode', () => {
       const detail = await app.request(`/api/documents/${documentId}`);
       expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
 
+      const html = new FormData();
+      html.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'a.html');
+      html.append('title', 'Html');
+      html.append('mode', 'live');
+      expect((await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: html })).status).toBe(400);
+
       const bad = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('draft') });
       expect(bad.status).toBe(400);
     });

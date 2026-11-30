@@ -21,11 +21,6 @@ export function registerUploadRoute(
     const description =
       typeof form['description'] === 'string' ? form['description'] : undefined;
 
-    const mode = parseDocumentMode(form['mode']);
-    if (mode === null) {
-      return c.json({ error: 'validation_failed', message: "mode must be 'live' or 'immutable'." }, 400);
-    }
-
     let bytes: Uint8Array | undefined;
     let filename = '';
     let contentType: string | undefined;
@@ -48,6 +43,12 @@ export function registerUploadRoute(
     const lowerName = validated.file.filename.toLowerCase();
     const isMarkdown =
       lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
+
+    const modeResult = parseDocumentMode(form['mode'], isMarkdown ? 'markdown' : 'html');
+    if (!modeResult.ok) {
+      return c.json({ error: 'validation_failed', message: modeResult.message }, 400);
+    }
+    const mode = modeResult.mode;
 
     let preparedHtml: string;
     if (isMarkdown) {
