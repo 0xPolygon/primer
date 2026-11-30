@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BlockNoteView } from '@blocknote/ariakit';
-import { RenderInPortalElement, useCreateBlockNote, useExtension } from '@blocknote/react';
+import { getDefaultReactSlashMenuItems, RenderInPortalElement, SuggestionMenuController, useCreateBlockNote, useExtension } from '@blocknote/react';
+import { filterSuggestionItems } from '@blocknote/core';
 import { VersioningSidebar } from '@blocknote/react/versioning';
 import { YHubVersioningExtension, withCollaboration } from '@blocknote/core/y';
 import { CommentsExtension } from '@blocknote/core/comments';
+import { MAIN_TAB, primerSchema, primerSlashItems, tabFragmentName } from '@primer/blocks';
 import type { VersioningController } from '@blocknote/core/extensions';
 import '@blocknote/core/fonts/inter.css';
 import '@blocknote/ariakit/style.css';
+import '@primer/blocks/blocks.css';
 import './editorTheme.css';
 import { ConnectionStatus } from './ConnectionStatus.tsx';
 import { CommentsPanel } from './CommentsPanel.tsx';
+import { TabStrip, useTabs } from './TabStrip.tsx';
 import { CommentHighlights } from './commentHighlights.ts';
 import { PrimerThreadStore, type StoreViewer } from './PrimerThreadStore.ts';
-import { LIVE_FRAGMENT, createLiveConnection, fetchLiveInfo, type LiveConnection } from './liveConnection.ts';
+import { createLiveConnection, fetchLiveInfo, type LiveConnection } from './liveConnection.ts';
 
 export type LiveEditorProps = {
   documentId: string;
@@ -93,6 +97,10 @@ export default function LiveEditor(props: LiveEditorProps) {
 function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }: LiveEditorProps & { live: LiveConnection }) {
   const [panel, setPanel] = useState<Panel>('none');
   const [panelEl, setPanelEl] = useState<HTMLDivElement | null>(null);
+  const tabs = useTabs(live.doc);
+  const [selectedTab, setSelectedTab] = useState(MAIN_TAB);
+  // A tab someone else deleted falls back to the first.
+  const activeTab = tabs.some((t) => t.id === selectedTab) ? selectedTab : MAIN_TAB;
 
   const store = useMemo(() => new PrimerThreadStore(versionId, viewer), [versionId, viewer]);
   const highlights = useMemo(
@@ -113,9 +121,11 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
 
   const editor = useCreateBlockNote(
     withCollaboration({
+      schema: primerSchema,
       collaboration: {
         provider: live.provider,
-        fragment: live.doc.get(LIVE_FRAGMENT),
+        // One editor per tab, bound to that tab's fragment.
+        fragment: live.doc.get(tabFragmentName(activeTab)),
         user: { id: viewer.id, name: viewer.name, color: colourFor(viewer.id) },
         resolveUsers,
       },
@@ -125,7 +135,7 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
         highlights.extension(),
       ],
     }),
-    [live, store, highlights],
+    [live, store, highlights, activeTab],
   );
   editorRef.current = editor;
   useEffect(() => {
@@ -162,9 +172,14 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
           </button>
         </div>
       </div>
+      <TabStrip doc={live.doc} tabs={tabs} active={activeTab} onSelect={setSelectedTab} canWrite={canWrite} />
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto py-4">
-          <BlockNoteView editor={editor} theme={theme} editable={canWrite && panel !== 'history'}>
+          <BlockNoteView editor={editor} theme={theme} editable={canWrite && panel !== 'history'} slashMenu={false}>
+            <SuggestionMenuController
+              triggerCharacter="/"
+              getItems={async (query) => filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...primerSlashItems(editor)], query)}
+            />
             {panelEl && panel !== 'none' && (
               <RenderInPortalElement target={panelEl}>
                 {panel === 'history' ? (

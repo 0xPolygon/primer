@@ -6,7 +6,7 @@ import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
 import type { Storage } from '../storage/types.ts';
 import { exportMarkdown } from './export.ts';
-import { withLiveDoc } from './transform.ts';
+import { docTabs, withLiveDoc } from './transform.ts';
 
 export type FrozenVersion = { versionId: string; versionNumber: number };
 
@@ -20,7 +20,7 @@ export async function freezeLiveDocument(
   documentId: string,
   versionNote = 'Frozen copy of the live document, made for sharing',
 ): Promise<FrozenVersion> {
-  const markdown = await withLiveDoc(documentId, async ({ pm }) => exportMarkdown(pm));
+  const markdown = await withLiveDoc(documentId, async ({ ydoc }) => exportMarkdown(docTabs(ydoc)));
   const converted = markdownToHtml(markdown);
   if (converted.bodyIsEmpty) throw new FreezeError('The document is empty; there is nothing to share yet.');
   const transformed = transformHtml(converted.html, { themeManaged: true });

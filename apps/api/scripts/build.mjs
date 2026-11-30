@@ -26,7 +26,8 @@ const external = [
 ];
 // @polygonlabs/primer-api-types is a workspace package whose entry points are
 // .ts files — it must be bundled, not external.
-const externalFiltered = external.filter((d) => d !== '@polygonlabs/primer-api-types');
+const bundledWorkspace = new Set(['@polygonlabs/primer-api-types', '@primer/blocks']);
+const externalFiltered = external.filter((d) => !bundledWorkspace.has(d));
 
 const common = {
   bundle: true,
@@ -36,6 +37,8 @@ const common = {
   external: externalFiltered,
   // node:fs etc. are auto-external on platform: 'node'.
   sourcemap: true,
+  // @primer/blocks renders its custom blocks with React (automatic runtime).
+  jsx: 'automatic',
   logLevel: 'info',
   // Each entry point keeps its file extension via outExtension; default is fine.
 };

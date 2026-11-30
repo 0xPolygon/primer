@@ -4,14 +4,14 @@ import { db } from '../db/client.ts';
 import { documents, documentSearchText } from '../db/schema.ts';
 import { logger } from '../logger.ts';
 import { exportText } from './export.ts';
-import { withLiveDoc } from './transform.ts';
+import { docTabs, withLiveDoc } from './transform.ts';
 
 // A live document's text is indexed up to this many characters.
 const MAX_INDEXED_CHARS = 1_000_000;
 
-/** Stores `pm`'s text as the document's search body (a no-op when unchanged). */
-export async function indexLiveText(documentId: string, pm: PmNode): Promise<void> {
-  const body = exportText(pm).slice(0, MAX_INDEXED_CHARS);
+/** Stores the document's text (all its tabs) as its search body (a no-op when unchanged). */
+export async function indexLiveText(documentId: string, tabs: { title: string; pm: PmNode }[]): Promise<void> {
+  const body = exportText(tabs).slice(0, MAX_INDEXED_CHARS);
   await db
     .insert(documentSearchText)
     .values({ documentId, body })
@@ -24,7 +24,7 @@ export async function indexLiveText(documentId: string, pm: PmNode): Promise<voi
 
 /** Rebuilds one live document's search body from the hub. */
 export async function reindexLiveDoc(documentId: string): Promise<void> {
-  await withLiveDoc(documentId, async ({ pm }) => indexLiveText(documentId, pm));
+  await withLiveDoc(documentId, async ({ ydoc }) => indexLiveText(documentId, docTabs(ydoc)));
 }
 
 /**

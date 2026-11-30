@@ -9,12 +9,13 @@ import {
   type PartialBlock,
 } from '@blocknote/core';
 import { CommentsExtension } from '@blocknote/core/comments';
+import { MAIN_TAB, primerSchema, tabFragmentName } from '@primer/blocks';
 import { _prosemirrorJSONToBlocks, blockNoteTransformer } from '@blocknote/core/y';
 import { ynodeToPmnode } from '@y/prosemirror';
 import type * as Y from '@y/y';
 
-/** The XML fragment BlockNote's collaboration binds by default (Lane B's editor uses the same). */
-export const LIVE_FRAGMENT = 'prosemirror';
+/** The main tab's fragment: the one BlockNote's collaboration binds by default. Other tabs: `tabFragmentName`. */
+export const LIVE_FRAGMENT = tabFragmentName(MAIN_TAB);
 
 type Editor = BlockNoteEditor<any, any, any>;
 export type LiveBlock = Block;
@@ -48,22 +49,23 @@ function serverDocument(): Document {
 export function serverEditor(): Editor {
   serverDocument();
   editor ??= BlockNoteEditor.create({
+    schema: primerSchema,
     extensions: [CommentsExtension({ threadStore: {} as never, resolveUsers: async () => [] })],
   } as never) as Editor;
   return editor;
 }
 
-/** The document as ProseMirror, read straight from the Y fragment (marks and all). */
-export function docToPm(ydoc: Y.Doc): PmNode {
+/** A tab's blocks as ProseMirror, read straight from its Y fragment (marks and all). */
+export function docToPm(ydoc: Y.Doc, tab: string = MAIN_TAB): PmNode {
   const schema = serverEditor().pmSchema;
-  const fragment = ydoc.get(LIVE_FRAGMENT);
+  const fragment = ydoc.get(tabFragmentName(tab));
   if (fragment.length === 0) return schema.topNodeType.createAndFill()!;
   return ynodeToPmnode(fragment as never, schema, { transformer: blockNoteTransformer, renderer: null } as never);
 }
 
-/** Whether the fragment holds no content yet (a document nobody has written to). */
-export function isEmptyDoc(ydoc: Y.Doc): boolean {
-  return ydoc.get(LIVE_FRAGMENT).length === 0;
+/** Whether a tab's fragment holds no content yet (a tab nobody has written to). */
+export function isEmptyDoc(ydoc: Y.Doc, tab: string = MAIN_TAB): boolean {
+  return ydoc.get(tabFragmentName(tab)).length === 0;
 }
 
 /**

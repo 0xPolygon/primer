@@ -4,9 +4,6 @@ import { WebsocketProvider } from '@y/websocket';
 /** What `GET /api/documents/:id/live` returns. */
 export type LiveInfo = { wsUrl: string; room: string; historyUrl: string };
 
-/** The Y.XmlFragment BlockNote's blocks live in, in every live document's room (the name Lane C's server transforms use). */
-export const LIVE_FRAGMENT = 'prosemirror';
-
 export type LiveConnection = {
   doc: Y.Doc;
   provider: WebsocketProvider;
