@@ -201,5 +201,5 @@ Vite does this (`apps/web/vite.config.ts`). Never expose y/hub's port publicly.
 Leave `LIVE_RUN_UNDO` unset: undoing an agent's run (y/hub rollback by attribution) also
 deletes text a person typed inside a block the agent inserted.
 
-The browser asks `GET /api/documents/:id/live` for `{ wsUrl, room, historyUrl }`. Behind a
-TLS proxy set `AUTH_BASE_URL`, so the URLs use your public origin.
+The browser asks `GET /api/documents/:id/live` for `{ wsUrl, room, historyUrl }`, as
+same-origin `/hub/` paths.

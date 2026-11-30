@@ -49,7 +49,7 @@ afterEach(() => {
 
 async function createDoc(visibility: 'org' | 'private'): Promise<string> {
   const id = uuidv7();
-  await db.insert(documents).values({ id, title: 'live test', uploaderId: OWNER, visibility });
+  await db.insert(documents).values({ id, title: 'live test', uploaderId: OWNER, visibility, mode: 'live' });
   return id;
 }
 

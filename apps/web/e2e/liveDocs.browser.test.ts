@@ -3,13 +3,15 @@
 //
 // Needs, running before this starts:
 //   - Postgres, migrated, at DATABASE_URL (default: docker-compose.yml's primer db)
-//   - y/hub with Redis and Postgres, at YHUB_URL (default http://localhost:4400),
-//     allowing every caller (its demo auth, or Lane A's compose with test auth)
+//   - docker-compose.yml's y/hub (with Primer's auth plugin) and Redis, at
+//     YHUB_URL (default http://localhost:4400), with
+//     PRIMER_INTERNAL_URL=http://host.docker.internal:3000 and the compose
+//     PRIMER_INTERNAL_SECRET; set YHUB_PORT when it is not 4400
 //   - Google Chrome installed (launched through playwright-core)
 // The test starts the Primer API (AUTH_MODE=mock, port 3000) and the web dev
-// server (port 5174) itself. It answers GET /api/documents/:id/live in the
-// browser (page.route) with the y/hub address, so it also runs before the
-// API serves that route.
+// server (port 5174) itself. Browsers reach y/hub the production way: same
+// origin under /hub/ (the Vite proxy), with their session cookie, which
+// y/hub's auth plugin checks with Primer.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -49,6 +51,8 @@ beforeAll(async () => {
   start('pnpm', ['exec', 'tsx', 'src/index.ts'], join(repo, 'apps/api'), {
     DATABASE_URL,
     AUTH_MODE: 'mock',
+    YHUB_URL,
+    PRIMER_INTERNAL_SECRET: process.env.PRIMER_INTERNAL_SECRET ?? 'primer_local_internal_secret',
     PORT: '3000',
     STORAGE_ROOT: mkdtempSync(join(tmpdir(), 'primer-e2e-')),
     LOG_LEVEL: 'warn',
@@ -63,15 +67,10 @@ afterAll(async () => {
   for (const child of children) child.kill('SIGTERM');
 });
 
-async function open(docId: string): Promise<{ context: BrowserContext; page: Page }> {
+async function open(docId: string, user = 'mock-user-1'): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ baseURL: WEB });
-  // The live address: y/hub itself, under this document's room.
-  await context.route('**/api/documents/*/live', (route) => {
-    const id = new URL(route.request().url()).pathname.split('/')[3];
-    return route.fulfill({
-      json: { wsUrl: YHUB_URL.replace(/^http/, 'ws') + '/api/ws/v1', room: `primer/${id}`, historyUrl: `${YHUB_URL}/api` },
-    });
-  });
+  // The mock persona's session cookie, which y/hub forwards to Primer.
+  await context.addCookies([{ name: 'primer_mock_user', value: user, url: WEB }]);
   const page = await context.newPage();
   await page.goto(`/d/${docId}`);
   await editor(page).waitFor();
@@ -82,6 +81,24 @@ const editor = (page: Page) => page.locator('[data-live-editor] .bn-editor').fir
 /** The document's text, without the other person's cursor label or line breaks around it. */
 const text = async (page: Page) =>
   (await editor(page).innerText()).replace(/Mock User/g, '').replace(/[\s\u2060]+/g, ' ').trim();
+
+/** Double-clicks `word` itself (not the middle of its block), selecting it. */
+async function selectWord(page: Page, word: string): Promise<void> {
+  const at = await editor(page).evaluate((root, w) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const i = node.textContent?.indexOf(w) ?? -1;
+      if (i < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, i);
+      range.setEnd(node, i + w.length);
+      const r = range.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    }
+    throw new Error(`"${w}" is not in the document`);
+  }, word);
+  await page.mouse.dblclick(at.x, at.y);
+}
 
 describe('live document, two browsers', () => {
   it('co-edit, and a comment survives the deletion of the word it was anchored to', async () => {
@@ -113,7 +130,7 @@ describe('live document, two browsers', () => {
     await expect.poll(() => text(a.page), { timeout: 15_000 }).toContain('Hello brave world and more');
 
     // A comments on "brave".
-    await a.page.getByText('brave', { exact: false }).first().dblclick();
+    await selectWord(a.page, 'brave');
     await a.page.getByRole('button', { name: /add comment/i }).click();
     await a.page.locator('.bn-comment-editor [contenteditable="true"], .bn-comment-editor .bn-editor').first().fill('Why brave?');
     await a.page.keyboard.press('Enter');
@@ -122,12 +139,24 @@ describe('live document, two browsers', () => {
     expect(await a.page.locator('.primer-comment').first().textContent()).toBe('brave');
 
     // B deletes the word. A's highlight goes; the thread stays, marked as orphaned.
-    await b.page.getByText('brave', { exact: false }).first().dblclick();
+    await selectWord(b.page, 'brave');
     await b.page.keyboard.press('Backspace');
     await expect.poll(() => text(a.page), { timeout: 15_000 }).not.toContain('brave');
     await a.page.locator('[data-comments-panel] [data-thread-id][data-orphaned]').waitFor({ timeout: 15_000 });
     expect(await a.page.locator('.primer-comment').count()).toBe(0);
     expect(await a.page.locator('[data-comments-panel] [data-thread-id]').count()).toBe(1);
+
+    // A reader (comment access only) can't type, but can comment on a selection.
+    const c = await open(documentId, 'mock-user-2');
+    await expect.poll(() => text(c.page), { timeout: 15_000 }).toContain('Hello world and more');
+    expect(await editor(c.page).getAttribute('contenteditable')).toBe('false');
+    await selectWord(c.page, 'world');
+    await c.page.getByRole('button', { name: /add comment/i }).click();
+    await c.page.locator('.bn-comment-editor [contenteditable="true"], .bn-comment-editor .bn-editor').first().fill('A reader asks');
+    await c.page.keyboard.press('Enter');
+    await c.page.getByRole('button', { name: 'Comments' }).click();
+    await expect.poll(() => c.page.locator('[data-comments-panel] [data-thread-id]').count(), { timeout: 15_000 }).toBe(2);
+    await c.context.close();
 
     await a.context.close();
     await b.context.close();

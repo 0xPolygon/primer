@@ -39,11 +39,6 @@ function parseRestore(raw: Uint8Array): RestoreRequest | null {
   return out.from !== undefined || out.to !== undefined || out.contentIds !== undefined ? out : null;
 }
 
-/** The browser-facing origin: AUTH_BASE_URL in deployments, else the request's own. */
-function publicOrigin(requestUrl: string): URL {
-  return new URL(process.env.AUTH_BASE_URL || new URL(requestUrl).origin);
-}
-
 export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps: { resolver: UserResolver }): void {
   /**
    * y/hub's auth plugin asks here, server to server, about the end user whose
@@ -74,17 +69,15 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
     const access = await liveAccess(c.get('user'), c.get('authMethod'), tokenScopes(c), documentId);
     if (access === 'none') return c.json({ error: 'not_found' }, 404);
 
-    const origin = publicOrigin(c.req.url);
-    const hubBase = new URL('/hub/api', origin);
-    const wsBase = new URL(hubBase);
-    wsBase.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
+    // Same-origin paths: the browser resolves them against its own page, so
+    // they hold behind any proxy without knowing the public origin.
     return c.json(
       {
         // @y/websocket connects to `${wsUrl}/${room}`.
-        wsUrl: `${wsBase.href}/ws/v1`,
+        wsUrl: '/hub/api/ws/v1',
         room: hubRoom(documentId),
         // BlockNote's YHub version storage: baseUrl.
-        historyUrl: hubBase.href,
+        historyUrl: '/hub/api',
       },
       200,
     );
