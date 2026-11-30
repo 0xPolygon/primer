@@ -1,7 +1,7 @@
 // Core logic for structured document events (issue #78), shared by the REST
 // routes (routes/events.ts) and the MCP tool bridge (mcp/tools.ts): batch
 // validation, atomic insert, audience-scoped listing with keyset pagination,
-// and the in-process SSE fanout.
+// and the SSE stream wake-ups.
 //
 // Design principle (from the issue): Primer is an unopinionated datastore for
 // structured document events. It enforces behavior ONLY on its own columns —

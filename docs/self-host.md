@@ -150,5 +150,5 @@ sends no email.
 ## Notes
 
 Primer was built for one organization and some interface text still says
-"Polygon". Real-time updates use an in-process event bus, so run a single app
-container.
+"Polygon". Primer's API is stateless: run as many replicas as you like, with
+rolling updates. Postgres and object storage hold all state.
