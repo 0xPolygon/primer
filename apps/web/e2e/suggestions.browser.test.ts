@@ -78,7 +78,8 @@ afterAll(async () => {
 /** A private live document owned by the owner, with the second persona as commenter. */
 async function createDoc(): Promise<string> {
   const form = new FormData();
-  form.append('file', new Blob(['# Plan'], { type: 'text/markdown' }), 'live.md');
+  // A new live document starts with its upload's text: the text everyone works on.
+  form.append('file', new Blob(['ship on friday'], { type: 'text/markdown' }), 'live.md');
   form.append('title', 'Suggestions e2e');
   form.append('mode', 'live');
   const seed = await fetch(`${API}/api/upload`, { method: 'POST', headers: { 'X-Primer-Csrf': '1' }, body: form });
@@ -141,11 +142,8 @@ describe('suggestions', () => {
   for (const decision of ['accept', 'reject'] as const) {
     it(`a commenter's suggestion reaches the owner, who ${decision}s it`, async () => {
       const documentId = await createDoc();
-      // A new live document is empty: the owner types the text everyone works on.
       const owner = await open(OWNER, documentId);
-      await editor(owner.page).click();
-      await owner.page.keyboard.type('ship on friday');
-      await expect.poll(() => mainText(documentId), { timeout: 20_000 }).toContain('ship on friday');
+      await expect.poll(() => mainText(documentId), { timeout: 20_000 }).toBe('ship on friday');
       const commenter = await open(COMMENTER, documentId);
 
       // The owner is already reviewing when the commenter suggests "friday" -> "monday".
