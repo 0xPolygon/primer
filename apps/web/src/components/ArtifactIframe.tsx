@@ -30,6 +30,8 @@ interface Props {
   features?: BridgeFeature[];
   /** The iframe element, for hosts that draw over the page (the live page's text editor). */
   frameRef?: (el: HTMLIFrameElement | null) => void;
+  /** The fit-to-width scale as it changes (1 unscaled), for hosts that draw over the page. */
+  onScale?: (scale: number) => void;
 }
 
 // SECURITY-CRITICAL: The sandbox value below is the primary defense against
@@ -46,7 +48,7 @@ interface Props {
 // Both tokens are scoped to the iframe's opaque origin: they do not grant
 // access to parent cookies, storage, or DOM and do not open the
 // fake-SSO-popup vector that the three forbidden tokens above would.
-export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender, fitToWidth, features, frameRef }: Props) {
+export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender, fitToWidth, features, frameRef, onScale }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const featuresRef = useRef(features);
   useEffect(() => { featuresRef.current = features; }, [features]);
@@ -182,6 +184,7 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
   const scale = fitToWidth ? computeFitScale(fit, containerWidth) : 1;
   const fitStyle = fitIframeStyle(scale, fit);
   const allowPanX = fitToWidth ? hasResidualOverflow(scale, fit, containerWidth) : false;
+  useEffect(() => onScale?.(scale), [onScale, scale]);
 
   return (
     <div

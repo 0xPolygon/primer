@@ -5,6 +5,9 @@ import type { BridgeFeature, InboundProtocolMessage, OutboundProtocolMessage, Se
 import { handleOpenExternal } from '../companion/client.ts';
 import { ArtifactIframe } from '../components/ArtifactIframe.tsx';
 import { api } from '../lib/fetch.ts';
+import { useArtifactEvents } from '../lib/useArtifactEvents.tsx';
+import { useMediaQuery } from '../lib/useMediaQuery.ts';
+import { htmlFilename } from '../lib/exportComments.ts';
 import { ConnectionStatus } from './ConnectionStatus.tsx';
 import { createLiveConnection, fetchLiveInfo, type LiveConnection } from './liveConnection.ts';
 import { editablePids, PAGE_TEXT, readText, textNode, writeText } from './pageText.ts';
@@ -12,8 +15,11 @@ import type { StoreViewer } from './PrimerThreadStore.ts';
 
 export type LivePageProps = {
   documentId: string;
+  documentTitle: string;
   /** Owners and editors type; everyone else's socket is read-only. */
   canWrite: boolean;
+  /** May the page submit document events as this viewer (owner, editor, responder)? */
+  canRespond: boolean;
   viewer: StoreViewer & { name: string };
   theme: 'light' | 'dark';
 };
@@ -85,7 +91,7 @@ export default function LivePage(props: LivePageProps) {
 
 type Open = { pid: string; select?: [number, number] };
 
-function LivePageView({ live, info, documentId, canWrite, viewer, theme }: LivePageProps & { live: LiveConnection; info: LivePageInfo }) {
+function LivePageView({ live, info, documentId, documentTitle, canWrite, canRespond, viewer, theme }: LivePageProps & { live: LiveConnection; info: LivePageInfo }) {
   const { doc } = live;
   const [reported, setReported] = useState<{ pid: string; text: string }[] | null>(null);
   const [rects, setRects] = useState<Record<string, SerializableRect>>({});
@@ -94,6 +100,46 @@ function LivePageView({ live, info, documentId, canWrite, viewer, theme }: LiveP
   const post = useRef<((msg: OutboundProtocolMessage) => void) | null>(null);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const threads = useThreads(info.threadVersionId);
+  const [scale, setScale] = useState(1);
+  const wrapper = useRef<HTMLDivElement | null>(null);
+  // Fit to width on phones, as the immutable view does.
+  const isMobile = useMediaQuery('(max-width: 767px)');
+
+  // Document events, relayed and submitted exactly as on an immutable page.
+  const events = useArtifactEvents({
+    docId: documentId,
+    documentTitle,
+    userId: viewer.id,
+    mayWrite: canRespond,
+    senderRef: post,
+    onDocChange: (row) => row.type !== 'status' && void threads.refresh(),
+    onResync: () => void threads.refresh(),
+  });
+  const { submit: submitEvents, replay: replayEvents, dropHeld } = events;
+
+  /** The page as it reads now: its base with people's current text, as text, never markup. */
+  const download = async () => {
+    const res = await api(`/api/versions/${info.versionId}/content`);
+    if (!res.ok) return;
+    const page = new DOMParser().parseFromString(await res.text(), 'text/html');
+    page.querySelectorAll('[data-pid]').forEach((el) => {
+      const pid = el.getAttribute('data-pid')!;
+      if (!editable.has(pid)) return;
+      el.textContent = '';
+      readText(doc, pid, info.texts[pid]!)
+        .split('\n')
+        .forEach((line, i) => {
+          if (i > 0) el.appendChild(page.createElement('br'));
+          if (line) el.appendChild(page.createTextNode(line));
+        });
+    });
+    const url = URL.createObjectURL(new Blob(['<!doctype html>\n' + page.documentElement.outerHTML], { type: 'text/html' }));
+    const a = window.document.createElement('a');
+    a.href = url;
+    a.download = htmlFilename({ title: documentTitle }, { versionNumber: 1 }).replace(/-v1\.html$/, '.html');
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const editable = useMemo(() => (reported ? editablePids(info.texts, reported) : new Set<string>()), [info, reported]);
 
@@ -134,12 +180,15 @@ function LivePageView({ live, info, documentId, canWrite, viewer, theme }: LiveP
         case 'open_external':
           handleOpenExternal(msg);
           return;
+        case 'submit_events':
+          submitEvents(msg.events, info.versionId);
+          return;
         default:
           // Selections inside the page are not comments here: page text is commented in the editor.
           return;
       }
     },
-    [],
+    [submitEvents, info.versionId],
   );
 
   const inner = open ? rects[open.pid] : undefined;
@@ -154,6 +203,21 @@ function LivePageView({ live, info, documentId, canWrite, viewer, theme }: LiveP
             {canWrite ? 'Click text to edit it.' : 'Click text to comment on it.'}
           </span>
         </div>
+        <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => void download()}
+          className="rounded px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+        >
+          Download
+        </button>
+        <button
+          type="button"
+          onClick={() => void wrapper.current?.requestFullscreen?.()}
+          className="rounded px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+        >
+          Full screen
+        </button>
         <button
           type="button"
           aria-pressed={showComments}
@@ -166,18 +230,25 @@ function LivePageView({ live, info, documentId, canWrite, viewer, theme }: LiveP
         >
           Comments{threads.open.length > 0 ? ` (${threads.open.length})` : ''}
         </button>
+        </div>
       </div>
       <div className="flex min-h-0 flex-1">
-        <div className="relative min-w-0 flex-1">
+        <div ref={wrapper} className="relative min-w-0 flex-1 bg-white dark:bg-neutral-950">
           <ArtifactIframe
             src={`/api/versions/${info.versionId}/content`}
             anchors={[]}
             theme={theme}
             features={FEATURES}
+            fitToWidth={isMobile}
+            onScale={setScale}
             onMessage={onMessage}
             registerSender={(send) => {
               post.current = send;
-              if (!send) setReported(null);
+              if (send) replayEvents(send);
+              else {
+                setReported(null);
+                dropHeld();
+              }
             }}
             frameRef={setFrame}
           />
@@ -187,7 +258,7 @@ function LivePageView({ live, info, documentId, canWrite, viewer, theme }: LiveP
               doc={doc}
               pid={open.pid}
               base={info.texts[open.pid]!}
-              rect={clampRect(inner, frame)}
+              rect={clampRect(inner, frame, scale)}
               readOnly={!canWrite}
               canComment={viewer.canComment}
               select={open.select}
@@ -211,10 +282,11 @@ function LivePageView({ live, info, documentId, canWrite, viewer, theme }: LiveP
   );
 }
 
-/** The element's rect in the wrapper, kept inside the frame's box. */
-function clampRect(r: SerializableRect, frame: HTMLIFrameElement): SerializableRect {
-  const w = frame.clientWidth;
-  const h = frame.clientHeight;
+/** The element's rect in the wrapper (the frame drawn at `scale`), kept inside the frame's box. */
+function clampRect(raw: SerializableRect, frame: HTMLIFrameElement, scale: number): SerializableRect {
+  const r = { x: raw.x * scale, y: raw.y * scale, width: raw.width * scale, height: raw.height * scale };
+  const w = frame.clientWidth * scale;
+  const h = frame.clientHeight * scale;
   const x = Math.min(Math.max(r.x, 0), Math.max(w - 40, 0));
   const y = Math.min(Math.max(r.y, 0), Math.max(h - 40, 0));
   return { x, y, width: Math.min(Math.max(r.width, 0), w - x), height: Math.max(r.height, 0) };
@@ -426,6 +498,7 @@ function useThreads(versionId: string) {
   };
   return {
     all,
+    refresh,
     open: all.filter((t) => t.resolvedAt === null),
     create: (anchor: PageTextAnchor, body: string) => mutate(`/api/versions/${versionId}/threads`, { anchor, body }),
     reply: (threadId: string, body: string) => mutate(`/api/threads/${threadId}/comments`, { body }),

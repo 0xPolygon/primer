@@ -5,7 +5,7 @@ import { useVersionsQuery } from '../queries/versions.ts';
 import { useMe } from '../queries/me.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import { useTheme } from '../lib/useTheme.ts';
-import { canEditDoc } from '../lib/docCapabilities.ts';
+import { canEditDoc, canSubmitEventsDoc } from '../lib/docCapabilities.ts';
 import { EditableField } from '../components/EditableField.tsx';
 import { PrivateLockIcon } from '../components/PrivateLockIcon.tsx';
 import { ShareModal } from '../components/ShareModal.tsx';
@@ -103,7 +103,14 @@ export function LiveDocumentPage({ docId }: { docId: string }) {
       </header>
       <Suspense fallback={<p className="p-6 text-sm text-neutral-600 dark:text-neutral-400">Loading editor…</p>}>
         {document.format === 'html' ? (
-          <LivePage documentId={docId} canWrite={canEdit} viewer={viewer} theme={theme} />
+          <LivePage
+            documentId={docId}
+            documentTitle={document.title}
+            canWrite={canEdit}
+            canRespond={canSubmitEventsDoc(myRole)}
+            viewer={viewer}
+            theme={theme}
+          />
         ) : (
           <LiveEditor documentId={docId} versionId={liveVersionId} canWrite={canEdit} viewer={viewer} theme={theme} />
         )}
