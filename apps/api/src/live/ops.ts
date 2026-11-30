@@ -5,8 +5,11 @@ import { blockToPm, htmlToBlocks, markdownToBlocks } from './editor.ts';
 
 export type BlockInput = string | { html: string } | { json: Record<string, unknown> };
 export type Position = 'before' | 'after' | 'firstChild';
+/** Where a block goes when no anchor block is named: the document's start or end. */
+export type EdgePosition = 'start' | 'end';
 export type LiveOp =
   | { op: 'add'; at: string; position: Position; blocks: BlockInput[] }
+  | { op: 'add'; position: EdgePosition; blocks: BlockInput[] }
   | { op: 'update'; target: string; block: BlockInput }
   | { op: 'replaceRange'; from: string; to: string; blocks: BlockInput[] }
   | { op: 'delete'; target: string }
@@ -43,8 +46,15 @@ function locate(doc: PmNode, id: string): Located | null {
   return found;
 }
 
+/** A document nobody has written to has no blocks; the editor sees one unnamed empty block. */
+export function isPlaceholderDoc(doc: PmNode): boolean {
+  const group = doc.firstChild;
+  return !!group && group.childCount === 1 && group.firstChild!.attrs.id == null;
+}
+
 function blockIds(node: PmNode): string[] {
   const ids: string[] = [];
+  if (node.type.name === 'blockContainer') ids.push(String(node.attrs.id));
   node.descendants((n) => {
     if (n.type.name === 'blockContainer') ids.push(String(n.attrs.id));
     return true;
@@ -159,6 +169,7 @@ function carryCommentMarks(prev: PmNode, next: PmNode): PmNode {
  */
 export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNode; created: string[] }> {
   const tr = new Transform(doc);
+  const placeholder = isPlaceholderDoc(doc);
   const created: string[] = [];
   const existing = new Set(blockIds(doc));
   const track = (index: number, nodes: PmNode[]) => {
@@ -177,8 +188,15 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
     const position = o.position === 'before' || o.position === 'after' || o.position === 'firstChild' ? (o.position as Position) : null;
     switch (o.op) {
       case 'add': {
+        if (o.position === 'start' || o.position === 'end') {
+          const nodes = await inputsToNodes(index, o.blocks);
+          track(index, nodes);
+          const group = tr.doc.firstChild!;
+          insertNodes(tr, o.position === 'start' ? 1 : 1 + group.content.size, false, nodes);
+          break;
+        }
         const at = need(index, tr, o.at, 'at');
-        if (!position) throw new OpsError(index, '`position` must be "before", "after" or "firstChild".', 'Say where the blocks go relative to `at`.');
+        if (!position) throw new OpsError(index, '`position` must be "before", "after", "firstChild", "start" or "end".', 'Say where the blocks go relative to `at`, or use "start" or "end" without `at`.');
         const nodes = await inputsToNodes(index, o.blocks);
         track(index, nodes);
         const s = slot(at, position);
@@ -235,6 +253,8 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
         throw new OpsError(index, `Unknown op ${JSON.stringify(o.op)}.`, 'Use add, update, replaceRange, delete or move.');
     }
   }
+  // The unnamed empty block of a never-written document is not content: drop it once real blocks exist.
+  if (placeholder && tr.doc.firstChild!.childCount > 1 && tr.doc.firstChild!.firstChild!.attrs.id == null) tr.delete(1, 1 + tr.doc.firstChild!.firstChild!.nodeSize);
   // A transform that left the schema (a rare structural clash) is refused, not stored.
   try {
     tr.doc.check();

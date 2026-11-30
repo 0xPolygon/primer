@@ -1,4 +1,5 @@
 import type { Node as PmNode } from '@tiptap/pm/model';
+import { isPlaceholderDoc } from './ops.ts';
 import { blocksToHtml, blocksToMarkdownText, pmToBlocks, type LiveBlock } from './editor.ts';
 
 export type ReadFormat = 'markdown' | 'html' | 'json';
@@ -32,7 +33,7 @@ export async function readBlocksDTO(
       walk(block.children as LiveBlock[], depth + 1, block.id);
     }
   };
-  walk(pm.childCount === 0 ? [] : pmToBlocks(pm), 0, null);
+  walk(pm.childCount === 0 || isPlaceholderDoc(pm) ? [] : pmToBlocks(pm), 0, null);
 
   const wanted = opts.blockIds ? new Set(opts.blockIds) : null;
   const picked = flat.filter((e) => !wanted || wanted.has(e.block.id));
