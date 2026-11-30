@@ -28,8 +28,20 @@ export const documents = pgTable('documents', {
   description: text('description'),
   uploaderId: text('uploader_id').notNull().references(() => users.id),
   visibility: text('visibility', { enum: ['org', 'private'] }).notNull().default('org'),
+  // MERGE DEPENDENCY: Lane B owns the migration for this column.
+  mode: text('mode', { enum: ['live', 'immutable'] }).notNull().default('immutable'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
+});
+
+// The text of a live document, kept for search. The document itself lives in
+// y/hub; this row is rebuilt from it after agent edits and by a sweep.
+export const documentSearchText = pgTable('document_search_text', {
+  documentId: uuid('document_id')
+    .primaryKey()
+    .references(() => documents.id, { onDelete: 'cascade' }),
+  body: text('body').notNull(),
+  indexedAt: timestamp('indexed_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const versions = pgTable(

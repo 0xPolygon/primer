@@ -1,0 +1,245 @@
+import { Fragment, type Node as PmNode } from '@tiptap/pm/model';
+import { Transform } from '@tiptap/pm/transform';
+import diff from 'fast-diff';
+import { blockToPm, htmlToBlocks, markdownToBlocks } from './editor.ts';
+
+export type BlockInput = string | { html: string } | { json: Record<string, unknown> };
+export type Position = 'before' | 'after' | 'firstChild';
+export type LiveOp =
+  | { op: 'add'; at: string; position: Position; blocks: BlockInput[] }
+  | { op: 'update'; target: string; block: BlockInput }
+  | { op: 'replaceRange'; from: string; to: string; blocks: BlockInput[] }
+  | { op: 'delete'; target: string }
+  | { op: 'move'; target: string; at: string; position: Position };
+
+export const MAX_OPS = 200;
+const MAX_BLOCKS_PER_OP = 500;
+
+/** A bad op. `index` is the op's place in the batch; the whole batch is refused. */
+export class OpsError extends Error {
+  constructor(
+    readonly index: number,
+    message: string,
+    readonly fix: string,
+  ) {
+    super(message);
+    this.name = 'OpsError';
+  }
+}
+
+type Located = { pos: number; node: PmNode; depth: number };
+
+/** The block (a `blockContainer`) with this id, or null. `depth` is its parent group's depth. */
+function locate(doc: PmNode, id: string): Located | null {
+  let found: Located | null = null;
+  doc.descendants((node, pos) => {
+    if (found) return false;
+    if (node.type.name === 'blockContainer' && node.attrs.id === id) {
+      found = { pos, node, depth: doc.resolve(pos).depth };
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+function blockIds(node: PmNode): string[] {
+  const ids: string[] = [];
+  node.descendants((n) => {
+    if (n.type.name === 'blockContainer') ids.push(String(n.attrs.id));
+    return true;
+  });
+  return ids;
+}
+
+async function inputToNodes(index: number, input: BlockInput): Promise<PmNode[]> {
+  if (typeof input === 'string') {
+    if (input.trim() === '') throw new OpsError(index, 'A block is empty.', 'Send some Markdown.');
+    return (await markdownToBlocks(input)).map((b) => blockToPm(b as never));
+  }
+  if (input && typeof input === 'object' && 'html' in input && typeof input.html === 'string') {
+    return (await htmlToBlocks(input.html)).map((b) => blockToPm(b as never));
+  }
+  if (input && typeof input === 'object' && 'json' in input && input.json && typeof input.json === 'object') {
+    try {
+      return [blockToPm(input.json as never)];
+    } catch (err) {
+      throw new OpsError(index, `Invalid block JSON: ${(err as Error).message}`, 'Send a BlockNote partial block, e.g. { type: "paragraph", content: "text" }.');
+    }
+  }
+  throw new OpsError(index, 'A block is Markdown, { html }, or { json }.', 'Send Markdown, { html: "<one element>" } or { json: BlockNote partial block }.');
+}
+
+async function inputsToNodes(index: number, inputs: unknown): Promise<PmNode[]> {
+  if (!Array.isArray(inputs) || inputs.length === 0 || inputs.length > MAX_BLOCKS_PER_OP) {
+    throw new OpsError(index, `blocks must list 1-${MAX_BLOCKS_PER_OP} blocks.`, 'Send at least one block.');
+  }
+  const nodes: PmNode[] = [];
+  for (const input of inputs) nodes.push(...(await inputToNodes(index, input as BlockInput)));
+  if (nodes.length === 0) throw new OpsError(index, 'The blocks are empty.', 'Send some content.');
+  return nodes;
+}
+
+function need(index: number, tr: Transform, id: unknown, name: string): Located {
+  const at = typeof id === 'string' ? locate(tr.doc, id) : null;
+  if (!at) throw new OpsError(index, `${name} ${JSON.stringify(id)} is not a block of this document.`, 'Read the document with primer_get_live_doc and use a block id from it.');
+  return at;
+}
+
+/** Where `nodes` go relative to `at`: a position, and whether they need a new block group around them. */
+function slot(at: Located, position: Position): { pos: number; wrap: boolean } {
+  if (position === 'before') return { pos: at.pos, wrap: false };
+  if (position === 'after') return { pos: at.pos + at.node.nodeSize, wrap: false };
+  // firstChild: the start of the block's group, or a new group at the end of the block.
+  if (at.node.childCount > 1) return { pos: at.pos + 1 + at.node.firstChild!.nodeSize + 1, wrap: false };
+  return { pos: at.pos + at.node.nodeSize - 1, wrap: true };
+}
+
+function insertNodes(tr: Transform, pos: number, wrap: boolean, nodes: PmNode[]): void {
+  const content = wrap ? Fragment.from(tr.doc.type.schema.nodes.blockGroup!.create(null, nodes)) : Fragment.fromArray(nodes);
+  tr.insert(pos, content);
+}
+
+/** Removes a block, and the group around it when it was the group's only block. */
+function deleteBlock(tr: Transform, at: Located): void {
+  const $pos = tr.doc.resolve(at.pos);
+  if ($pos.parent.childCount > 1) {
+    tr.delete(at.pos, at.pos + at.node.nodeSize);
+  } else if ($pos.depth > 1) {
+    tr.delete($pos.before(), $pos.after());
+  } else {
+    // The document's last block: leave one empty block so the document stays valid.
+    tr.replaceWith(at.pos, at.pos + at.node.nodeSize, blockToPm({ type: 'paragraph' }));
+  }
+}
+
+/** `next` with the old text's comment marks laid back over the text both share. */
+function carryCommentMarks(prev: PmNode, next: PmNode): PmNode {
+  const schema = next.type.schema;
+  const mark = schema.marks.comment;
+  const plain = (n: PmNode) => n.isTextblock && n.content.content.every((c) => c.isText);
+  if (!mark || !plain(prev) || !plain(next)) return next;
+  const prevMarks: (PmNode['marks'][number] | null)[] = [];
+  prev.forEach((child) => {
+    const m = child.marks.find((x) => x.type === mark) ?? null;
+    for (let i = 0; i < child.text!.length; i++) prevMarks.push(m);
+  });
+  if (!prevMarks.some(Boolean)) return next;
+  const carried: (PmNode['marks'][number] | null)[] = [];
+  let at = 0;
+  for (const [kind, text] of diff(prev.textContent, next.textContent)) {
+    if (kind === diff.EQUAL) for (let i = 0; i < text.length; i++) carried.push(prevMarks[at + i] ?? null);
+    else if (kind === diff.INSERT) for (let i = 0; i < text.length; i++) carried.push(null);
+    if (kind !== diff.INSERT) at += text.length;
+  }
+  const out: PmNode[] = [];
+  let offset = 0;
+  next.forEach((child) => {
+    const text = child.text!;
+    let start = 0;
+    for (let i = 1; i <= text.length; i++) {
+      if (i === text.length || carried[offset + i] !== carried[offset + start]) {
+        const m = carried[offset + start];
+        const marks = m ? m.addToSet(child.marks.filter((x) => x.type !== mark)) : child.marks;
+        out.push(schema.text(text.slice(start, i), marks));
+        start = i;
+      }
+    }
+    offset += text.length;
+  });
+  return next.copy(Fragment.fromArray(out));
+}
+
+/**
+ * Applies a batch of ops to the document, in order, as one transform. Ops name
+ * blocks by id; there is no version precondition, because the hub merges the
+ * result with concurrent typing. A bad op refuses the whole batch
+ * (`OpsError`), so a batch lands entirely or not at all. Returns the new
+ * document and the ids of the blocks the batch created.
+ */
+export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNode; created: string[] }> {
+  const tr = new Transform(doc);
+  const created: string[] = [];
+  const existing = new Set(blockIds(doc));
+  const track = (index: number, nodes: PmNode[]) => {
+    for (const node of nodes) {
+      for (const id of blockIds(node)) {
+        if (existing.has(id)) throw new OpsError(index, `Block id ${id} is already in the document.`, 'Leave out the id, or pick an unused one.');
+        existing.add(id);
+        created.push(id);
+      }
+    }
+  };
+
+  for (const [index, op] of ops.entries()) {
+    if (!op || typeof op !== 'object') throw new OpsError(index, 'An op is an object with an `op` field.', 'Send { op: "add" | "update" | "replaceRange" | "delete" | "move", ... }.');
+    const o = op as Record<string, unknown>;
+    const position = o.position === 'before' || o.position === 'after' || o.position === 'firstChild' ? (o.position as Position) : null;
+    switch (o.op) {
+      case 'add': {
+        const at = need(index, tr, o.at, 'at');
+        if (!position) throw new OpsError(index, '`position` must be "before", "after" or "firstChild".', 'Say where the blocks go relative to `at`.');
+        const nodes = await inputsToNodes(index, o.blocks);
+        track(index, nodes);
+        const s = slot(at, position);
+        insertNodes(tr, s.pos, s.wrap, nodes);
+        break;
+      }
+      case 'update': {
+        const at = need(index, tr, o.target, 'target');
+        const nodes = await inputsToNodes(index, [o.block]);
+        if (nodes.length !== 1 || nodes[0]!.childCount > 1) {
+          throw new OpsError(index, `update takes one block without children; the input made ${nodes.length} block(s).`, 'Send one block; use replaceRange to turn one block into several, and add for children.');
+        }
+        const prev = at.node.firstChild!;
+        const next = carryCommentMarks(prev, nodes[0]!.firstChild!);
+        tr.replaceWith(at.pos + 1, at.pos + 1 + prev.nodeSize, next);
+        break;
+      }
+      case 'replaceRange': {
+        const from = need(index, tr, o.from, 'from');
+        const to = need(index, tr, o.to, 'to');
+        const sameParent = tr.doc.resolve(from.pos).before() === tr.doc.resolve(to.pos).before() || (from.depth === 1 && to.depth === 1);
+        if (!sameParent || from.pos > to.pos) {
+          throw new OpsError(index, '`from` and `to` must be sibling blocks, `from` first.', 'Replace a run of blocks under one parent.');
+        }
+        const nodes = await inputsToNodes(index, o.blocks);
+        const end = to.pos + to.node.nodeSize;
+        // Blocks inside the range leave with it, so their ids may be reused.
+        tr.doc.slice(from.pos, end).content.descendants((n) => {
+          if (n.type.name === 'blockContainer') existing.delete(String(n.attrs.id));
+          return true;
+        });
+        track(index, nodes);
+        tr.replaceWith(from.pos, end, nodes);
+        break;
+      }
+      case 'delete': {
+        deleteBlock(tr, need(index, tr, o.target, 'target'));
+        break;
+      }
+      case 'move': {
+        const target = need(index, tr, o.target, 'target');
+        const at = need(index, tr, o.at, 'at');
+        if (!position) throw new OpsError(index, '`position` must be "before", "after" or "firstChild".', 'Say where the block goes relative to `at`.');
+        if (at.pos >= target.pos && at.pos < target.pos + target.node.nodeSize) {
+          throw new OpsError(index, 'A block cannot move next to itself or into its own children.', 'Pick an `at` block outside the one you move.');
+        }
+        const dest = slot(at, position);
+        const node = target.node;
+        deleteBlock(tr, target);
+        insertNodes(tr, tr.mapping.map(dest.pos), dest.wrap, [node]);
+        break;
+      }
+      default:
+        throw new OpsError(index, `Unknown op ${JSON.stringify(o.op)}.`, 'Use add, update, replaceRange, delete or move.');
+    }
+  }
+  // A transform that left the schema (a rare structural clash) is refused, not stored.
+  try {
+    tr.doc.check();
+  } catch (err) {
+    throw new OpsError(ops.length - 1, `The edit would break the document structure: ${(err as Error).message}`, 'Read the document again and retry with simpler ops.');
+  }
+  return { doc: tr.doc, created };
+}
