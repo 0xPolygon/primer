@@ -58,14 +58,14 @@ export const liveToolHandlers = (deps: {
 });
 
 const blockInput = z.union([z.string(), z.object({ html: z.string() }), z.object({ json: z.record(z.string(), z.unknown()) })]);
-const position = z.enum(['before', 'after', 'firstChild']);
-const edge = z.enum(['start', 'end']);
+// One `add` shape (a discriminated union takes each op once): `at` with
+// before|after|firstChild, or no `at` with start|end. ops.ts checks the pair.
+const position = z.enum(['before', 'after', 'firstChild', 'start', 'end']);
 
 const opsSchema = z
   .array(
     z.discriminatedUnion('op', [
-      z.object({ op: z.literal('add'), at: z.string(), position, blocks: z.array(blockInput) }),
-      z.object({ op: z.literal('add'), position: edge, blocks: z.array(blockInput) }),
+      z.object({ op: z.literal('add'), at: z.string().optional(), position, blocks: z.array(blockInput) }),
       z.object({ op: z.literal('update'), target: z.string(), block: blockInput }),
       z.object({ op: z.literal('replaceRange'), from: z.string(), to: z.string(), blocks: z.array(blockInput) }),
       z.object({ op: z.literal('delete'), target: z.string() }),
