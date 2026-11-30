@@ -9,7 +9,7 @@
 //     PRIMER_INTERNAL_SECRET; set YHUB_PORT when it is not 4400
 //   - Google Chrome installed (launched through playwright-core)
 // The test starts the Primer API (AUTH_MODE=mock) and the web dev server
-// itself, on API_PORT (default 3000) and WEB_PORT (default 5174). Browsers reach y/hub the production way: same
+// itself, on PRIMER_API_PORT (default 3000) and PRIMER_WEB_PORT (default 5174). Browsers reach y/hub the production way: same
 // origin under /hub/ (the Vite proxy), with their session cookie, which
 // y/hub's auth plugin checks with Primer.
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -21,8 +21,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const YHUB_URL = process.env.YHUB_URL ?? 'http://localhost:4400';
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://primer:primer_local_dev@localhost:5432/primer';
-const API_PORT = process.env.API_PORT ?? '3000';
-const WEB_PORT = process.env.WEB_PORT ?? '5174';
+// Ports default to 3000 / 5174; override when another dev stack holds them.
+const API_PORT = process.env.PRIMER_API_PORT ?? '3000';
+const WEB_PORT = process.env.PRIMER_WEB_PORT ?? '5174';
 const WEB = `http://localhost:${WEB_PORT}`;
 const API = `http://localhost:${API_PORT}`;
 const repo = resolve(import.meta.dirname, '../../..');
@@ -59,7 +60,7 @@ beforeAll(async () => {
     STORAGE_ROOT: mkdtempSync(join(tmpdir(), 'primer-e2e-')),
     LOG_LEVEL: 'warn',
   });
-  start('pnpm', ['exec', 'vite', '--port', WEB_PORT, '--strictPort'], join(repo, 'apps/web'), { API_PORT });
+  start('pnpm', ['exec', 'vite', '--port', WEB_PORT, '--strictPort'], join(repo, 'apps/web'), { PRIMER_API_PORT: API_PORT });
   await Promise.all([waitFor(`${API}/api/health`), waitFor(`${WEB}/`)]);
   browser = await chromium.launch({ channel: 'chrome', headless: true });
 });

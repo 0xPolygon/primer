@@ -27,6 +27,10 @@ CREATE TABLE "widgets" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+ALTER TABLE "documents" ADD COLUMN "format" text;--> statement-breakpoint
+ALTER TABLE "versions" ADD COLUMN "live_export" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+-- Until now a live document gained later versions only as frozen exports.
+UPDATE "versions" SET "live_export" = true FROM "documents" WHERE "versions"."document_id" = "documents"."id" AND "documents"."mode" = 'live' AND "versions"."version_number" > 1;--> statement-breakpoint
 ALTER TABLE "doc_records" ADD CONSTRAINT "doc_records_document_id_documents_id_fk" FOREIGN KEY ("document_id") REFERENCES "public"."documents"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "doc_records" ADD CONSTRAINT "doc_records_updated_by_users_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "widgets" ADD CONSTRAINT "widgets_document_id_documents_id_fk" FOREIGN KEY ("document_id") REFERENCES "public"."documents"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

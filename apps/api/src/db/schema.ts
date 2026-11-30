@@ -235,6 +235,33 @@ export const documentCollaborators = pgTable(
   }),
 );
 
+/**
+ * Which live documents each credential has opened a socket on, so logout and
+ * token revocation can have y/hub recheck exactly those documents (y/hub
+ * rechecks per document, not per user). Written when y/hub asks Primer about
+ * a socket; a row only ever causes one extra recheck, so it is never pruned
+ * except by cascade. `credential_hash` is the bearer token's sha-256, or ''
+ * for cookie and proxy sessions.
+ */
+export const liveConnections = pgTable(
+  'live_connections',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    credentialHash: text('credential_hash').notNull().default(''),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.userId, t.documentId, t.credentialHash] }),
+    byCredential: index('live_connections_credential_idx').on(t.credentialHash),
+    byDocument: index('live_connections_document_idx').on(t.documentId),
+  }),
+);
+
 export const sessions = pgTable(
   'sessions',
   {

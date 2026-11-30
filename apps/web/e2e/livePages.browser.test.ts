@@ -6,10 +6,10 @@
 //   - Postgres, migrated, at DATABASE_URL (default: docker-compose.yml's primer db)
 //   - y/hub with Redis (docker compose), at YHUB_PORT (default 4400) on
 //     localhost, asking this test's API for permissions:
-//     PRIMER_INTERNAL_URL=http://host.docker.internal:$API_PORT
+//     PRIMER_INTERNAL_URL=http://host.docker.internal:$PRIMER_API_PORT
 //   - Google Chrome installed (launched through playwright-core)
 // The test starts the Primer API (AUTH_MODE=mock) and the web dev server
-// itself, on API_PORT (default 3000) and WEB_PORT (default 5174).
+// itself, on PRIMER_API_PORT (default 3000) and PRIMER_WEB_PORT (default 5174).
 // Browsers reach y/hub through the dev server's /hub/ proxy, as in
 // production.
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -21,8 +21,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://primer:primer_local_dev@localhost:5432/primer';
 const YHUB_PORT = process.env.YHUB_PORT ?? '4400';
-const API_PORT = process.env.API_PORT ?? '3000';
-const WEB_PORT = process.env.WEB_PORT ?? '5174';
+const API_PORT = process.env.PRIMER_API_PORT ?? '3000';
+const WEB_PORT = process.env.PRIMER_WEB_PORT ?? '5174';
 const API = `http://localhost:${API_PORT}`;
 const WEB = `http://localhost:${WEB_PORT}`;
 const repo = resolve(import.meta.dirname, '../../..');
@@ -60,7 +60,7 @@ beforeAll(async () => {
     PRIMER_INTERNAL_SECRET: process.env.PRIMER_INTERNAL_SECRET ?? 'primer_local_internal_secret',
   });
   start('pnpm', ['exec', 'vite', '--port', WEB_PORT, '--strictPort'], join(repo, 'apps/web'), {
-    API_PORT,
+    PRIMER_API_PORT: API_PORT,
     YHUB_PORT,
   });
   await Promise.all([waitFor(`${API}/api/health`), waitFor(`${WEB}/`)]);

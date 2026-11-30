@@ -5,7 +5,7 @@ import { addTab, deleteTab, MAIN_TAB, readTabs, renameTab, type Tab } from '@pri
 import { liveDocAccess, type LiveFailure } from './access.ts';
 import { docToPm } from './editor.ts';
 import type { HubAttribution } from './hub-client.ts';
-import { rollbackRun } from './hub-client.ts';
+import { HubUnavailableError, rollbackRun } from './hub-client.ts';
 import { LiveLimitError } from './limits.ts';
 import { applyOps, MAX_OPS, OpsError, type LiveOp } from './ops.ts';
 import { readBlocksDTO, type LiveBlockDTO, type ReadFormat } from './read.ts';
@@ -30,6 +30,7 @@ export function attributionFor(user: Caller, runId: string): HubAttribution {
 export function failure(err: unknown): Failure {
   if (err instanceof LiveLimitError) return { ok: false, code: 'rate_limited', message: err.message };
   if (err instanceof TabNotFoundError) return { ok: false, code: 'bad_request', message: err.message, fix: 'Read the document with primer_get_live_doc: its tabs list the ids you can use.' };
+  if (err instanceof HubUnavailableError) return { ok: false, code: 'rate_limited', message: 'The live document service did not answer.', fix: 'Read the document again before retrying: an edit sent just now may already be applied.' };
   if (err instanceof OpsError) return { ok: false, code: 'bad_request', message: `op ${err.index}: ${err.message}`, fix: err.fix };
   throw err;
 }
@@ -169,6 +170,10 @@ export async function undoLiveRun(documentId: string, user: Caller, runId: strin
   const access = await liveDocAccess(documentId, user, true);
   if (!access.ok) return access;
   if (!/^[0-9a-f-]{36}$/i.test(runId)) return { ok: false, code: 'bad_request', message: 'runId is the id primer_apply_ops returned' };
-  await rollbackRun(documentId, runId);
+  try {
+    await rollbackRun(documentId, runId);
+  } catch (err) {
+    return failure(err);
+  }
   return { ok: true, value: { documentId, runId } };
 }

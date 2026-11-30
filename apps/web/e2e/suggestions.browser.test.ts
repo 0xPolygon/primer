@@ -6,10 +6,10 @@
 // Needs, running before this starts:
 //   - Postgres, migrated, at DATABASE_URL
 //   - y/hub (Redis, Postgres) with Primer's auth plugin at YHUB_URL, asking the
-//     API on API_PORT: PRIMER_INTERNAL_URL=http://host.docker.internal:<API_PORT>
+//     API on PRIMER_API_PORT: PRIMER_INTERNAL_URL=http://host.docker.internal:<PRIMER_API_PORT>
 //   - Google Chrome installed (launched through playwright-core)
-// The test starts the API (AUTH_MODE=mock) on API_PORT and the web dev server
-// on WEB_PORT itself.
+// The test starts the API (AUTH_MODE=mock) on PRIMER_API_PORT and the web dev server
+// on PRIMER_WEB_PORT itself.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,8 +21,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const YHUB_URL = process.env.YHUB_URL ?? 'http://localhost:4400';
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://primer:primer_local_dev@localhost:5432/primer';
 const INTERNAL_SECRET = process.env.PRIMER_INTERNAL_SECRET ?? 'primer_local_internal_secret';
-const API_PORT = process.env.API_PORT ?? '3000';
-const WEB_PORT = process.env.WEB_PORT ?? '5174';
+const API_PORT = process.env.PRIMER_API_PORT ?? '3000';
+const WEB_PORT = process.env.PRIMER_WEB_PORT ?? '5174';
 const WEB = `http://localhost:${WEB_PORT}`;
 const API = `http://localhost:${API_PORT}`;
 const repo = resolve(import.meta.dirname, '../../..');
@@ -63,7 +63,7 @@ beforeAll(async () => {
     LOG_LEVEL: 'warn',
   });
   start('pnpm', ['exec', 'vite', '--port', WEB_PORT, '--strictPort'], join(repo, 'apps/web'), {
-    API_PORT,
+    PRIMER_API_PORT: API_PORT,
     YHUB_PORT: new URL(YHUB_URL).port,
   });
   await Promise.all([waitFor(`${API}/api/health`), waitFor(`${WEB}/`)]);

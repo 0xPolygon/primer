@@ -16,6 +16,7 @@ import { generateShareToken } from '../external/tokens.ts';
 import { deleteSessionsForRecipient, deleteSessionsForShare } from '../external/session.ts';
 import { FreezeError, freezeLiveDocument } from '../live/freeze.ts';
 import { LiveLimitError } from '../live/limits.ts';
+import { HubUnavailableError } from '../live/hub-client.ts';
 
 const DEFAULT_EXPIRY_DAYS = 90;
 const MAX_EXPIRY_DAYS = 365;
@@ -265,6 +266,7 @@ export function registerExternalShareAdminRoutes(
       frozen = await freezeLiveDocument(deps.storage, docId, c.get('user'));
     } catch (err) {
       if (err instanceof LiveLimitError) return c.json({ error: 'rate_limited', message: err.message }, 429);
+      if (err instanceof HubUnavailableError) return c.json({ error: 'unavailable', message: 'The live document service is unavailable. Try again shortly.' }, 503);
       if (err instanceof FreezeError) return c.json({ error: 'cannot_freeze', message: err.message }, 400);
       throw err;
     }

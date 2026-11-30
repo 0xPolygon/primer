@@ -1,6 +1,6 @@
 {
-  "id": "9bb6fd21-df77-45b5-8c8f-f22faddddcbb",
-  "prevId": "056180f4-3dc7-49c2-9bb7-18d6f3b094c9",
+  "id": "f97bf963-7eab-4341-8b98-aa992de37b42",
+  "prevId": "5d324a1b-54ee-4816-a991-47053f2cd774",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1627,6 +1627,112 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.live_connections": {
+      "name": "live_connections",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credential_hash": {
+          "name": "credential_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "live_connections_credential_idx": {
+          "name": "live_connections_credential_idx",
+          "columns": [
+            {
+              "expression": "credential_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "live_connections_document_idx": {
+          "name": "live_connections_document_idx",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "live_connections_user_id_users_id_fk": {
+          "name": "live_connections_user_id_users_id_fk",
+          "tableFrom": "live_connections",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "live_connections_document_id_documents_id_fk": {
+          "name": "live_connections_document_id_documents_id_fk",
+          "tableFrom": "live_connections",
+          "tableTo": "documents",
+          "columnsFrom": [
+            "document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "live_connections_user_id_document_id_credential_hash_pk": {
+          "name": "live_connections_user_id_document_id_credential_hash_pk",
+          "columns": [
+            "user_id",
+            "document_id",
+            "credential_hash"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
