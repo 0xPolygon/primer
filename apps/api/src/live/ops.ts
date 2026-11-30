@@ -225,6 +225,9 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
     switch (o.op) {
       case 'add': {
         if (o.position === 'start' || o.position === 'end') {
+          if ((o as { at?: unknown }).at !== undefined) {
+            throw new OpsError(index, `\`at\` goes with before, after or firstChild, not "${o.position}".`, 'Leave out `at` to add at the start or end of the document, or pick a position relative to `at`.');
+          }
           const nodes = await inputsToNodes(index, o.blocks);
           track(index, nodes);
           const group = tr.doc.firstChild!;

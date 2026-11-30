@@ -58,14 +58,20 @@ export const liveToolHandlers = (deps: {
 });
 
 const blockInput = z.union([z.string(), z.object({ html: z.string() }), z.object({ json: z.record(z.string(), z.unknown()) })]);
-// One `add` shape (a discriminated union takes each op once): `at` with
-// before|after|firstChild, or no `at` with start|end. ops.ts checks the pair.
 const position = z.enum(['before', 'after', 'firstChild', 'start', 'end']);
+// One `add` shape: zod's discriminatedUnion refuses two members with the same
+// `op`. `at` goes with before|after|firstChild, and never with start|end.
+const addOp = z
+  .object({ op: z.literal('add'), at: z.string().optional(), position, blocks: z.array(blockInput) })
+  .refine((o) => (o.position === 'start' || o.position === 'end') === (o.at === undefined), {
+    message: '`at` is required with before, after or firstChild, and must be left out with start or end.',
+    path: ['at'],
+  });
 
 const opsSchema = z
   .array(
     z.discriminatedUnion('op', [
-      z.object({ op: z.literal('add'), at: z.string().optional(), position, blocks: z.array(blockInput) }),
+      addOp,
       z.object({ op: z.literal('update'), target: z.string(), block: blockInput }),
       z.object({ op: z.literal('replaceRange'), from: z.string(), to: z.string(), blocks: z.array(blockInput) }),
       z.object({ op: z.literal('delete'), target: z.string() }),
@@ -87,7 +93,7 @@ export const LIVE_TOOL_CONFIGS = {
   },
   primer_apply_ops: {
     description:
-      'Edit a live document by block, all or nothing. Your edit merges with what people are typing at the same time, so there is no version to pass. Ops: add { at, position: before|after|firstChild, blocks } or add { position: start|end, blocks } (the start or end of the document; the way to write into an empty document), update { target, block }, replaceRange { from, to, blocks } (sibling blocks, from first), delete { target }. Targets are block ids from primer_get_live_doc. A block is Markdown (several paragraphs or list items make several blocks), { html: "<one element>" }, or { json: BlockNote partial block }. A bad op refuses the whole batch with the op index and a fix. Over the size or concurrency limit the call is refused with rate_limited: retry later. Pass tab (a tab id from primer_get_live_doc) to edit a tab other than the first. Beyond Markdown paragraphs, headings, lists, quotes and tables, { json } blocks can be: callout { props: { kind: info|warning|success|note }, content }, toggleListItem { content, children }, columnList { children: [column { children }, column { children }] } (two to six columns), codeBlock { props: { language }, content }, mathBlock { content: LaTeX }, diagram { content: Mermaid source }, image { props: { url, caption } }, pdf { props: { url, name } } and embed { props: { url } } (an allowlisted https link: YouTube, Vimeo, Loom or Figma, else shown as a link). Returns { documentId, tab, runId, changed, created } where created lists the new block ids and runId names this edit for primer_undo_run.',
+      'Edit a live document by block, all or nothing. Your edit merges with what people are typing at the same time, so there is no version to pass. Ops: add { at, position: before|after|firstChild, blocks } or add { position: start|end, blocks } with no `at` (the start or end of the document; the way to write into an empty document), update { target, block }, replaceRange { from, to, blocks } (sibling blocks, from first), delete { target }. Targets are block ids from primer_get_live_doc. A block is Markdown (several paragraphs or list items make several blocks), { html: "<one element>" }, or { json: BlockNote partial block }. A bad op refuses the whole batch with the op index and a fix. Over the size or concurrency limit the call is refused with rate_limited: retry later. Pass tab (a tab id from primer_get_live_doc) to edit a tab other than the first. Beyond Markdown paragraphs, headings, lists, quotes and tables, { json } blocks can be: callout { props: { kind: info|warning|success|note }, content }, toggleListItem { content, children }, columnList { children: [column { children }, column { children }] } (two to six columns), codeBlock { props: { language }, content }, mathBlock { content: LaTeX }, diagram { content: Mermaid source }, image { props: { url, caption } }, pdf { props: { url, name } } and embed { props: { url } } (an allowlisted https link: YouTube, Vimeo, Loom or Figma, else shown as a link). Returns { documentId, tab, runId, changed, created } where created lists the new block ids and runId names this edit for primer_undo_run.',
     inputSchema: {
       documentId: z.string(),
       tab: z.string().optional(),

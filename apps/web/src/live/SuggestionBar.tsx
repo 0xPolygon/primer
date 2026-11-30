@@ -74,6 +74,9 @@ export function SuggestionBar({
       {canAccept && (
         <div className="flex items-center gap-2">
           <button
+            // One suggestion or all of them are different controls: a click
+            // that starts on one never lands on the other.
+            key={at ? 'reject-one' : 'reject-all'}
             type="button"
             onClick={reject}
             className="h-7 rounded border border-neutral-400 px-3 font-medium text-neutral-800 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-200 dark:hover:bg-neutral-800"
@@ -81,6 +84,7 @@ export function SuggestionBar({
             {at ? 'Reject' : 'Reject all'}
           </button>
           <button
+            key={at ? 'accept-one' : 'accept-all'}
             type="button"
             onClick={accept}
             className="h-7 rounded bg-neutral-900 px-3 font-medium text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200"
