@@ -465,7 +465,7 @@ function PageTextEditor({ doc, pid, base, rect, readOnly, canComment, select, on
             }}
             placeholder="Add a comment"
             aria-label="Comment"
-            className="min-w-0 flex-1 rounded border border-neutral-400 bg-white px-2 py-0.5 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"
+            className="h-7 min-w-0 flex-1 rounded border border-neutral-400 bg-white px-2 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"
           />
           <button
             type="button"
@@ -631,10 +631,13 @@ function ThreadItem(props: {
 }) {
   const { thread, orphaned } = props;
   const [reply, setReply] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const run = (action: Promise<void>, after?: () => void) =>
+    action.then(() => (setError(null), after?.())).catch((e: Error) => setError(`${e.message} Try again.`));
   const quote = thread.anchor.quote.length > 60 ? `${thread.anchor.quote.slice(0, 60)}…` : thread.anchor.quote;
   return (
     <div data-thread-id={thread.id} data-orphaned={orphaned || undefined} className="rounded border border-neutral-300 p-2 dark:border-neutral-700">
-      <button type="button" onClick={props.onShow} className="block w-full text-left text-xs text-neutral-700 hover:underline dark:text-neutral-300">
+      <button type="button" onClick={props.onShow} className="block min-h-6 w-full text-left text-xs text-neutral-700 hover:underline dark:text-neutral-300">
         “{quote}”
       </button>
       {orphaned && thread.resolvedAt === null && (
@@ -653,23 +656,28 @@ function ThreadItem(props: {
             value={reply}
             onChange={(e) => setReply(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && reply.trim()) void props.onReply(reply.trim()).then(() => setReply(''));
+              if (e.key === 'Enter' && reply.trim()) void run(props.onReply(reply.trim()), () => setReply(''));
             }}
             placeholder="Reply"
             aria-label="Reply"
-            className="min-w-0 flex-1 rounded border border-neutral-400 bg-white px-2 py-0.5 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"
+            className="h-7 min-w-0 flex-1 rounded border border-neutral-400 bg-white px-2 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"
           />
         )}
         {props.mayResolve && (
           <button
             type="button"
-            onClick={() => void props.onResolve()}
-            className="rounded px-2 py-0.5 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            onClick={() => void run(props.onResolve())}
+            className="h-7 rounded px-2 text-xs font-medium text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
           >
             {thread.resolvedAt === null ? 'Resolve' : 'Reopen'}
           </button>
         )}
       </div>
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
