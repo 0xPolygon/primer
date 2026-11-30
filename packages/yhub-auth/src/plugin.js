@@ -89,7 +89,10 @@ export function createPrimerAuth({ primerUrl, secret, org, identityHeader, timeo
         const cookie = present(req.getHeader('cookie'));
         const authorization = present(req.getHeader('authorization'));
         const identity = identityName ? present(req.getHeader(identityName)) : undefined;
-        const customAttributions = present(req.getQuery('customAttributions') ?? '');
+        // On a socket, `customAttributions` labels every edit it sends; on the
+        // history reads it only asks for those labels in the answer.
+        const isSocket = req.getUrl().startsWith('/api/ws/');
+        const customAttributions = isSocket ? present(req.getQuery('customAttributions') ?? '') : undefined;
 
         if (internal !== undefined) {
           if (!isInternal(internal)) throw apiError(401, 'invalid internal credential');
