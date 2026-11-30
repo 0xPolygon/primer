@@ -220,3 +220,20 @@ describe('GET /api/users (typeahead)', () => {
     });
   });
 });
+
+describe('GET /api/users/names', () => {
+  it('names people and agents the way Primer shows actors, and leaves out unknown ids', async () => {
+    await withApp(async (app) => {
+      await db
+        .insert(users)
+        .values([
+          { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
+          { id: 'agent-x', email: 'x@agents.p.t', displayName: 'Drafter', kind: 'agent', viaUserId: 'mock-user-2' },
+        ])
+        .onConflictDoNothing();
+      const res = await app.request('/api/users/names?ids=mock-user-2,agent-x,nobody');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ names: { 'mock-user-2': 'User Two', 'agent-x': 'Drafter (via User Two)' } });
+    });
+  });
+});
