@@ -25,7 +25,7 @@ export function attributionFor(user: Caller, runId: string): HubAttribution {
   return { source: 'ai', actorId: user.id, runId };
 }
 
-function failure(err: unknown): Failure {
+export function failure(err: unknown): Failure {
   if (err instanceof LiveLimitError) return { ok: false, code: 'rate_limited', message: err.message };
   if (err instanceof OpsError) return { ok: false, code: 'bad_request', message: `op ${err.index}: ${err.message}`, fix: err.fix };
   throw err;
