@@ -1,8 +1,12 @@
 import * as Y from '@y/y';
 import { WebsocketProvider } from '@y/websocket';
+import { MAIN_TAB, tabFragmentName } from '@primer/blocks';
 
 /** What `GET /api/documents/:id/live` returns. */
 export type LiveInfo = { wsUrl: string; room: string; historyUrl: string };
+
+/** The Y.XmlFragment of the first tab's blocks (BlockNote's default); other tabs: `tabFragmentName`. */
+export const LIVE_FRAGMENT = tabFragmentName(MAIN_TAB);
 
 export type LiveConnection = {
   doc: Y.Doc;

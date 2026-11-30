@@ -9,8 +9,8 @@ import { docTabs, withLiveDoc } from './transform.ts';
 // A live document's text is indexed up to this many characters.
 const MAX_INDEXED_CHARS = 1_000_000;
 
-/** Stores the document's text (all its tabs) as its search body (a no-op when unchanged). */
-export async function indexLiveText(documentId: string, tabs: { title: string; pm: PmNode }[]): Promise<void> {
+/** Stores the document's text (one tab's blocks, or all its tabs) as its search body (a no-op when unchanged). */
+export async function indexLiveText(documentId: string, tabs: PmNode | { title: string; pm: PmNode }[]): Promise<void> {
   const body = exportText(tabs).slice(0, MAX_INDEXED_CHARS);
   await db
     .insert(documentSearchText)

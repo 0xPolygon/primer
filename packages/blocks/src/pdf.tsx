@@ -5,7 +5,12 @@ import { createReactBlockSpec } from '@blocknote/react';
 import { BLOCK_TEXT_EN } from './text.ts';
 import { httpUrl } from './url.ts';
 
-/** A PDF by link: shown in the browser's own viewer, with an open link as the fallback. Exports carry just the link. */
+/**
+ * A PDF by link, shown as a card that opens it in a new tab. It is never
+ * framed: the link is client-writable, and an `<object>` renders whatever
+ * content type the linked server answers with (the `type` attribute is only a
+ * hint), which would run any page in the document. Exports carry just the link.
+ */
 export const pdfBlock = createReactBlockSpec(
   { type: 'pdf', propSchema: { url: { default: '' }, name: { default: '' } }, content: 'none' },
   {
@@ -53,19 +58,18 @@ function PdfView({ block, editor }: ViewProps) {
   }
   return (
     <div className="primer-pdf" contentEditable={false}>
-      <object className="primer-pdf-frame" data={url} type="application/pdf" aria-label={block.props.name || text.pdfOpen}>
-        <p>{text.pdfFallback}</p>
-      </object>
-      <div className="primer-pdf-bar">
-        <a href={url} target="_blank" rel="noopener noreferrer">
-          {block.props.name || text.pdfOpen}
-        </a>
-        {editor.isEditable && (
-          <button type="button" className="primer-embed-change" onClick={() => set('')}>
-            {text.pdfChange}
-          </button>
-        )}
-      </div>
+      <a className="primer-pdf-card" href={url} target="_blank" rel="noopener noreferrer">
+        <span className="primer-pdf-badge" aria-hidden="true">
+          PDF
+        </span>
+        <span className="primer-pdf-name">{block.props.name || url}</span>
+        <span className="primer-pdf-open">{text.pdfOpen}</span>
+      </a>
+      {editor.isEditable && (
+        <button type="button" className="primer-embed-change" onClick={() => set('')}>
+          {text.pdfChange}
+        </button>
+      )}
     </div>
   );
 }

@@ -56,7 +56,39 @@ const LIBRARY = [
 
 beforeEach(() => hub.docs.clear());
 
+const COLUMNS = {
+  id: 'cols',
+  type: 'columnList',
+  children: [
+    { id: 'c1', type: 'column', children: [{ id: 'p1', type: 'paragraph', content: 'Left' }] },
+    { id: 'c2', type: 'column', children: [{ id: 'p2', type: 'paragraph', content: 'Right' }] },
+  ],
+};
+
 describe('block library and tabs', () => {
+  it('agent ops address layout blocks: add, move, delete, and a column list never keeps fewer than two columns', async () => {
+    const { id, ydoc } = await liveDoc();
+    const text = () => docToPm(ydoc).toString();
+    expect((await editLive(id, me, [{ op: 'add', position: 'end', blocks: [{ json: COLUMNS }] }])).ok).toBe(true);
+    // Into a column, before the list, and after it, by the layout blocks' ids.
+    expect((await editLive(id, me, [{ op: 'add', at: 'c1', position: 'firstChild', blocks: ['Top of left'] }])).ok).toBe(true);
+    expect((await editLive(id, me, [{ op: 'add', at: 'cols', position: 'before', blocks: ['Before list'] }])).ok).toBe(true);
+    expect((await editLive(id, me, [{ op: 'move', target: 'intro', at: 'cols', position: 'after' }])).ok).toBe(true);
+    expect(text()).toMatch(/Before list[\s\S]*columnList[\s\S]*Top of left[\s\S]*Left[\s\S]*Right[\s\S]*Intro/);
+    // Deleting a column's only blocks removes the column, and the list dissolves into the one left.
+    expect((await editLive(id, me, [{ op: 'delete', target: 'p2' }])).ok).toBe(true);
+    expect(text()).not.toContain('columnList');
+    expect(text()).toContain('Left');
+    expect(text()).not.toContain('Right');
+    // Deleting a whole layout block works too.
+    expect((await editLive(id, me, [{ op: 'add', position: 'end', blocks: [{ json: { ...COLUMNS, id: 'cols2', children: COLUMNS.children.map((c, i) => ({ ...c, id: `d${i}`, children: [{ id: `q${i}`, type: 'paragraph', content: `Q${i}` }] })) } }] }])).ok).toBe(true);
+    expect((await editLive(id, me, [{ op: 'delete', target: 'cols2' }])).ok).toBe(true);
+    expect(text()).not.toContain('Q0');
+    // update is for content blocks.
+    await editLive(id, me, [{ op: 'add', position: 'end', blocks: [{ json: { ...COLUMNS, id: 'cols3', children: COLUMNS.children.map((c, i) => ({ ...c, id: `e${i}`, children: [{ id: `r${i}`, type: 'paragraph', content: 'x' }] })) } }] }]);
+    expect(await editLive(id, me, [{ op: 'update', target: 'cols3', block: 'nope' }])).toMatchObject({ ok: false, code: 'bad_request' });
+  });
+
   it('an agent adds every block type, reads it back, and the Markdown export contains it', async () => {
     const { id, ydoc } = await liveDoc();
     const out = await editLive(id, me, [{ op: 'add', at: 'intro', position: 'after', blocks: LIBRARY.map((json) => ({ json })) }]);

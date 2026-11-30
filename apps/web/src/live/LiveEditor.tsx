@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BlockNoteView } from '@blocknote/ariakit';
 import { getDefaultReactSlashMenuItems, RenderInPortalElement, SuggestionMenuController, useCreateBlockNote, useExtension } from '@blocknote/react';
-import { filterSuggestionItems } from '@blocknote/core';
+import { combineByGroup, filterSuggestionItems } from '@blocknote/core';
 import { VersioningSidebar } from '@blocknote/react/versioning';
 import { YHubVersioningExtension, withCollaboration } from '@blocknote/core/y';
 import { CommentsExtension } from '@blocknote/core/comments';
@@ -178,7 +178,7 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
           <BlockNoteView editor={editor} theme={theme} editable={canWrite && panel !== 'history'} slashMenu={false}>
             <SuggestionMenuController
               triggerCharacter="/"
-              getItems={async (query) => filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...primerSlashItems(editor)], query)}
+              getItems={async (query) => filterSuggestionItems(combineByGroup(getDefaultReactSlashMenuItems(editor), primerSlashItems(editor)), query)}
             />
             {panelEl && panel !== 'none' && (
               <RenderInPortalElement target={panelEl}>

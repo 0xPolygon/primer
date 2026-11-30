@@ -13,7 +13,6 @@ export const BLOCK_TEXT_EN = {
   pdfPlaceholder: 'Paste a link to a PDF',
   pdfAdd: 'Add PDF',
   pdfChange: 'Change PDF',
-  pdfOpen: 'Open the PDF',
-  pdfFallback: 'This browser cannot show the PDF here.',
+  pdfOpen: 'Open PDF',
 };
 export type BlockText = typeof BLOCK_TEXT_EN;

@@ -28,7 +28,8 @@ describe('block library in the web editor', () => {
     expect(html).toContain('data-content-type="mathBlock"');
     expect(html).toContain('<table');
     expect(html).toContain('https://example.com/a.png');
-    expect(html).toContain('class="primer-pdf-frame"');
+    expect(html).toContain('class="primer-pdf-card"');
+    expect(html).not.toContain('<object');
     // An allowlisted embed is framed from its player URL only; any other site is a link, never a frame.
     expect(html).toContain('src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"');
     expect(html).not.toContain('src="https://evil.example');
