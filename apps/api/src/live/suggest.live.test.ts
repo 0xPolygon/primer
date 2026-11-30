@@ -43,7 +43,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await db.insert(users).values({ id: COMMENTER, email: 'mock-reviewer@polygon.technology', displayName: 'Mock Reviewer' }).onConflictDoNothing();
-  await db.insert(users).values({ id: AGENT, email: 'suggester@agents.polygon.technology', displayName: 'Suggesting agent' }).onConflictDoNothing();
+  await db.insert(users).values({ id: AGENT, email: 'suggester@agents.polygon.technology', displayName: 'Suggesting agent', kind: 'agent' }).onConflictDoNothing();
 });
 
 afterEach(() => {
@@ -119,7 +119,7 @@ describe('suggestions on y/hub', () => {
   it('an agent’s suggestion lands on the branch, attributed to the agent, and leaves main alone', async () => {
     const documentId = await createDoc();
 
-    const out = await suggestLive(documentId, { id: AGENT }, [{ op: 'update', target: 'p1', block: 'ship on monday' }]);
+    const out = await suggestLive(documentId, { id: AGENT, email: 'suggester@agents.polygon.technology', displayName: 'Suggesting agent', kind: 'agent', viaUserId: OWNER }, [{ op: 'update', target: 'p1', block: 'ship on monday' }]);
     expect(out).toMatchObject({ ok: true, value: { changed: true } });
 
     // Main is as the owner left it; the branch holds the proposal.
