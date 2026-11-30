@@ -8,6 +8,7 @@ import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
+import { parseDocumentMode } from '../lib/documentMode.ts';
 
 export function registerUploadRoute(
   app: Hono<{ Variables: AppVariables }>,
@@ -19,6 +20,11 @@ export function registerUploadRoute(
     const title = typeof form['title'] === 'string' ? form['title'] : '';
     const description =
       typeof form['description'] === 'string' ? form['description'] : undefined;
+
+    const mode = parseDocumentMode(form['mode']);
+    if (mode === null) {
+      return c.json({ error: 'validation_failed', message: "mode must be 'live' or 'immutable'." }, 400);
+    }
 
     let bytes: Uint8Array | undefined;
     let filename = '';
@@ -89,7 +95,12 @@ export function registerUploadRoute(
           title: validated.title,
           description: validated.description,
           uploaderId: c.get('user').id,
+          mode,
         });
+        // Live documents keep the upload as version 1, as immutable ones do.
+        // SEAM (chunk 2 integration): this is where a live document's content
+        // is imported into its y/hub room (server-side, via the server editor
+        // and `patchDoc`); no lane implements it yet.
         await tx.insert(versions).values({
           id: versionId,
           documentId,

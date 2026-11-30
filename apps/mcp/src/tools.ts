@@ -249,7 +249,8 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
         const title = String(args.title);
         const format = args.format as 'html' | 'markdown';
         const description = typeof args.description === 'string' ? args.description : undefined;
-        const result = await auth.client.createDocument({ title, content: content.value, format, description });
+        const mode = args.mode === 'live' || args.mode === 'immutable' ? args.mode : undefined;
+        const result = await auth.client.createDocument({ title, content: content.value, format, description, mode });
         return ok(result);
       } catch (e) {
         return errFromException(e);
@@ -474,6 +475,7 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
       content: z.string().optional(),
       contentPath: z.string().optional(),
       format: z.enum(['html', 'markdown']),
+      mode: z.enum(['live', 'immutable']).optional().describe("'live' (default): edited in the browser by several people at once. 'immutable': only gains uploaded versions. Fixed at creation."),
     },
   },
   primer_add_version: {

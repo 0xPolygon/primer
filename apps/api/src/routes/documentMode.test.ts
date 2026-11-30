@@ -1,0 +1,71 @@
+import { describe, it, expect } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { createApp } from '../app.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { db } from '../db/client.ts';
+import { documents } from '../db/schema.ts';
+import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer-api-types';
+import { CSRF_HEADERS } from '../test/harness.ts';
+
+function form(mode?: string): FormData {
+  const fd = new FormData();
+  fd.append('file', new Blob(['# Hello\n\nbody'], { type: 'text/markdown' }), 'a.md');
+  fd.append('title', 'Mode test');
+  if (mode !== undefined) fd.append('mode', mode);
+  return fd;
+}
+
+async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
+  const root = await mkdtemp(join(tmpdir(), 'primer-mode-test-'));
+  try {
+    return await fn(createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+describe('documents.mode', () => {
+  it('creating a document defaults to live', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });
+      expect(res.status).toBe(200);
+      const { documentId } = (await res.json()) as UploadResponse;
+      const detail = await app.request(`/api/documents/${documentId}`);
+      expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('live');
+    });
+  });
+
+  it('creating an immutable document keeps it immutable; an unknown mode is refused', async () => {
+    await withApp(async (app) => {
+      const ok = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('immutable') });
+      const { documentId } = (await ok.json()) as UploadResponse;
+      const detail = await app.request(`/api/documents/${documentId}`);
+      expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
+
+      const bad = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('draft') });
+      expect(bad.status).toBe(400);
+    });
+  });
+
+  it('an existing document (a row written without a mode) reads as immutable', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });
+      const { documentId } = (await res.json()) as UploadResponse;
+      // Rows that predate the column take the column default; mimic one.
+      await db.execute(sqlReset(documentId));
+      const [row] = await db.select({ mode: documents.mode }).from(documents).where(eq(documents.id, documentId));
+      expect(row.mode).toBe('immutable');
+      const detail = await app.request(`/api/documents/${documentId}`);
+      expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
+    });
+  });
+});
+
+import { sql } from 'drizzle-orm';
+function sqlReset(id: string) {
+  return sql`UPDATE documents SET mode = DEFAULT WHERE id = ${id}`;
+}
