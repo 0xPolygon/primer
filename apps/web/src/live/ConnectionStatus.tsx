@@ -8,7 +8,7 @@ type Status = 'connecting' | 'connected' | 'disconnected';
  * Whether edits reach the server, always shown in the document header:
  * "Live", "Reconnecting…" while the socket is down, "Offline" once it has been
  * down for ten seconds, "Unsaved changes" when the server hasn't acknowledged
- * changes for more than five seconds, and "No access" when the server closed
+ * changes for more than five seconds (both saying what to do), and "No access" when the server closed
  * the connection for good (access removed).
  */
 export function ConnectionStatus({ provider }: { provider: WebsocketProvider }) {
@@ -55,8 +55,8 @@ export function ConnectionStatus({ provider }: { provider: WebsocketProvider }) 
   const label = {
     ok: 'Live',
     reconnecting: 'Reconnecting…',
-    offline: 'Offline',
-    unsaved: 'Unsaved changes',
+    offline: 'Offline. Edits sync when you reconnect',
+    unsaved: 'Unsaved changes. Keep this tab open',
     forbidden: 'No access to this document',
   }[view.kind];
   return (
