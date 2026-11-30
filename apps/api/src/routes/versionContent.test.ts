@@ -21,6 +21,7 @@ async function upload(app: ReturnType<typeof createApp>): Promise<string> {
     'r.html'
   );
   fd.append('title', 'Sample');
+  fd.append('mode', 'immutable');
   const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
   const body = (await res.json()) as { versionId: string };
   return body.versionId;
@@ -110,6 +111,7 @@ async function uploadFixture(app: ReturnType<typeof createApp>) {
   const fd = new FormData();
   fd.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'r.html');
   fd.append('title', 'Fixture');
+  fd.append('mode', 'immutable');
   const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
   return (await res.json()) as { documentId: string; versionId: string };
 }

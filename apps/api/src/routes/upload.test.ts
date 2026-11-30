@@ -27,6 +27,7 @@ function buildFormData(html: string, title: string, description?: string): FormD
   const fd = new FormData();
   fd.append('file', new Blob([html], { type: 'text/html' }), 'report.html');
   fd.append('title', title);
+  fd.append('mode', 'immutable');
   if (description) fd.append('description', description);
   return fd;
 }

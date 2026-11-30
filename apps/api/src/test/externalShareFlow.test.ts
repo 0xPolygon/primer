@@ -32,6 +32,7 @@ describe('external sharing: full lifecycle over HTTP', () => {
       const fd = new FormData();
       fd.append('file', new Blob(['<html><body><h1>Deal Deck</h1></body></html>'], { type: 'text/html' }), 'd.html');
       fd.append('title', 'Deal Deck');
+      fd.append('mode', 'immutable');
       const up = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
       const { documentId, versionId } = (await up.json()) as { documentId: string; versionId: string };
 

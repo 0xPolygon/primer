@@ -55,6 +55,8 @@ beforeAll(async () => {
     STORAGE_ROOT: mkdtempSync(join(tmpdir(), 'primer-e2e-')),
     LOG_LEVEL: 'warn',
     YHUB_URL: `http://127.0.0.1:${YHUB_PORT}`,
+    // The live socket address it hands browsers: the dev server's /hub/ proxy.
+    AUTH_BASE_URL: WEB,
     PRIMER_INTERNAL_SECRET: process.env.PRIMER_INTERNAL_SECRET ?? 'primer_local_internal_secret',
   });
   start('pnpm', ['exec', 'vite', '--port', WEB_PORT, '--strictPort'], join(repo, 'apps/web'), {
@@ -78,6 +80,8 @@ const PAGE = `<!doctype html><html><head><title>Live page</title></head><body>
 
 async function open(docId: string): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ baseURL: WEB });
+  // y/hub admits a browser by its session cookie: the mock persona's here.
+  await context.addCookies([{ name: 'primer_mock_user', value: 'mock-user-1', url: WEB }]);
   const page = await context.newPage();
   await page.goto(`/d/${docId}`);
   await page.locator('[data-live-page] iframe').waitFor();
@@ -97,7 +101,7 @@ async function appendTo(page: Page, text: string): Promise<void> {
       return editor(page).count();
     }, { timeout: 15_000 })
     .toBe(1);
-  await editor(page).press('End');
+  // The editor opens with the caret at the end of the text.
   await editor(page).pressSequentially(text);
   await page.keyboard.press('Escape');
   await expect.poll(() => editor(page).count()).toBe(0);
