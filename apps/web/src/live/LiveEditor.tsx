@@ -19,6 +19,7 @@ import { CommentHighlights } from './commentHighlights.ts';
 import { PrimerThreadStore, type StoreViewer } from './PrimerThreadStore.ts';
 import { SuggestionBar } from './SuggestionBar.tsx';
 import {
+  branchDiffersOutside,
   createLiveConnection,
   createSuggestionConnection,
   fetchLiveInfo,
@@ -347,7 +348,13 @@ function EditorPane({ documentId, live, activeTab, suggestion, mode, versionId, 
 
   return (
     <>
-      {mode === 'review' && <SuggestionBar editor={editor} canAccept={canWrite} />}
+      {mode === 'review' && suggestion && (
+        <SuggestionBar
+          editor={editor}
+          canAccept={canWrite}
+          elsewhere={() => branchDiffersOutside(live.doc, suggestion.doc, tabFragmentName(activeTab))}
+        />
+      )}
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto py-4">
           <LiveEnvContext.Provider value={env}>

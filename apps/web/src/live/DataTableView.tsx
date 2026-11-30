@@ -43,6 +43,8 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
   const { doc, documentId, canWrite } = useLiveEnv();
   const { collection } = props.props;
   const [rows, setRows] = useState<RecordRow[]>([]);
+  // Columns read from the records count only once they have loaded.
+  const [loaded, setLoaded] = useState(false);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -54,12 +56,13 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
     if (!collection) return;
     const request = ++latest.current;
     fetchRecords(documentId, collection)
-      .then((out) => request === latest.current && (setRows(out.records), setMore(out.more), setError(null)))
+      .then((out) => request === latest.current && (setRows(out.records), setMore(out.more), setError(null), setLoaded(true)))
       .catch((e: Error) => request === latest.current && setError(e.message));
   }, [documentId, collection]);
 
   useEffect(() => {
     setRows([]);
+    setLoaded(false);
     load();
   }, [load]);
   useEffect(() => {
@@ -81,7 +84,8 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
   /** A new column (a table with none yet has nowhere to type otherwise). */
   const addColumn = () => {
     const label = newColumn.trim();
-    const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    // A record key is at most 64 characters (apps/api/src/records/store.ts); the label keeps the full name.
+    const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64).replace(/_+$/, '');
     if (!key || columns.some((c) => c.key === key)) return;
     props.update({ columns: JSON.stringify([...columns, { key, label }]) });
     setNewColumn('');
@@ -114,7 +118,7 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
         {canWrite && (
           <span className="primer-data-table-column">
             <input value={newColumn} onChange={(e) => setNewColumn(e.target.value)} placeholder="New column" aria-label="New column name" maxLength={100} />
-            <button type="button" disabled={newColumn.trim() === ''} onClick={addColumn}>
+            <button type="button" disabled={newColumn.trim() === '' || !loaded} onClick={addColumn}>
               Add column
             </button>
           </span>

@@ -190,3 +190,19 @@ export async function createSuggestionConnection(info: LiveInfo, main: LiveConne
     throw err;
   }
 }
+
+/**
+ * Whether the suggestion branch holds suggestions anywhere but the fragment
+ * `shown` (the open tab's text): another tab, the tab list, widget labels or
+ * any other root of the document. The branch first takes in what the
+ * document gained meanwhile (as when it opens), so only suggestions differ.
+ */
+export function branchDiffersOutside(main: Y.Doc, branch: Y.Doc, shown: string): boolean {
+  Y.applyUpdate(branch, Y.encodeStateAsUpdate(main, Y.encodeStateVector(branch)), REBASE_ORIGIN);
+  const names = new Set([...main.share.keys(), ...branch.share.keys()]);
+  names.delete(shown);
+  for (const name of names) {
+    if (JSON.stringify(main.get(name).toJSON()) !== JSON.stringify(branch.get(name).toJSON())) return true;
+  }
+  return false;
+}

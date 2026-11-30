@@ -153,6 +153,10 @@ describe('suggestions', () => {
       await commenter.page.getByText('Opening suggestions…').waitFor({ state: 'detached', timeout: 20_000 });
       await selectWord(commenter.page, 'friday');
       await commenter.page.keyboard.type('monday');
+      // A whole new block, suggested too.
+      await commenter.page.keyboard.press('End');
+      await commenter.page.keyboard.press('Enter');
+      await commenter.page.keyboard.type('then tuesday');
       // Their typing never reaches the document itself.
       await commenter.page.waitForTimeout(1_000);
       expect(await mainText(documentId)).toBe('ship on friday');
@@ -165,7 +169,7 @@ describe('suggestions', () => {
 
       await owner.page.getByRole('button', { name: decision === 'accept' ? 'Accept all' : 'Reject all' }).click();
       if (decision === 'accept') {
-        await expect.poll(() => mainText(documentId), { timeout: 20_000 }).toBe('ship on monday');
+        await expect.poll(() => mainText(documentId), { timeout: 20_000 }).toBe('ship on monday then tuesday');
       } else {
         // Give a (wrong) write time to land before asserting nothing changed.
         await owner.page.waitForTimeout(2_000);
