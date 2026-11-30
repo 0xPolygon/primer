@@ -523,3 +523,53 @@ export const externalViews = pgTable(
     byRecipient: index('external_views_recipient_idx').on(t.recipientId),
   }),
 );
+
+// Shared records of a live document: rows that data-table blocks and widgets
+// bind to by collection. They live here, outside the Y.Doc, and are written
+// through the API and MCP tools only.
+export const docRecords = pgTable(
+  'doc_records',
+  {
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    recordId: text('record_id').notNull(),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    version: integer('version').notNull().default(1),
+    updatedBy: text('updated_by')
+      .notNull()
+      .references(() => users.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.documentId, t.collection, t.recordId] })],
+);
+
+// Agent-drawn SVG widgets. The draft is the work in progress; the last good
+// publish stays live until a new draft publishes. The widget's block lives in
+// the live document and holds this row's id and the publish hash.
+export const widgets = pgTable(
+  'widgets',
+  {
+    id: uuid('id').primaryKey(),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    blockId: text('block_id').notNull(),
+    draftSource: text('draft_source'),
+    draftRows: jsonb('draft_rows'),
+    draftCollection: text('draft_collection'),
+    draftErrors: jsonb('draft_errors'),
+    publishedSource: text('published_source'),
+    publishedSvgLight: text('published_svg_light'),
+    publishedSvgDark: text('published_svg_dark'),
+    publishedHash: text('published_hash'),
+    rows: jsonb('rows'),
+    collection: text('collection'),
+    updatedBy: text('updated_by')
+      .notNull()
+      .references(() => users.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('widgets_document_id_idx').on(t.documentId)],
+);

@@ -7,3 +7,7 @@ export { embedSrc, httpUrl } from './url.ts';
 export { BLOCK_TEXT_EN, type BlockText } from './text.ts';
 export { MAIN_TAB, MAX_TABS, addTab, deleteTab, isTabId, readTabs, renameTab, tabFragmentName, tabsArray, type Tab } from './tabs.ts';
 export { primerSlashItems } from './slashItems.ts';
+export { widgetBlock } from './widget.tsx';
+export { dataTableBlock } from './dataTable.tsx';
+export { PrimerBlocksContext, type DataTableBlockProps, type PrimerBlockServices, type WidgetBlockProps } from './services.ts';
+export { isWidgetAttributeValue } from './widgetSvg.ts';

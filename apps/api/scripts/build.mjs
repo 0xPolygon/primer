@@ -61,6 +61,13 @@ await build({
   outfile: resolve(apiRoot, 'dist/jobs/purge-cli.js'),
 });
 
+// The widget raster script runs as a child process of its own (widgets/raster.ts).
+await mkdir(resolve(apiRoot, 'dist/widgets'), { recursive: true });
+await copyFile(
+  resolve(apiRoot, 'src/widgets/raster-child.mjs'),
+  resolve(apiRoot, 'dist/widgets/raster-child.mjs'),
+);
+
 // Copy static assets that the runtime reads directly from disk.
 // The companion script and the vendored Mermaid bundle are served byte-for-byte
 // by their respective routes — esbuild won't bundle them because nothing imports

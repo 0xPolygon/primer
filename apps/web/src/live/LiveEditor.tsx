@@ -7,7 +7,7 @@ import { VersioningSidebar } from '@blocknote/react/versioning';
 import { SuggestionsExtension, YHubVersioningExtension, withCollaboration } from '@blocknote/core/y';
 import { CommentsExtension } from '@blocknote/core/comments';
 import type { VersioningController } from '@blocknote/core/extensions';
-import { MAIN_TAB, primerSchema, primerSlashItems, tabFragmentName } from '@primer/blocks';
+import { MAIN_TAB, PrimerBlocksContext, primerSchema, primerSlashItems, tabFragmentName, type PrimerBlockServices } from '@primer/blocks';
 import '@blocknote/core/fonts/inter.css';
 import '@blocknote/ariakit/style.css';
 import '@primer/blocks/blocks.css';
@@ -25,6 +25,9 @@ import {
   type LiveConnection,
   type SuggestionConnection,
 } from './liveConnection.ts';
+import { DataTableView } from './DataTableView.tsx';
+import { WidgetView } from './WidgetView.tsx';
+import { LiveEnvContext } from './liveEnv.ts';
 
 export type LiveEditorProps = {
   documentId: string;
@@ -45,6 +48,9 @@ type Panel = 'none' | 'comments' | 'history';
  * proposals marked up in the text, for editors to accept or reject.
  */
 type Mode = 'edit' | 'suggest' | 'review';
+
+/** The live blocks the editor draws itself (the schema holds only their placeholders). */
+const BLOCK_SERVICES: PrimerBlockServices = { WidgetView, DataTableView };
 
 /** Threads change on the server without a socket event; the list is re-read this often. */
 const THREAD_POLL_MS = 15_000;
@@ -203,6 +209,7 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
       ) : (
         <EditorPane
           key={`${suggesting ? 'suggestions' : 'document'}:${activeTab}`}
+          documentId={documentId}
           live={live}
           activeTab={activeTab}
           suggestion={suggesting ? suggestion : null}
@@ -246,7 +253,7 @@ function PanelTabs({
   );
 }
 
-type EditorPaneProps = Pick<LiveEditorProps, 'versionId' | 'canWrite' | 'viewer' | 'theme'> & {
+type EditorPaneProps = Pick<LiveEditorProps, 'documentId' | 'versionId' | 'canWrite' | 'viewer' | 'theme'> & {
   live: LiveConnection;
   /** The tab shown: one editor per tab, bound to that tab's fragment. */
   activeTab: string;
@@ -260,7 +267,7 @@ type EditorPaneProps = Pick<LiveEditorProps, 'versionId' | 'canWrite' | 'viewer'
 };
 
 /** The editor itself. Remounted (keyed by the parent) when it moves between the document and its suggestions. */
-function EditorPane({ live, activeTab, suggestion, mode, versionId, canWrite, viewer, theme, panel, setPanel, panelEl, setPanelEl }: EditorPaneProps) {
+function EditorPane({ documentId, live, activeTab, suggestion, mode, versionId, canWrite, viewer, theme, panel, setPanel, panelEl, setPanelEl }: EditorPaneProps) {
   const store = useMemo(() => new PrimerThreadStore(versionId, viewer, activeTab), [versionId, viewer, activeTab]);
   const highlights = useMemo(
     () => new CommentHighlights(store, (id) => {
@@ -332,12 +339,19 @@ function EditorPane({ live, activeTab, suggestion, mode, versionId, canWrite, vi
   }, [editor, panel]);
 
   const editable = mode === 'suggest' || (mode === 'edit' && canWrite && panel !== 'history');
+  // Widget labels and data tables write to the document itself: editors in editing mode only.
+  const env = useMemo(
+    () => ({ documentId, doc: live.doc, canWrite: mode === 'edit' && canWrite && panel !== 'history', theme }),
+    [documentId, live.doc, mode, canWrite, panel, theme],
+  );
 
   return (
     <>
       {mode === 'review' && <SuggestionBar editor={editor} canAccept={canWrite} />}
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto py-4">
+          <LiveEnvContext.Provider value={env}>
+          <PrimerBlocksContext.Provider value={BLOCK_SERVICES}>
           <BlockNoteView editor={editor} theme={theme} editable={editable} slashMenu={false}>
             <SuggestionMenuController
               triggerCharacter="/"
@@ -353,6 +367,8 @@ function EditorPane({ live, activeTab, suggestion, mode, versionId, canWrite, vi
               </RenderInPortalElement>
             )}
           </BlockNoteView>
+          </PrimerBlocksContext.Provider>
+          </LiveEnvContext.Provider>
         </div>
         {panel !== 'none' && <aside ref={(el) => setPanelEl(el as HTMLDivElement | null)} aria-label={panel === 'history' ? 'Version history' : 'Comments'} className="w-80 shrink-0 overflow-y-auto border-l border-neutral-200 dark:border-neutral-800" />}
       </div>

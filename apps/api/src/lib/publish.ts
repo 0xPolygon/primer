@@ -54,6 +54,9 @@ export interface PublishInput {
    *  document gains later versions only as a live HTML page's new base
    *  (page/service.ts); its threads stay on version 1 either way. */
   liveExport?: true;
+  /** Live exports only: rewrites the HTML a Markdown export renders to,
+   *  before it is sanitized (frozen widget drawings, live/frozenBlocks.ts). */
+  decorate?: (html: string) => string;
 }
 
 export type PublishResult =
@@ -77,7 +80,11 @@ class StaleBase extends Error {
   }
 }
 
-function render(format: PublishFormat, text: string): { ok: true; html: string } | { ok: false; message: string } {
+function render(
+  format: PublishFormat,
+  text: string,
+  decorate: (html: string) => string = (html) => html,
+): { ok: true; html: string } | { ok: false; message: string } {
   if (format === 'html') {
     const t = transformHtml(text);
     return t.ok ? { ok: true, html: t.html } : { ok: false, message: t.message };
@@ -90,7 +97,7 @@ function render(format: PublishFormat, text: string): { ok: true; html: string }
   }
   if (prepared.bodyIsEmpty) return { ok: false, message: 'Document body is empty.' };
   // Primer authored this HTML, so the parent app owns its theme.
-  const t = transformHtml(prepared.html, { themeManaged: true });
+  const t = transformHtml(decorate(prepared.html), { themeManaged: true });
   return t.ok ? { ok: true, html: t.html } : { ok: false, message: t.message };
 }
 
@@ -172,7 +179,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     text = stamped.html;
     content = new TextEncoder().encode(text);
   }
-  const rendered = render(input.format, text);
+  const rendered = render(input.format, text, input.liveExport ? input.decorate : undefined);
   if (!rendered.ok) return refuse(400, 'bad_request', rendered.message, 'Fix the content and publish again.', 'parse_failed');
 
   const documentId = existingId ?? uuidv7();

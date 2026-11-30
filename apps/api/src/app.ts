@@ -38,6 +38,7 @@ import { registerOAuthRoutes } from './auth/oauth/routes.ts';
 import { registerMcpRoute } from './mcp/routes.ts';
 import { registerLiveRoutes } from './routes/live.ts';
 import { registerPageRoutes } from './routes/page.ts';
+import { registerRecordRoutes } from './routes/records.ts';
 import { registerHealthRoutes, type DatabaseCheck } from './routes/health.ts';
 import type { Storage } from './storage/types.ts';
 import type { Notifier } from './notifications/notifier.ts';
@@ -138,6 +139,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerAgentRoutes(app);
   registerLiveRoutes(app, { resolver });
   registerPageRoutes(app, deps);
+  registerRecordRoutes(app);
 
   if (issuer.length > 0) {
     registerOAuthRoutes(app, {

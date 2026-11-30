@@ -6,6 +6,7 @@ import { publishDocument } from '../lib/publish.ts';
 import { renderLivePage } from '../page/service.ts';
 import type { Storage } from '../storage/types.ts';
 import { exportMarkdown } from './export.ts';
+import { freezeLiveBlocks, placeDrawings } from './frozenBlocks.ts';
 import { docTabs, withLiveDoc } from './transform.ts';
 
 export type FrozenVersion = { versionId: string; versionNumber: number };
@@ -26,10 +27,13 @@ export async function freezeLiveDocument(
   const [doc] = await db.select({ format: documents.format }).from(documents).where(eq(documents.id, documentId));
   const page = doc?.format === 'html';
   let content: string;
+  let drawings = new Map<string, string>();
   if (page) {
     content = await renderLivePage(storage, documentId);
   } else {
-    content = await withLiveDoc(documentId, async ({ ydoc }) => exportMarkdown(docTabs(ydoc)));
+    // Records and widget drawings are frozen as they are now.
+    const live = await withLiveDoc(documentId, async ({ ydoc }) => exportMarkdown(docTabs(ydoc)));
+    ({ markdown: content, drawings } = await freezeLiveBlocks(documentId, live));
     if (content.trim() === '') throw new FreezeError('The document is empty; there is nothing to share yet.');
   }
   const result = await publishDocument(storage, {
@@ -40,6 +44,7 @@ export async function freezeLiveDocument(
     format: page ? 'html' : 'markdown',
     versionNote,
     liveExport: true,
+    decorate: drawings.size > 0 ? (html) => placeDrawings(html, drawings) : undefined,
   });
   if (!result.ok) throw new FreezeError(result.refusal.message);
   return { versionId: result.versionId, versionNumber: result.versionNumber };

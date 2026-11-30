@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { DataTableBlockProps } from '@primer/blocks';
+import { RECORDS_REV_MAP, useLiveEnv } from './liveEnv.ts';
+import { fetchRecords, writeRecordOps, type RecordRow } from './recordsApi.ts';
+import './dataTable.css';
+
+type Column = { key: string; label: string };
+
+function parseColumns(raw: string): Column[] {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value
+      .filter((c): c is { key: string; label?: unknown } => typeof c === 'object' && c !== null && typeof (c as { key?: unknown }).key === 'string')
+      .map((c) => ({ key: c.key, label: typeof c.label === 'string' && c.label !== '' ? c.label : c.key }));
+  } catch {
+    return [];
+  }
+}
+
+const show = (v: unknown): string => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+/**
+ * A data-table block: the rows of one records collection, live. Whoever writes
+ * the records (an agent through MCP, another person) touches the document's
+ * `recordsRev` map, which every connected client observes, so the table
+ * refetches by itself. People who may edit change cells, add and remove rows.
+ */
+export function DataTableView(props: { blockId: string; props: DataTableBlockProps; update: (props: Partial<DataTableBlockProps>) => void }) {
+  const { doc, documentId, canWrite } = useLiveEnv();
+  const { collection } = props.props;
+  const [rows, setRows] = useState<RecordRow[]>([]);
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState('');
+
+  const load = useCallback(() => {
+    if (!collection) return;
+    fetchRecords(documentId, collection)
+      .then((out) => (setRows(out.records), setMore(out.more), setError(null)))
+      .catch((e: Error) => setError(e.message));
+  }, [documentId, collection]);
+
+  useEffect(load, [load]);
+  useEffect(() => {
+    if (!collection) return;
+    const node = doc.get(RECORDS_REV_MAP);
+    const onChange = (event: { keysChanged: Set<string> }) => event.keysChanged.has(collection) && load();
+    node.observe(onChange as never);
+    return () => node.unobserve(onChange as never);
+  }, [doc, collection, load]);
+
+  const columns = useMemo(() => {
+    const declared = parseColumns(props.props.columns);
+    if (declared.length > 0) return declared;
+    const keys = new Set<string>();
+    for (const r of rows) for (const k of Object.keys(r.data)) keys.add(k);
+    return [...keys].map((key) => ({ key, label: key }));
+  }, [props.props.columns, rows]);
+
+  const write = async (op: Parameters<typeof writeRecordOps>[1][number]) => {
+    const failure = await writeRecordOps(documentId, [op]);
+    setError(failure);
+    if (failure) load();
+  };
+
+  if (!collection) {
+    return (
+      <div className="primer-data-table primer-data-table-setup" contentEditable={false}>
+        <label>
+          Collection
+          <input value={name} onChange={(e) => setName(e.target.value)} disabled={!canWrite} placeholder="e.g. tasks" />
+        </label>
+        <button type="button" disabled={!canWrite || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(name)} onClick={() => props.update({ collection: name })}>
+          Show this collection
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="primer-data-table" data-collection={collection} contentEditable={false}>
+      <div className="primer-data-table-bar">
+        <span className="primer-data-table-name">{collection}</span>
+        {canWrite && (
+          <button type="button" className="primer-data-table-add" onClick={() => void write({ verb: 'set', collection, recordId: `row-${Date.now().toString(36)}`, data: {}, expectVersion: 0 })}>
+            Add row
+          </button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="primer-data-table-error">
+          {error}
+        </p>
+      )}
+      <div className="primer-data-table-scroll">
+        <table>
+          <thead>
+            <tr>
+              {columns.map((c) => (
+                <th key={c.key} scope="col">
+                  {c.label}
+                </th>
+              ))}
+              {canWrite && <th className="primer-data-table-actions" aria-label="Row actions" />}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && (
+              <tr>
+                <td className="primer-data-table-empty" colSpan={columns.length + 1}>
+                  No records yet.
+                </td>
+              </tr>
+            )}
+            {rows.map((row) => (
+              <tr key={row.recordId}>
+                {columns.map((c) => (
+                  <td key={c.key}>
+                    {canWrite ? (
+                      <CellInput
+                        value={show(row.data[c.key])}
+                        label={`${c.label}, ${row.recordId}`}
+                        onCommit={(text) => void write({ verb: 'update', collection, recordId: row.recordId, data: { [c.key]: text }, expectVersion: row.version })}
+                      />
+                    ) : (
+                      show(row.data[c.key])
+                    )}
+                  </td>
+                ))}
+                {canWrite && (
+                  <td className="primer-data-table-actions">
+                    <button type="button" aria-label={`Delete row ${row.recordId}`} onClick={() => void write({ verb: 'delete', collection, recordId: row.recordId, expectVersion: row.version })}>
+                      Delete
+                    </button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {more && <p className="primer-data-table-more">Showing the first 500 records.</p>}
+    </div>
+  );
+}
+
+/** A cell: edits stay local until Enter or blur, then are written once if they changed. */
+function CellInput(props: { value: string; label: string; onCommit: (text: string) => void }) {
+  const [text, setText] = useState(props.value);
+  useEffect(() => setText(props.value), [props.value]);
+  const commit = () => text !== props.value && props.onCommit(text);
+  return (
+    <input
+      aria-label={props.label}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+      }}
+    />
+  );
+}

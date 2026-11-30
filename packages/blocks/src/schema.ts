@@ -7,6 +7,8 @@ import { calloutBlock } from './callout.tsx';
 import { columnBlock, columnListBlock } from './columns.tsx';
 import { embedBlock } from './embed.tsx';
 import { pdfBlock } from './pdf.tsx';
+import { dataTableBlock } from './dataTable.tsx';
+import { widgetBlock } from './widget.tsx';
 
 /**
  * Primer's document model, and the one place a block is registered: the API's
@@ -30,6 +32,8 @@ export const primerSchema = BlockNoteSchema.create({
     column: columnBlock(),
     embed: embedBlock(),
     pdf: pdfBlock(),
+    widget: widgetBlock(),
+    dataTable: dataTableBlock(),
   },
   inlineContentSpecs: { ...defaultInlineContentSpecs },
 });

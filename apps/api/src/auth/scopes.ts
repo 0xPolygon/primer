@@ -33,6 +33,8 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/documents/:docId/versions', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId/live', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId/page', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:docId/records', scope: 'documents:read' },
+  { method: 'GET', path: '/api/widgets/:widgetId/image', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/content', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/threads', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events', scope: 'documents:read' },
@@ -41,6 +43,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/documents/:documentId/status', scope: 'documents:read' },
 
   { method: 'POST', path: '/api/upload', scope: 'documents:write' },
+  { method: 'POST', path: '/api/documents/:docId/records', scope: 'documents:write' },
   { method: 'POST', path: '/api/documents/:docId/versions', scope: 'documents:write' },
   // Title/description, and visibility only towards private: a scoped token
   // asking for `visibility: 'org'` is refused in the handler
@@ -67,6 +70,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/users/lookup', scope: 'users:read' },
   { method: 'GET', path: '/api/users', scope: 'users:read' },
   { method: 'GET', path: '/api/users/mentionable', scope: 'users:read' },
+  { method: 'GET', path: '/api/users/names', scope: 'users:read' },
 ];
 
 /**

@@ -12,6 +12,7 @@ import { addCollaborator, listCollaborators, lookupUserByEmail } from '../routes
 import { resolveThread } from '../routes/threads.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
 import { publishDocument } from '../lib/publish.ts';
+import { WIDGET_TOOL_CONFIGS, WIDGET_TOOL_HANDLERS, WIDGET_TOOL_NAMES, WIDGET_TOOL_SCOPES } from './widgetTools.ts';
 import { LIVE_TOOL_CONFIGS, LIVE_TOOL_NAMES, LIVE_TOOL_SCOPES, liveToolHandlers, liveToolsEnabled } from './liveTools.ts';
 import { logger } from '../logger.ts';
 import { isCollaboratorRole } from '@polygonlabs/primer-api-types';
@@ -152,6 +153,7 @@ export const TOOL_NAMES = [
   'primer_add_collaborator',
   'primer_list_collaborators',
   ...LIVE_TOOL_NAMES,
+  ...WIDGET_TOOL_NAMES,
 ] as const;
 
 // Default and maximum page sizes for paginated tools.
@@ -211,6 +213,7 @@ export const TOOL_SCOPES: Record<ToolName, ApiTokenScope | null> = {
   primer_add_collaborator: 'collaborators:manage',
   primer_list_collaborators: 'collaborators:manage',
   ...LIVE_TOOL_SCOPES,
+  ...WIDGET_TOOL_SCOPES,
 };
 
 /** Tools available to a request with the given token scopes (null = all). */
@@ -227,6 +230,7 @@ export function toolsForScopes(scopes: readonly ApiTokenScope[] | null): ToolNam
 export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandler> {
   return {
     ...liveToolHandlers(deps),
+    ...WIDGET_TOOL_HANDLERS,
     primer_whoami: async (_args, user) => ok(user),
 
     primer_resolve_url: async (args) => {
@@ -1190,6 +1194,7 @@ function commentRecords(list: ThreadDTO[]) {
 
 export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: Record<string, ZodTypeAny> }> = {
   ...LIVE_TOOL_CONFIGS,
+  ...WIDGET_TOOL_CONFIGS,
   primer_whoami: {
     description: 'Return the authenticated Primer user (id, email, displayName).',
     inputSchema: {},

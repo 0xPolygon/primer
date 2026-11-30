@@ -163,6 +163,10 @@ describe('route scope table', () => {
       'primer_edit_tabs',
       'primer_undo_run',
       'primer_set_page_text',
+      'primer_write_records',
+      'primer_widget_draft',
+      'primer_widget_publish',
+      'primer_widget_set_label',
     ]);
   });
 });
