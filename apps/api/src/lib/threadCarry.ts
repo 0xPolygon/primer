@@ -215,7 +215,14 @@ export function placeTextRange(
   const q = quoteInOrigin(anchor, origin);
   if (!q) return null;
   const found = new Map<number, number>();
+  // Empty context means the quote sat at the document's start (or end): that
+  // only counts as evidence where the target has the same boundary. A quote
+  // with no context on either side is the whole document and stands alone.
+  const bare = q.prefix.trim() === '' && q.suffix.trim() === '';
+  const startsDoc = (at: number): boolean => target.text.slice(0, at).trim() === '';
+  const endsDoc = (at: number): boolean => target.text.slice(at).trim() === '';
   for (const [from] of occurrences(target, q.prefix + q.quote)) {
+    if (!bare && q.prefix.trim() === '' && !startsDoc(from)) continue;
     const start = matchAt(target, q.prefix, from);
     if (start === -1) continue;
     // The block-boundary space between the context and the quote belongs to neither.
@@ -223,7 +230,11 @@ export function placeTextRange(
     while (target.boundary[qs] && q.quote[0] !== ' ') qs++;
     found.set(qs, matchAt(target, q.quote, qs));
   }
-  for (const [from] of occurrences(target, q.quote + q.suffix)) found.set(from, matchAt(target, q.quote, from));
+  for (const [from] of occurrences(target, q.quote + q.suffix)) {
+    const to = matchAt(target, q.quote, from);
+    if (!bare && q.suffix.trim() === '' && !endsDoc(to)) continue;
+    found.set(from, to);
+  }
   if (found.size !== 1) return null;
   const [[from, to]] = found;
   return {

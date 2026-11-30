@@ -267,6 +267,17 @@ describe('selections across block boundaries', () => {
     expect(placeTextRange({ type: 'text-range', selectorText: 'First paragraph.Second paragraph.' }, origin, target)).not.toBeNull();
   });
 
+  it('does not place a quote whose empty context was a document boundary onto a mid-document occurrence', () => {
+    // The quote opened the origin (empty prefix); in the target the only "Intro"
+    // sits mid-document, with different words after it.
+    const origin = bodyText('<p>Intro</p><p>Original ending</p>');
+    const target = bodyText('<p>Welcome</p><p>Intro</p><p>Reworded ending</p>');
+    const anchor = { type: 'text-range' as const, selectorText: 'Intro' };
+    expect(placeTextRange(anchor, origin, target)).toBeNull();
+    // The same boundary with the same following words still places it.
+    expect(placeTextRange(anchor, origin, bodyText('<p>Intro</p><p>Original ending</p>'))).not.toBeNull();
+  });
+
   it('never cuts a surrogate pair when carrying context', () => {
     // 31 units of context after an emoji before the quote, and 31 before an emoji after it:
     // a 32-unit cut on either side lands inside the pair.
