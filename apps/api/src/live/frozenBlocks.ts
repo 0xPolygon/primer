@@ -11,9 +11,12 @@ const MAX_FROZEN_ROWS = 500;
 const TABLE_FENCE = /```primer-data-table\n([\s\S]*?)\n```/g;
 const WIDGET_FENCE = /```primer-widget\n([0-9a-f-]{36})\n```/g;
 
+// A cell is literal text: every Markdown punctuation character is escaped
+// (CommonMark lets any ASCII punctuation be backslash-escaped), so `*x*`,
+// links and entities stay as the table showed them.
 const cell = (v: unknown): string => {
   const text = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
-  return text.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+  return text.replace(/\r?\n/g, ' ').replace(/[!-\/:-@\[-`{-~]/g, '\\$&');
 };
 
 async function tableMarkdown(documentId: string, spec: string): Promise<string> {

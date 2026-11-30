@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DataTableBlockProps } from '@primer/blocks';
 import { RECORDS_REV_MAP, useLiveEnv } from './liveEnv.ts';
 import { fetchRecords, writeRecordOps, type RecordRow } from './recordsApi.ts';
@@ -46,15 +46,22 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
+  const [newColumn, setNewColumn] = useState('');
+  // Only the latest fetch lands: an older one (another collection's, say) never overwrites it.
+  const latest = useRef(0);
 
   const load = useCallback(() => {
     if (!collection) return;
+    const request = ++latest.current;
     fetchRecords(documentId, collection)
-      .then((out) => (setRows(out.records), setMore(out.more), setError(null)))
-      .catch((e: Error) => setError(e.message));
+      .then((out) => request === latest.current && (setRows(out.records), setMore(out.more), setError(null)))
+      .catch((e: Error) => request === latest.current && setError(e.message));
   }, [documentId, collection]);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    setRows([]);
+    load();
+  }, [load]);
   useEffect(() => {
     if (!collection) return;
     const node = doc.get(RECORDS_REV_MAP);
@@ -70,6 +77,15 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
     for (const r of rows) for (const k of Object.keys(r.data)) keys.add(k);
     return [...keys].map((key) => ({ key, label: key }));
   }, [props.props.columns, rows]);
+
+  /** A new column (a table with none yet has nowhere to type otherwise). */
+  const addColumn = () => {
+    const label = newColumn.trim();
+    const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!key || columns.some((c) => c.key === key)) return;
+    props.update({ columns: JSON.stringify([...columns, { key, label }]) });
+    setNewColumn('');
+  };
 
   const write = async (op: Parameters<typeof writeRecordOps>[1][number]) => {
     const failure = await writeRecordOps(documentId, [op]);
@@ -95,6 +111,14 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
     <div className="primer-data-table" data-collection={collection} contentEditable={false}>
       <div className="primer-data-table-bar">
         <span className="primer-data-table-name">{collection}</span>
+        {canWrite && (
+          <span className="primer-data-table-column">
+            <input value={newColumn} onChange={(e) => setNewColumn(e.target.value)} placeholder="New column" aria-label="New column name" maxLength={100} />
+            <button type="button" disabled={newColumn.trim() === ''} onClick={addColumn}>
+              Add column
+            </button>
+          </span>
+        )}
         {canWrite && (
           <button type="button" className="primer-data-table-add" onClick={() => void write({ verb: 'set', collection, recordId: `row-${Date.now().toString(36)}`, data: {}, expectVersion: 0 })}>
             Add row

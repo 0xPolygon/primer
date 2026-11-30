@@ -74,6 +74,15 @@ function refuse(
   return { ok: false, status, refusal: { code, message, fix, details: { error: restError } } };
 }
 
+function staleBase(latest: number, base: number | undefined): PublishResult {
+  return refuse(
+    409,
+    'stale_base',
+    `The document is at version ${latest}, not ${base}.`,
+    `Read version ${latest}, merge your changes into it, and publish again with baseVersionNumber ${latest}.`,
+  );
+}
+
 class StaleBase extends Error {
   constructor(readonly latest: number) {
     super('stale base');
@@ -150,6 +159,14 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
       // A new base for a live page: people's text stays on the elements it keeps.
       if (input.format !== 'html') {
         return refuse(409, 'bad_request', 'This is a live HTML page: its new versions are HTML pages.', 'Publish the page as HTML.', 'live_document');
+      }
+      // Its text in y/hub changes before the version row is written: a stale
+      // base is refused before that, not after (the transaction checks again).
+      if (input.baseVersionNumber !== undefined) {
+        const [row] = (await db.execute(sql`
+          SELECT COALESCE(MAX(version_number), 0)::int AS latest FROM versions WHERE document_id = ${existingId}
+        `)) as unknown as { latest: number }[];
+        if ((row?.latest ?? 0) !== input.baseVersionNumber) return staleBase(row?.latest ?? 0, input.baseVersionNumber);
       }
       pagePrevious = (await loadPageSource(storage, existingId))?.pids ?? [];
     } else if ((doc.mode === 'live') !== (input.liveExport === true)) {
@@ -268,14 +285,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     });
   } catch (err) {
     await cleanup();
-    if (err instanceof StaleBase) {
-      return refuse(
-        409,
-        'stale_base',
-        `The document is at version ${err.latest}, not ${input.baseVersionNumber}.`,
-        `Read version ${err.latest}, merge your changes into it, and publish again with baseVersionNumber ${err.latest}.`,
-      );
-    }
+    if (err instanceof StaleBase) return staleBase(err.latest, input.baseVersionNumber);
     throw err;
   }
 

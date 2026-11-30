@@ -10,7 +10,7 @@ import { useMediaQuery } from '../lib/useMediaQuery.ts';
 import { htmlFilename } from '../lib/exportComments.ts';
 import { ConnectionStatus } from './ConnectionStatus.tsx';
 import { createLiveConnection, fetchLiveInfo, type LiveConnection } from './liveConnection.ts';
-import { editablePids, PAGE_TEXT, readText, textNode, writeText } from './pageText.ts';
+import { editablePids, MAX_PID_TEXT, PAGE_TEXT, readText, textNode, writeText } from './pageText.ts';
 import type { StoreViewer } from './PrimerThreadStore.ts';
 
 export type LivePageProps = {
@@ -45,13 +45,7 @@ export default function LivePage(props: LivePageProps) {
     let cancelled = false;
     let created: LiveConnection | null = null;
     setError(null);
-    Promise.all([
-      fetchLiveInfo(props.documentId),
-      api(`/api/documents/${encodeURIComponent(props.documentId)}/page`).then(async (res) => {
-        if (!res.ok) throw new Error(`page refused: ${res.status}`);
-        return (await res.json()) as LivePageInfo;
-      }),
-    ])
+    Promise.all([fetchLiveInfo(props.documentId), fetchPageInfo(props.documentId)])
       .then(([liveInfo, pageInfo]) => {
         if (cancelled) return;
         created = createLiveConnection(liveInfo);
@@ -86,12 +80,34 @@ export default function LivePage(props: LivePageProps) {
       </div>
     );
   }
-  return <LivePageView live={live} info={info} {...props} />;
+  // A new HTML version is a new base: the frame, its elements and their
+  // editors start over on it (the text people wrote stays in the live doc).
+  const reloadBase = () =>
+    void fetchPageInfo(props.documentId)
+      .then((next) => setInfo((cur) => (cur && cur.versionId === next.versionId ? cur : next)))
+      .catch(() => undefined);
+  return <LivePageView key={info.versionId} live={live} info={info} onNewBase={reloadBase} {...props} />;
+}
+
+async function fetchPageInfo(documentId: string): Promise<LivePageInfo> {
+  const res = await api(`/api/documents/${encodeURIComponent(documentId)}/page`);
+  if (!res.ok) throw new Error(`page refused: ${res.status}`);
+  return (await res.json()) as LivePageInfo;
 }
 
 type Open = { pid: string; select?: [number, number] };
 
-function LivePageView({ live, info, documentId, documentTitle, canWrite, canRespond, viewer, theme }: LivePageProps & { live: LiveConnection; info: LivePageInfo }) {
+function LivePageView({
+  live,
+  info,
+  onNewBase,
+  documentId,
+  documentTitle,
+  canWrite,
+  canRespond,
+  viewer,
+  theme,
+}: LivePageProps & { live: LiveConnection; info: LivePageInfo; onNewBase: () => void }) {
   const { doc } = live;
   const [reported, setReported] = useState<{ pid: string; text: string }[] | null>(null);
   const [rects, setRects] = useState<Record<string, SerializableRect>>({});
@@ -112,8 +128,14 @@ function LivePageView({ live, info, documentId, documentTitle, canWrite, canResp
     userId: viewer.id,
     mayWrite: canRespond,
     senderRef: post,
-    onDocChange: (row) => row.type !== 'status' && void threads.refresh(),
-    onResync: () => void threads.refresh(),
+    onDocChange: (row) => {
+      if (row.type === 'version.published') onNewBase();
+      else if (row.type !== 'status') void threads.refresh();
+    },
+    onResync: () => {
+      void threads.refresh();
+      onNewBase();
+    },
   });
   const { submit: submitEvents, replay: replayEvents, dropHeld } = events;
 
@@ -267,6 +289,7 @@ function LivePageView({ live, info, documentId, documentTitle, canWrite, canResp
             />
           )}
         </div>
+        {events.prompt}
         {showComments && (
           <aside aria-label="Comments" className="w-80 shrink-0 overflow-y-auto border-l border-neutral-200 dark:border-neutral-800" data-comments-panel>
             <PageComments
@@ -416,6 +439,7 @@ function PageTextEditor({ doc, pid, base, rect, readOnly, canComment, select, on
         ref={area}
         value={value}
         readOnly={readOnly}
+        maxLength={MAX_PID_TEXT}
         rows={rows}
         aria-label={readOnly ? 'Text (view only)' : 'Text'}
         className="block w-full resize-none bg-transparent px-1 text-base text-neutral-900 outline-none dark:text-neutral-100"

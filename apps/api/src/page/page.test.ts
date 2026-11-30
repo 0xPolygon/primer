@@ -100,6 +100,38 @@ describe('live HTML pages', () => {
       ok: true,
       value: { pids: [{ pid: 'p1', text: 'Yearly report' }, { pid: 'p3', text: 'Revenue fell.' }, { pid: 'p4', text: 'Costs held.' }] },
     });
+
+    // A stale upload is refused before it touches the page's text.
+    const stale = new FormData();
+    stale.append('file', new Blob([PAGE.replace('Quarterly report', 'Stale report')], { type: 'text/html' }), 'page.html');
+    stale.append('baseVersionNumber', '1');
+    expect((await app.request(`/api/documents/${documentId}/versions`, { method: 'POST', headers: CSRF_HEADERS, body: stale })).status).toBe(409);
+    expect((await readLivePage(storage, documentId, AGENT)).ok && (await freeze(app, documentId))).toContain('Yearly report');
+
+    // An element dropped by one upload never lends its pid to a later one.
+    for (const page of [PAGE.replace('<p>Revenue grew.</p>', '<p>Revenue fell.</p>'), PAGE.replace('<p>Revenue grew.</p>', '<p>Revenue fell.</p><p>Margins rose.</p>')]) {
+      const fd2 = new FormData();
+      fd2.append('file', new Blob([page], { type: 'text/html' }), 'page.html');
+      expect((await app.request(`/api/documents/${documentId}/versions`, { method: 'POST', headers: CSRF_HEADERS, body: fd2 })).status).toBe(201);
+    }
+    const latest = (await (await app.request(`/api/documents/${documentId}/page`, { headers: CSRF_HEADERS })).json()) as { texts: Record<string, string> };
+    expect(latest.texts).toEqual({ p1: 'Quarterly report', p3: 'Revenue fell.', p5: 'Margins rose.' });
+  });
+
+  it('comments on a live page anchor to its text, on version 1', async () => {
+    const storage = new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-page-test-')));
+    const app = createApp({ storage, notifier: new NoopNotifier() });
+    const documentId = await uploadPage(app, PAGE);
+    const info = (await (await app.request(`/api/documents/${documentId}/page`, { headers: CSRF_HEADERS })).json()) as { threadVersionId: string };
+    const post = (anchor: unknown) =>
+      app.request(`/api/versions/${info.threadVersionId}/threads`, {
+        method: 'POST',
+        headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
+        body: JSON.stringify({ anchor, body: 'Check this' }),
+      });
+    const at = { type: { client: 1, clock: 0 } };
+    expect((await post({ type: 'page-text', pid: 'p2', quote: 'Revenue', anchor: at, head: at })).status).toBe(201);
+    expect((await post({ type: 'live-range', quote: 'Revenue', anchor: at, head: at })).status).toBe(400);
   });
 
   it('a share renders the edited text, escaped, and only at the page’s own pids', async () => {

@@ -59,7 +59,8 @@ export async function runWidget(
       result.error.dispose();
       return { errors: [runtimeError(error)] };
     }
-    const json = context.getString(result.value);
+    // render() returning nothing makes JSON.stringify return undefined, not a string.
+    const json = context.typeof(result.value) === 'string' ? context.getString(result.value) : undefined;
     result.value.dispose();
     if (typeof json !== 'string' || json.length > RUN_LIMITS.outputChars) {
       return { errors: [{ line: 1, message: 'The widget returned nothing drawable, or far too much.', fix: 'Return one <svg> element from render().' }] };

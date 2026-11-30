@@ -148,6 +148,8 @@ describe('widgets', () => {
       `export default function render({ tokens }) { return <svg viewBox="0 0 10 10"><rect width="5" height="5" style="fill:red" /></svg> }`,
       `export default function render() { return <svg viewBox="0 0 10 10"><foreignObject /></svg> }`,
       `import x from 'y'; export default function render() { return <svg viewBox="0 0 10 10" /> }`,
+      // A render that returns nothing is a draft mistake, explained like the others.
+      `export default function render() { <svg viewBox="0 0 10 10" />; }`,
     ]) {
       const refused = await draftWidget(user, id, { source: bad, widgetId: ok.value.widgetId, rows: [] });
       expect(refused).toMatchObject({ ok: false, code: 'widget_invalid' });

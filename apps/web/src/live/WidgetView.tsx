@@ -52,15 +52,26 @@ export function WidgetView(props: { blockId: string; props: WidgetBlockProps }) 
   useEffect(() => {
     if (!widgetId || !hash) return;
     let live = true;
-    // The image route applies labels too; the map below keeps them current without a refetch.
-    void api(`/api/widgets/${encodeURIComponent(widgetId)}/image?theme=${theme}&v=${hash}`).then(async (res) => {
-      if (!live) return;
-      const safe = res.ok ? parseSafeSvg(await res.text()) : null;
-      setFailed(safe === null);
-      setSvg(safe);
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The image route applies labels too; the map below keeps them current
+    // without a refetch. A busy server (429, 5xx) is asked again, backing off.
+    const load = (attempt: number) =>
+      void api(`/api/widgets/${encodeURIComponent(widgetId)}/image?theme=${theme}&v=${hash}`)
+        .then(async (res) => {
+          if (!live) return;
+          if ((res.status === 429 || res.status >= 500) && attempt < 5) {
+            timer = setTimeout(() => load(attempt + 1), 500 * 2 ** attempt);
+            return;
+          }
+          const safe = res.ok ? parseSafeSvg(await res.text()) : null;
+          setFailed(safe === null);
+          setSvg(safe);
+        })
+        .catch(() => live && attempt < 5 && (timer = setTimeout(() => load(attempt + 1), 500 * 2 ** attempt)));
+    load(0);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [widgetId, hash, theme]);
 

@@ -9,6 +9,9 @@ import * as Y from '@y/y';
 
 export const PAGE_TEXT = 'pageText';
 
+/** Longest text one element may hold; the server ignores longer values (apps/api/src/page/pageText.ts MAX_PID_TEXT). */
+export const MAX_PID_TEXT = 100_000;
+
 /** A pid's text node, or null when it has none yet or holds more than text
  *  (only a misbehaving socket writer could put that there). */
 export function textNode(doc: Y.Doc, pid: string): Y.Node | null {

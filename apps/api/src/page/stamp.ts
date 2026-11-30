@@ -36,6 +36,9 @@ const SKIP_TAGS = new Set([...NOT_TEXT, ...INTERACTIVE_TAGS]);
 
 export const VALID_PID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** Most text elements a live page may have (the browser bridge reports them in one message: companion/protocol.ts). */
+export const MAX_PAGE_PIDS = 20_000;
+
 /** Deepest element nesting a page may have; past it the page is refused (the walk recurses). */
 export const MAX_NESTING = 512;
 
@@ -256,7 +259,11 @@ export function stampPage(original: string, carry?: PidCarry): { stamped: string
 /** `stampPage` for a create request: the stamped HTML, or why the page can't be live. */
 export function stampOrRefuse(html: string, carry?: PidCarry): { ok: true; html: string } | { ok: false; message: string } {
   try {
-    return { ok: true, html: stampPage(html, carry).stamped };
+    const { stamped, pids } = stampPage(html, carry);
+    if (pids.length > MAX_PAGE_PIDS) {
+      return { ok: false, message: `The page has ${pids.length} text elements; a live page holds at most ${MAX_PAGE_PIDS}. Upload it as immutable.` };
+    }
+    return { ok: true, html: stamped };
   } catch (err) {
     if (err instanceof PageTooDeep) return { ok: false, message: `${err.message} Upload it as immutable.` };
     throw err;

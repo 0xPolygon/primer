@@ -11,7 +11,7 @@ import { withLiveDoc } from '../live/transform.ts';
 import { indexLiveText, pageSearchText } from '../live/search.ts';
 import { logger } from '../logger.ts';
 import type { Storage } from '../storage/types.ts';
-import { MAX_PID_TEXT, PAGE_TEXT, readPageTexts, writePageText } from './pageText.ts';
+import { MAX_PID_TEXT, readPageTexts, writePageText } from './pageText.ts';
 import { splicePage } from './splice.ts';
 import { readPids, type PidInfo } from './stamp.ts';
 
@@ -52,7 +52,7 @@ export async function firstVersionId(documentId: string): Promise<string | null>
   return first?.id ?? null;
 }
 
-/** Every pid that has ever held text in the page's live document. */
+/** Every pid that has ever held text in the page's live document (a dropped one keeps an empty entry). */
 export async function pageTextPids(documentId: string): Promise<string[]> {
   return withLiveDoc(documentId, async ({ ydoc }) => [...readPageTexts(ydoc).keys()]);
 }
@@ -64,7 +64,7 @@ export async function pageTextPids(documentId: string): Promise<string[]> {
  * exist), and a kept pid whose uploaded text changed takes the upload's
  * text. A pid carried with its text unchanged keeps whatever people made of
  * it, and a pid the new base dropped loses its text (its comments are
- * orphaned, as when their text is deleted). `previous` is empty for a new
+ * orphaned, as when their text is deleted) but keeps its entry, reserved. `previous` is empty for a new
  * page. Throws when the hub can't be written: the publish then fails and
  * nothing is recorded.
  */
@@ -75,7 +75,9 @@ export async function writePageBase(documentId: string, html: string, previous: 
     const pids = readPids(html);
     const kept = new Set(pids.map((p) => p.pid));
     ydoc.transact(() => {
-      for (const pid of readPageTexts(ydoc).keys()) if (!kept.has(pid)) ydoc.get(PAGE_TEXT).deleteAttr(pid);
+      // A dropped pid keeps its (now empty) entry, so it stays reserved: a later
+      // element never inherits its comments or an agent's stale pid.
+      for (const pid of readPageTexts(ydoc).keys()) if (!kept.has(pid)) writePageText(ydoc, pid, '', null);
       for (const p of pids) {
         if (before.get(p.pid) === p.text) continue;
         writePageText(ydoc, p.pid, p.text, null);
