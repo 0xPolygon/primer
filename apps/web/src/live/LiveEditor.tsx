@@ -377,7 +377,7 @@ function EditorPane({ documentId, live, activeTab, suggestion, mode, versionId, 
           </PrimerBlocksContext.Provider>
           </LiveEnvContext.Provider>
         </div>
-        {panel !== 'none' && <aside ref={(el) => setPanelEl(el as HTMLDivElement | null)} aria-label={panel === 'history' ? 'Version history' : 'Comments'} className="w-80 shrink-0 overflow-y-auto border-l border-neutral-200 dark:border-neutral-800" />}
+        {panel !== 'none' && <aside ref={(el) => setPanelEl(el as HTMLDivElement | null)} aria-label={panel === 'history' ? 'Version history' : 'Comments'} className="w-full shrink-0 overflow-y-auto border-l sm:w-80 border-neutral-200 dark:border-neutral-800" />}
       </div>
     </>
   );

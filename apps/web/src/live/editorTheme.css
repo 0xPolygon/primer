@@ -276,3 +276,10 @@ html .bn-suggestion-mark--delete {
   color: var(--pe-delete);
   text-decoration: line-through;
 }
+
+/* Phones: BlockNote's 54px side gutters leave a narrow column of text. */
+@media (max-width: 639px) {
+  html .bn-editor {
+    padding-inline: 20px;
+  }
+}
