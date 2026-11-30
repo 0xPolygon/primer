@@ -84,6 +84,11 @@ function formatCommentsMarkdown(
       quote = anchor.selectorText;
     } else if (isElementPathAnchor(anchor)) {
       quote = anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
+    } else if (anchor.type === 'page-text') {
+      // The pid is what primer_set_page_text takes.
+      quote = `${anchor.quote} (page text ${anchor.pid})`;
+    } else if (anchor.type === 'live-range') {
+      quote = anchor.quote;
     } else {
       quote = '(no quote)';
     }
@@ -576,6 +581,8 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
           deletedAt: documents.deletedAt,
+          mode: documents.mode,
+          format: documents.format,
         })
         .from(documents)
         .where(eq(documents.id, documentId));
@@ -589,6 +596,9 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       }
       if (!canEdit(eff)) {
         return err('forbidden', 'only the document owner or editor collaborators can add versions');
+      }
+      if (existingDoc.mode === 'live' && existingDoc.format === 'html') {
+        return err('bad_request', 'A live HTML page is edited in place; its uploaded page never changes. Change its text in the page (or with primer_set_page_text), or create a new document.');
       }
 
       let preparedHtml: string;

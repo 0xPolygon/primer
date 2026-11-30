@@ -19,6 +19,7 @@ async function uploadFixture(app: ReturnType<typeof createApp>): Promise<UploadR
   const fd = new FormData();
   fd.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'r.html');
   fd.append('title', 'Fixture');
+  fd.append('mode', 'immutable');
   fd.append('description', 'desc');
   const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
   return (await res.json()) as UploadResponse;

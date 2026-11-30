@@ -370,7 +370,7 @@ export function registerDocumentRoutes(
     const user = c.get('user');
 
     const [existingDoc] = await db
-      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt })
+      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt, mode: documents.mode, format: documents.format })
       .from(documents)
       .where(eq(documents.id, docId));
     if (!existingDoc) return c.json({ error: 'not_found' }, 404);
@@ -382,6 +382,9 @@ export function registerDocumentRoutes(
       return c.json({ error: 'not_found' }, 404);
     }
     if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
+    if (existingDoc.mode === 'live' && existingDoc.format === 'html') {
+      return c.json({ error: 'live_page', message: 'A live HTML page is edited in place; its uploaded page never changes. Change its text in the page (or with primer_set_page_text), or create a new document.' }, 409);
+    }
 
     const form = await c.req.parseBody();
     const file = form['file'];

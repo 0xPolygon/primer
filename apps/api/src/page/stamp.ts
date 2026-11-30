@@ -24,6 +24,8 @@ export type PidInfo = {
   span: [number, number];
   /** The text people edit: see `pageText`. */
   text: string;
+  /** Inside <svg>, where a line break can't be markup (`<br>` would end the SVG). */
+  svg: boolean;
 };
 
 /** Elements whose content is never page text: not text at all. */
@@ -114,6 +116,7 @@ function scan(html: string): { elements: Candidate[]; strays: Element[] } {
           tag: el.tagName,
           span: [loc.startTag.endOffset, loc.endTag.startOffset],
           text,
+          svg: el.namespaceURI === 'http://www.w3.org/2000/svg',
           ...(existing !== undefined && VALID_PID.test(existing) ? { keptPid: existing } : {}),
         });
         return;
@@ -162,10 +165,10 @@ function textParts(el: Element): (string | '\n')[] | null {
 export function readPids(stamped: string): PidInfo[] {
   const seen = new Set<string>();
   const out: PidInfo[] = [];
-  for (const { keptPid, tag, span, text } of scan(stamped).elements) {
+  for (const { keptPid, tag, span, text, svg } of scan(stamped).elements) {
     if (keptPid === undefined || seen.has(keptPid)) continue;
     seen.add(keptPid);
-    out.push({ pid: keptPid, tag, span, text });
+    out.push({ pid: keptPid, tag, span, text, svg });
   }
   return out;
 }

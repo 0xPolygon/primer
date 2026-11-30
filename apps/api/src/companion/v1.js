@@ -670,6 +670,11 @@
       document.querySelectorAll('[data-pid="' + pid + '"]').forEach((el) => {
         if (isInteractive(el) || pidText(el) === text) return;
         el.textContent = '';
+        // Inside <svg> a line break can't be an element: show it as a space.
+        if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
+          el.textContent = text.replace(/\n/g, ' ');
+          return;
+        }
         text.split('\n').forEach((line, i) => {
           if (i > 0) el.appendChild(document.createElement('br'));
           if (line) el.appendChild(document.createTextNode(line));

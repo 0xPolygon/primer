@@ -5,12 +5,12 @@
 // becomes markup.
 import { readPids, type PidInfo } from './stamp.ts';
 
-export function escapeText(text: string): string {
+export function escapeText(text: string, svg = false): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/\n/g, '<br>');
+    .replace(/\n/g, svg ? ' ' : '<br>');
 }
 
 /** Replaces each span (non-overlapping) with its html, in one pass. */
@@ -31,6 +31,6 @@ export function splicePage(stamped: string, texts: Map<string, string>, pids: Pi
     stamped,
     pids
       .filter((p) => texts.has(p.pid) && texts.get(p.pid) !== p.text)
-      .map((p) => ({ span: p.span, html: escapeText(texts.get(p.pid)!) })),
+      .map((p) => ({ span: p.span, html: escapeText(texts.get(p.pid)!, p.svg) })),
   );
 }
