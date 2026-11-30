@@ -23,14 +23,18 @@ function hubRouteAllowed(method: string | undefined, url: string | undefined): b
 /** Headers only Primer may send to y/hub. */
 const PRIVATE_HUB_HEADERS = ['x-primer-internal', 'x-primer-actor'];
 
+// The API to proxy to; API_PORT lets side-by-side dev stacks and the browser
+// tests keep clear of each other.
+const API = `http://localhost:${process.env.API_PORT ?? '3000'}`;
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:3000',
-      '/companion': 'http://localhost:3000',
-      '/auth': 'http://localhost:3000',
+      '/api': API,
+      '/companion': API,
+      '/auth': API,
       '/hub/': {
         target: `http://localhost:${process.env.YHUB_PORT ?? '4400'}`,
         ws: true,

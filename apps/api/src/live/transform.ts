@@ -9,12 +9,16 @@ import { checkDocBytes, withTransformSlot } from './limits.ts';
 /** A document state loaded for one call. Nothing here outlives that call. */
 export type LoadedDoc = { ydoc: Y.Doc; pm: PmNode };
 
-/** Loads the live document, runs `fn` on it, and always frees the Y.Doc. */
-export async function withLiveDoc<T>(documentId: string, fn: (doc: LoadedDoc) => Promise<T>): Promise<T> {
+/**
+ * Loads the live document (of `branch`, default main), runs `fn` on it, and
+ * always frees the Y.Doc. A branch is a suggestion doc: its formatting is
+ * never cleaned up behind the author's back, as Yjs asks of suggestion docs.
+ */
+export async function withLiveDoc<T>(documentId: string, fn: (doc: LoadedDoc) => Promise<T>, branch?: string): Promise<T> {
   return withTransformSlot(async () => {
-    const state = await getDocState(documentId);
+    const state = await getDocState(documentId, branch);
     checkDocBytes(state);
-    const ydoc = new Y.Doc();
+    const ydoc = new Y.Doc({ isSuggestionDoc: branch !== undefined });
     try {
       Y.applyUpdate(ydoc, state);
       return await fn({ ydoc, pm: docToPm(ydoc) });
@@ -34,6 +38,7 @@ export async function editLiveDoc(
   documentId: string,
   by: HubAttribution,
   edit: (before: PmNode) => Promise<PmNode>,
+  branch?: string,
 ): Promise<{ after: PmNode } | null> {
   return withLiveDoc(documentId, async ({ ydoc, pm }) => {
     const after = await edit(pm);
@@ -45,7 +50,7 @@ export async function editLiveDoc(
       ? pmnodeToDelta(after, { transformer: blockNoteTransformer } as never)
       : docDiffToDelta(pm, after);
     fragment.applyDelta(delta as never);
-    await patchDoc(documentId, Y.encodeStateAsUpdate(ydoc, before), by);
+    await patchDoc(documentId, Y.encodeStateAsUpdate(ydoc, before), by, branch);
     return { after };
-  });
+  }, branch);
 }

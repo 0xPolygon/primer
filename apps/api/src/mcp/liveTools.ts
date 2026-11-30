@@ -1,17 +1,20 @@
 import { z } from 'zod';
 import { readLiveDoc, editLive, runUndoEnabled, undoLiveRun, type Outcome } from '../live/service.ts';
+import { suggestLive } from '../live/suggest.ts';
 import type { ToolResult } from './tools.ts';
 
 // Block tools for live documents. They are fixed-name additions to the MCP
 // tool set: the handlers here are stateless (fetch, transform, patch) and hold
 // no document in memory past the call.
 
-export const LIVE_TOOL_NAMES = ['primer_get_live_doc', 'primer_apply_ops', 'primer_undo_run'] as const;
+export const LIVE_TOOL_NAMES = ['primer_get_live_doc', 'primer_apply_ops', 'primer_suggest_ops', 'primer_undo_run'] as const;
 export type LiveToolName = (typeof LIVE_TOOL_NAMES)[number];
 
 export const LIVE_TOOL_SCOPES = {
   primer_get_live_doc: 'documents:read',
   primer_apply_ops: 'documents:write',
+  // Suggesting is commenting: it never changes the document itself.
+  primer_suggest_ops: 'comments:write',
   primer_undo_run: 'documents:write',
 } as const;
 
@@ -31,12 +34,26 @@ export const LIVE_TOOL_HANDLERS: Record<LiveToolName, (args: Record<string, unkn
     return result(await readLiveDoc(str(args.documentId), user, { format, blockIds, limit }));
   },
   primer_apply_ops: async (args, user) => result(await editLive(str(args.documentId), user, args.ops)),
+  primer_suggest_ops: async (args, user) => result(await suggestLive(str(args.documentId), user, args.ops)),
   primer_undo_run: async (args, user) => result(await undoLiveRun(str(args.documentId), user, str(args.runId))),
 };
 
 const blockInput = z.union([z.string(), z.object({ html: z.string() }), z.object({ json: z.record(z.string(), z.unknown()) })]);
 const position = z.enum(['before', 'after', 'firstChild']);
 const edge = z.enum(['start', 'end']);
+
+const opsSchema = z
+  .array(
+    z.discriminatedUnion('op', [
+      z.object({ op: z.literal('add'), at: z.string(), position, blocks: z.array(blockInput) }),
+      z.object({ op: z.literal('add'), position: edge, blocks: z.array(blockInput) }),
+      z.object({ op: z.literal('update'), target: z.string(), block: blockInput }),
+      z.object({ op: z.literal('replaceRange'), from: z.string(), to: z.string(), blocks: z.array(blockInput) }),
+      z.object({ op: z.literal('delete'), target: z.string() }),
+      z.object({ op: z.literal('move'), target: z.string(), at: z.string(), position }),
+    ]),
+  )
+  .min(1);
 
 export const LIVE_TOOL_CONFIGS = {
   primer_get_live_doc: {
@@ -54,19 +71,13 @@ export const LIVE_TOOL_CONFIGS = {
       'Edit a live document by block, all or nothing. Your edit merges with what people are typing at the same time, so there is no version to pass. Ops: add { at, position: before|after|firstChild, blocks } or add { position: start|end, blocks } (the start or end of the document; the way to write into an empty document), update { target, block }, replaceRange { from, to, blocks } (sibling blocks, from first), delete { target }, move { target, at, position }. Targets are block ids from primer_get_live_doc. A block is Markdown (several paragraphs or list items make several blocks), { html: "<one element>" }, or { json: BlockNote partial block }. update keeps comments on the text it leaves unchanged. A bad op refuses the whole batch with the op index and a fix. Over the size or concurrency limit the call is refused with rate_limited: retry later. Returns { documentId, runId, changed, created } where created lists the new block ids and runId names this edit for primer_undo_run.',
     inputSchema: {
       documentId: z.string(),
-      ops: z
-        .array(
-          z.discriminatedUnion('op', [
-            z.object({ op: z.literal('add'), at: z.string(), position, blocks: z.array(blockInput) }),
-            z.object({ op: z.literal('add'), position: edge, blocks: z.array(blockInput) }),
-            z.object({ op: z.literal('update'), target: z.string(), block: blockInput }),
-            z.object({ op: z.literal('replaceRange'), from: z.string(), to: z.string(), blocks: z.array(blockInput) }),
-            z.object({ op: z.literal('delete'), target: z.string() }),
-            z.object({ op: z.literal('move'), target: z.string(), at: z.string(), position }),
-          ]),
-        )
-        .min(1),
+      ops: opsSchema,
     },
+  },
+  primer_suggest_ops: {
+    description:
+      'Propose an edit to a live document without making it: the same ops as primer_apply_ops, written into the document\'s suggestions instead of the document. People see your change marked as yours and an editor accepts or rejects it; nothing changes until then. Use it when you are commenting, not editing, or when the change deserves a person\'s say. Targets are block ids from primer_get_live_doc. Returns { documentId, runId, changed, created }.',
+    inputSchema: { documentId: z.string(), ops: opsSchema },
   },
   primer_undo_run: {
     description:

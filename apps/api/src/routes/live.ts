@@ -3,7 +3,7 @@ import type { Hono } from 'hono';
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import { tokenScopes } from '../auth/scopes.ts';
-import { hubPermissions, liveAccess } from '../live/access.ts';
+import { hubPermissions, liveAccess, LIVE_BRANCHES, type LiveBranch } from '../live/access.ts';
 import { hubRoom, INTERNAL_HEADER } from '../live/hub-client.ts';
 
 export const INTERNAL_PERMISSIONS_PATH = '/internal/live/permissions';
@@ -29,7 +29,7 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
    * y/hub's auth plugin asks here, server to server, about the end user whose
    * cookie or Authorization header it forwards. Without `documentId` the
    * answer is who they are; with it, also their y/hub permission object for
-   * that document (null: no access). The auth middleware skips this path:
+   * that document and `branch` (main by default; null: no access). The auth middleware skips this path:
    * the internal secret authenticates the caller, then the forwarded
    * credential goes through Primer's normal resolver chain here.
    */
@@ -43,8 +43,12 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
     if (documentId === undefined) return c.json({ userid: user.id }, 200);
     if (!UUID_RE.test(documentId)) return c.json({ userid: user.id, permissions: null }, 200);
 
+    // The branch y/hub is asking about (main when omitted); an unknown one has no access.
+    const branch = c.req.query('branch') ?? 'main';
+    if (!(LIVE_BRANCHES as readonly string[]).includes(branch)) return c.json({ userid: user.id, permissions: null }, 200);
+
     const access = await liveAccess(user, c.get('authMethod'), tokenScopes(c), documentId);
-    return c.json({ userid: user.id, permissions: hubPermissions(access) }, 200);
+    return c.json({ userid: user.id, permissions: hubPermissions(access, branch as LiveBranch) }, 200);
   });
 
   /** Where the browser's live editor connects for this document. */

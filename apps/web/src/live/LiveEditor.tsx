@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BlockNoteView } from '@blocknote/ariakit';
 import { RenderInPortalElement, useCreateBlockNote, useExtension } from '@blocknote/react';
 import { VersioningSidebar } from '@blocknote/react/versioning';
-import { YHubVersioningExtension, withCollaboration } from '@blocknote/core/y';
+import { SuggestionsExtension, YHubVersioningExtension, withCollaboration } from '@blocknote/core/y';
 import { CommentsExtension } from '@blocknote/core/comments';
 import type { VersioningController } from '@blocknote/core/extensions';
 import '@blocknote/core/fonts/inter.css';
@@ -12,7 +12,15 @@ import { ConnectionStatus } from './ConnectionStatus.tsx';
 import { CommentsPanel } from './CommentsPanel.tsx';
 import { CommentHighlights } from './commentHighlights.ts';
 import { PrimerThreadStore, type StoreViewer } from './PrimerThreadStore.ts';
-import { LIVE_FRAGMENT, createLiveConnection, fetchLiveInfo, type LiveConnection } from './liveConnection.ts';
+import { SuggestionBar } from './SuggestionBar.tsx';
+import {
+  LIVE_FRAGMENT,
+  createLiveConnection,
+  createSuggestionConnection,
+  fetchLiveInfo,
+  type LiveConnection,
+  type SuggestionConnection,
+} from './liveConnection.ts';
 
 export type LiveEditorProps = {
   documentId: string;
@@ -25,6 +33,14 @@ export type LiveEditorProps = {
 };
 
 type Panel = 'none' | 'comments' | 'history';
+
+/**
+ * How the viewer works on the document. `edit` types into the document itself
+ * (read-only for people who may not edit it). `suggest` types proposals into
+ * the suggestion branch, which anyone who can read may do. `review` shows the
+ * proposals marked up in the text, for editors to accept or reject.
+ */
+type Mode = 'edit' | 'suggest' | 'review';
 
 /** Threads change on the server without a socket event; the list is re-read this often. */
 const THREAD_POLL_MS = 15_000;
@@ -91,9 +107,137 @@ export default function LiveEditor(props: LiveEditorProps) {
 }
 
 function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }: LiveEditorProps & { live: LiveConnection }) {
+  const [mode, setMode] = useState<Mode>('edit');
   const [panel, setPanel] = useState<Panel>('none');
   const [panelEl, setPanelEl] = useState<HTMLDivElement | null>(null);
+  const [suggestion, setSuggestion] = useState<SuggestionConnection | null>(null);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
+  // The suggestion branch is opened on first use and kept while the viewer
+  // moves between suggesting and reviewing; leaving both closes it.
+  const suggesting = mode !== 'edit';
+  useEffect(() => {
+    if (!suggesting) return;
+    let cancelled = false;
+    let created: SuggestionConnection | null = null;
+    setSuggestError(null);
+    createSuggestionConnection(live.info, live, viewer.id)
+      .then((c) => {
+        if (cancelled) c.destroy();
+        else {
+          created = c;
+          setSuggestion(c);
+        }
+      })
+      .catch((e: Error) => !cancelled && setSuggestError(e.message));
+    return () => {
+      cancelled = true;
+      setSuggestion(null);
+      created?.destroy();
+    };
+  }, [live, viewer.id, suggesting, attempt]);
+
+  const chooseMode = (next: Mode) => {
+    setMode(next);
+    if (next !== 'edit' && panel === 'history') setPanel('none');
+  };
+
+  const tab = (active: boolean) =>
+    `rounded px-2.5 py-1 text-xs font-medium ${
+      active
+        ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'
+        : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
+    }`;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-live-editor={documentId} data-mode={mode}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800 sm:px-4">
+        <div className="flex items-center gap-3">
+          <ConnectionStatus provider={live.provider} />
+          <div role="group" aria-label="How you work on this document" className="flex items-center gap-1">
+            <button type="button" className={tab(mode === 'edit')} aria-pressed={mode === 'edit'} onClick={() => chooseMode('edit')}>
+              {canWrite ? 'Editing' : 'Viewing'}
+            </button>
+            <button type="button" className={tab(mode === 'suggest')} aria-pressed={mode === 'suggest'} onClick={() => chooseMode('suggest')}>
+              Suggesting
+            </button>
+            <button type="button" className={tab(mode === 'review')} aria-pressed={mode === 'review'} onClick={() => chooseMode('review')}>
+              Reviewing
+            </button>
+          </div>
+        </div>
+        <PanelTabs panel={panel} setPanel={setPanel} historyAvailable={mode === 'edit'} tab={tab} />
+      </div>
+      {suggesting && suggestError ? (
+        <div className="flex flex-1 flex-col items-start gap-2 p-6" role="alert">
+          <p className="text-sm text-red-700 dark:text-red-400">Could not open the suggestions. {suggestError}</p>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded border border-neutral-400 px-3 py-1 text-sm dark:border-neutral-600">
+            Try again
+          </button>
+        </div>
+      ) : suggesting && !suggestion ? (
+        <div className="p-6 text-sm text-neutral-600 dark:text-neutral-400" role="status">
+          Opening suggestions…
+        </div>
+      ) : (
+        <EditorPane
+          key={suggesting ? 'suggestions' : 'document'}
+          live={live}
+          suggestion={suggesting ? suggestion : null}
+          mode={mode}
+          versionId={versionId}
+          canWrite={canWrite}
+          viewer={viewer}
+          theme={theme}
+          panel={panel}
+          setPanel={setPanel}
+          panelEl={panelEl}
+          setPanelEl={setPanelEl}
+        />
+      )}
+    </div>
+  );
+}
+
+function PanelTabs({
+  panel,
+  setPanel,
+  historyAvailable,
+  tab,
+}: {
+  panel: Panel;
+  setPanel: (p: Panel) => void;
+  historyAvailable: boolean;
+  tab: (active: boolean) => string;
+}) {
+  return (
+    <div className="flex items-center gap-1">
+      <button type="button" className={tab(panel === 'comments')} aria-pressed={panel === 'comments'} onClick={() => setPanel(panel === 'comments' ? 'none' : 'comments')}>
+        Comments
+      </button>
+      {historyAvailable && (
+        <button type="button" className={tab(panel === 'history')} aria-pressed={panel === 'history'} onClick={() => setPanel(panel === 'history' ? 'none' : 'history')}>
+          History
+        </button>
+      )}
+    </div>
+  );
+}
+
+type EditorPaneProps = Pick<LiveEditorProps, 'versionId' | 'canWrite' | 'viewer' | 'theme'> & {
+  live: LiveConnection;
+  /** Set in suggesting and reviewing: the branch and its renderer against main. */
+  suggestion: SuggestionConnection | null;
+  mode: Mode;
+  panel: Panel;
+  setPanel: (p: Panel) => void;
+  panelEl: HTMLDivElement | null;
+  setPanelEl: (el: HTMLDivElement | null) => void;
+};
+
+/** The editor itself. Remounted (keyed by the parent) when it moves between the document and its suggestions. */
+function EditorPane({ live, suggestion, mode, versionId, canWrite, viewer, theme, panel, setPanel, panelEl, setPanelEl }: EditorPaneProps) {
   const store = useMemo(() => new PrimerThreadStore(versionId, viewer), [versionId, viewer]);
   const highlights = useMemo(
     () => new CommentHighlights(store, (id) => {
@@ -118,14 +262,16 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
         fragment: live.doc.get(LIVE_FRAGMENT),
         user: { id: viewer.id, name: viewer.name, color: colourFor(viewer.id) },
         resolveUsers,
+        ...(suggestion ? { suggestionDoc: suggestion.doc, renderer: suggestion.renderer } : {}),
       },
       extensions: [
-        YHubVersioningExtension({ ...live.history, activityParams: { limit: '50' } }),
+        // Version history is of the document itself, not of its suggestions.
+        ...(suggestion ? [] : [YHubVersioningExtension({ ...live.history, activityParams: { limit: '50' } })]),
         CommentsExtension({ threadStore: store, resolveUsers }),
         highlights.extension(),
       ],
     }),
-    [live, store, highlights],
+    [live, suggestion, store, highlights],
   );
   editorRef.current = editor;
   useEffect(() => {
@@ -135,40 +281,34 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
     return () => clearInterval(timer);
   }, [store, editor]);
 
-  const openPanel = (next: Panel) => {
-    const versioning = editor.getExtension<VersioningController>('versioning');
-    if (next === 'history') versioning?.open();
-    else if (panel === 'history') versioning?.close();
-    setPanel(next === panel ? 'none' : next);
-  };
+  // Suggesting writes to the branch; reviewing shows the branch marked up
+  // against the document, with no typing.
+  useEffect(() => {
+    if (!suggestion) return;
+    const suggestions = editor.getExtension(SuggestionsExtension);
+    if (mode === 'suggest') suggestions?.enableSuggestions();
+    else suggestions?.viewSuggestions();
+  }, [editor, suggestion, mode]);
 
-  const tab = (active: boolean) =>
-    `rounded px-2.5 py-1 text-xs font-medium ${
-      active
-        ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'
-        : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
-    }`;
+  // The parent owns which panel is open; the history sidebar also needs opening and closing here.
+  useEffect(() => {
+    const versioning = editor.getExtension<VersioningController>('versioning');
+    if (panel === 'history') versioning?.open();
+    else versioning?.close();
+  }, [editor, panel]);
+
+  const editable = mode === 'suggest' || (mode === 'edit' && canWrite && panel !== 'history');
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-live-editor={documentId}>
-      <div className="flex items-center justify-between gap-3 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800 sm:px-4">
-        <ConnectionStatus provider={live.provider} />
-        <div className="flex items-center gap-1">
-          <button type="button" className={tab(panel === 'comments')} aria-pressed={panel === 'comments'} onClick={() => openPanel('comments')}>
-            Comments
-          </button>
-          <button type="button" className={tab(panel === 'history')} aria-pressed={panel === 'history'} onClick={() => openPanel('history')}>
-            History
-          </button>
-        </div>
-      </div>
+    <>
+      {mode === 'review' && <SuggestionBar editor={editor} canAccept={canWrite} />}
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto py-4">
-          <BlockNoteView editor={editor} theme={theme} editable={canWrite && panel !== 'history'}>
+          <BlockNoteView editor={editor} theme={theme} editable={editable}>
             {panelEl && panel !== 'none' && (
               <RenderInPortalElement target={panelEl}>
                 {panel === 'history' ? (
-                  <VersioningSidebar onClose={() => openPanel('none')} />
+                  <VersioningSidebar onClose={() => setPanel('none')} />
                 ) : (
                   <CommentsPanel highlights={highlights} />
                 )}
@@ -178,6 +318,6 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
         </div>
         {panel !== 'none' && <aside ref={(el) => setPanelEl(el as HTMLDivElement | null)} aria-label={panel === 'history' ? 'Version history' : 'Comments'} className="w-80 shrink-0 overflow-y-auto border-l border-neutral-200 dark:border-neutral-800" />}
       </div>
-    </div>
+    </>
   );
 }

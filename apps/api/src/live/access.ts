@@ -5,11 +5,17 @@ import { documents } from '../db/schema.ts';
 import { canEdit, canRead, effectiveRole, loadCollaboratorRole, type Visibility } from '../lib/permissions.ts';
 
 /**
- * What a caller may do on a live document: `none`, `read` (readers,
- * commenters, responders, and every bearer credential: agents write through
- * the MCP tools, never the socket), or `write` (owner and editors).
+ * What a caller may do on a live document: `none`; `read` (every bearer
+ * credential: agents write through the MCP tools, never the socket); `suggest`
+ * (a signed-in reader, commenter or responder: may write the suggestion branch
+ * only, since commenting is open to everyone who can read); or `write` (owner
+ * and editors: main, and the suggestion branch to accept or reject there).
  */
-export type LiveAccess = 'none' | 'read' | 'write';
+export type LiveAccess = 'none' | 'read' | 'suggest' | 'write';
+
+/** The y/hub branches a browser may open. */
+export type LiveBranch = 'main' | 'suggestions';
+export const LIVE_BRANCHES: readonly LiveBranch[] = ['main', 'suggestions'];
 
 export async function liveAccess(
   user: { id: string },
@@ -30,18 +36,34 @@ export async function liveAccess(
     await loadCollaboratorRole(documentId, user.id),
   );
   if (!canRead(doc.visibility as Visibility, role)) return 'none';
-  return authMethod !== 'bearer' && canEdit(role) ? 'write' : 'read';
+  if (authMethod === 'bearer') return 'read';
+  return canEdit(role) ? 'write' : 'suggest';
 }
 
 /**
- * The y/hub document permission object for `access`
+ * The y/hub document permission object for `access` on `branch`
  * (permissions:document:v1). Every REST route is named: a browser reaches
  * only the socket and the history routes BlockNote's version sidebar reads,
  * and never patch, rollback, prune or delete, which stay Primer's.
  * Deterministic per input, as y/hub's recheck compares answers.
+ *
+ * Main is writable by owners and editors only. The suggestion branch is
+ * writable by everyone who may suggest (commenters included) and by editors,
+ * who accept a suggestion by applying it to main from their own editor; it
+ * has no named versions, but its changeset (who wrote what) is readable.
  */
-export function hubPermissions(access: LiveAccess): object | null {
+export function hubPermissions(access: LiveAccess, branch: LiveBranch = 'main'): object | null {
   if (access === 'none') return null;
+  if (branch === 'suggestions') {
+    const write = access === 'write' || access === 'suggest';
+    return {
+      type: 'permissions:document:v1',
+      ydoc: write ? '-ru-' : '-r--',
+      awareness: '-ru-',
+      history: { from: 0 },
+      endpoint: { ws: write ? '-ru-' : '-r--', ydoc: '-r--', changeset: '-r--' },
+    };
+  }
   const write = access === 'write';
   return {
     type: 'permissions:document:v1',
