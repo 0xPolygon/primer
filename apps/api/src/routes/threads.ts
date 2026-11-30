@@ -136,16 +136,22 @@ async function computeVersionEtag(versionId: string): Promise<string> {
         MAX(c.created_at), MAX(c.updated_at), MAX(c.deleted_at)
       ), 'epoch'::timestamptz) AS max_ts,
       COUNT(DISTINCT t.id)::int AS thread_count,
+      COUNT(DISTINCT t.id) FILTER (WHERE t.resolved_at IS NOT NULL)::int AS resolved_count,
       COUNT(c.id)::int AS comment_count
     FROM thread_placements p
     INNER JOIN threads t ON t.id = p.thread_id
     LEFT JOIN comments c ON c.thread_id = t.id
     WHERE p.version_id = ${versionId}
   `);
-  const row = (result as unknown as { max_ts: string | Date; thread_count: number; comment_count: number }[])[0];
+  const row = (result as unknown as {
+    max_ts: string | Date;
+    thread_count: number;
+    resolved_count: number;
+    comment_count: number;
+  }[])[0];
   const maxTsIso = row.max_ts instanceof Date ? row.max_ts.toISOString() : new Date(row.max_ts).toISOString();
   const hash = createHash('sha256')
-    .update(`${maxTsIso}|${row.thread_count}|${row.comment_count}`)
+    .update(`${maxTsIso}|${row.thread_count}|${row.resolved_count}|${row.comment_count}`)
     .digest('hex')
     .slice(0, 16);
   return `W/"${hash}"`;

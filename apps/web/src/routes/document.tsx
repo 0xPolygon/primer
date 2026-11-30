@@ -198,7 +198,9 @@ function DocumentPageInner() {
   const { effective: theme } = useTheme();
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [sheetSnap, setSheetSnap] = useState<SnapPoint>('handle');
-  const isUploader = !!me.data && me.data.id === docQuery.data?.document.uploaderId;
+  // Owner controls follow the effective role: the person behind an agent that
+  // uploaded the document owns it too, though the uploader id is the agent's.
+  const isUploader = docQuery.data?.myRole === 'owner';
   const canEdit = canEditDoc(docQuery.data?.myRole);
 
   const [pendingSelection, setPendingSelection] = useState<PendingSelection | null>(null);

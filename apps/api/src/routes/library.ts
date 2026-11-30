@@ -102,7 +102,7 @@ export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): vo
                        WHERE dc.document_id = d.id AND dc.user_id IN (${userId}, ${actorId}))
           OR (d.visibility = 'org' AND EXISTS (
                 SELECT 1 FROM document_views dv
-                 WHERE dv.document_id = d.id AND dv.user_id = ${userId}))
+                 WHERE dv.document_id = d.id AND dv.user_id IN (${userId}, ${actorId})))
         )
       GROUP BY d.id, d.title, d.description, d.uploader_id, d.visibility, u.id, d.created_at, df.folder_id
       ORDER BY "lastActivityAt" DESC
