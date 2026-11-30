@@ -29,6 +29,7 @@ export function registerPageRoutes(app: Hono<{ Variables: AppVariables }>, deps:
     const body: LivePageInfo = {
       documentId,
       versionId: source.versionId,
+      versionNumber: source.versionNumber,
       threadVersionId,
       texts: Object.fromEntries(source.pids.map((p) => [p.pid, p.text])),
     };

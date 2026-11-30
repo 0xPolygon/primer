@@ -206,6 +206,8 @@ export interface DocumentSummary {
 export interface LivePageInfo {
   documentId: string;
   versionId: string;
+  /** The base's version number: a later base always has a higher one. */
+  versionNumber: number;
   threadVersionId: string;
   texts: Record<string, string>;
 }

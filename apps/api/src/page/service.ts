@@ -26,19 +26,19 @@ import { readPids, type PidInfo } from './stamp.ts';
 
 type Caller = AuthUser;
 
-export type PageSource = { versionId: string; storageKey: string; originalKey: string | null; html: string; pids: PidInfo[] };
+export type PageSource = { versionId: string; versionNumber: number; storageKey: string; originalKey: string | null; html: string; pids: PidInfo[] };
 
 /** The page's base: its latest version that is not a frozen export, with its pids. */
 export async function loadPageSource(storage: Storage, documentId: string): Promise<PageSource | null> {
   const [base] = await db
-    .select({ id: versions.id, storageKey: versions.storageKey, originalKey: versions.originalKey })
+    .select({ id: versions.id, versionNumber: versions.versionNumber, storageKey: versions.storageKey, originalKey: versions.originalKey })
     .from(versions)
     .where(and(eq(versions.documentId, documentId), eq(versions.liveExport, false)))
     .orderBy(desc(versions.versionNumber))
     .limit(1);
   if (!base) return null;
   const html = await new Response(await storage.get(base.storageKey)).text();
-  return { versionId: base.id, storageKey: base.storageKey, originalKey: base.originalKey, html, pids: readPids(html) };
+  return { versionId: base.id, versionNumber: base.versionNumber, storageKey: base.storageKey, originalKey: base.originalKey, html, pids: readPids(html) };
 }
 
 /** Version 1 of a live document: where its threads live (routes/threads.ts). */

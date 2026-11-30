@@ -40,7 +40,13 @@ export function SuggestionBar({
       setNotice(null);
     };
     locate();
-    return editor.onSelectionChange(locate);
+    // Deciding on a suggestion changes the text, not the selection: look again then too.
+    const offSelection = editor.onSelectionChange(locate);
+    const offChange = editor.onChange(locate);
+    return () => {
+      offSelection();
+      offChange();
+    };
   }, [editor]);
 
   const suggestions = editor.getExtension(SuggestionsExtension);
