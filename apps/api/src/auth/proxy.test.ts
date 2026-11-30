@@ -106,7 +106,7 @@ describe('AUTH_MODE=proxy', () => {
     const unsigned = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(
       JSON.stringify({ sub: 'admin', iss: ISSUER, aud: AUDIENCE, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 300 }),
     ).toString('base64url')}.`;
-    const forged = [
+    const forged: Record<string, string>[] = [
       { [HEADER]: 'admin' },
       { 'x-forwarded-user': 'admin', 'x-forwarded-email': 'admin@example.com' },
       { [HEADER]: unsigned },
