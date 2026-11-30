@@ -18,6 +18,7 @@
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
+import { logger } from '../logger.ts';
 import { actorNameOf } from './actors.ts';
 import {
   DOCUMENT_STATUS_TTL_MS,
@@ -642,15 +643,15 @@ export async function latestEventId(): Promise<number> {
 }
 
 // ───────────────────────── Stream wake-ups ─────────────────────────
-// In-process wake-up for the stream endpoints. A wake carries no rows: each
-// open stream re-reads `id > <last id it sent>` from the database, and since
-// ids follow commit order that read is complete — a reader can never be
-// handed a higher id before a lower one is visible. Fine for the current
-// single-node deployment; swap for Postgres LISTEN/NOTIFY if the API ever
-// scales out horizontally. Wakes are targeted: a commit wakes only the
-// streams of the documents it wrote to and the owner-scoped streams of
-// those documents' owners, so one busy document never makes every open
-// stream re-query.
+// Wake-up for the stream endpoints. A wake carries no rows: each open stream
+// re-reads `id > <last id it sent>` from the database, and since ids follow
+// commit order that read is complete — a reader can never be handed a higher
+// id before a lower one is visible. A commit on this replica wakes its own
+// streams at once; commits on other replicas reach them through
+// `startEventWakePoller`, which polls the durable event cursor. Wakes are
+// targeted: a commit wakes only the streams of the documents it wrote to and
+// the owner-scoped streams of those documents' owners, so one busy document
+// never makes every open stream re-query.
 
 type Wake = () => void;
 const wakesByDoc = new Map<string, Set<Wake>>();
@@ -687,6 +688,62 @@ export function notifyEventsCommitted(touched: Touched): void {
     for (const wake of wakesByDoc.get(documentId) ?? []) wake();
     for (const wake of wakesByOwner.get(ownerId) ?? []) wake();
   }
+}
+
+/**
+ * Wakes this replica's streams for events committed by any replica. Every
+ * replica runs one poller (one query per tick, not one per stream): it reads
+ * the distinct documents and owners of events with `id > lastSeen`, advances
+ * `lastSeen` to the highest id it read, and wakes the local streams for them.
+ * Ids follow commit order (EVENT_ORDER_LOCK_KEY), so `id > lastSeen` skips
+ * nothing, and the newest event is delivered without waiting for a later one.
+ * Streams still read their events from Postgres; this only wakes them.
+ * Returns a function that stops the poller.
+ */
+export function startEventWakePoller(
+  opts: { intervalMs?: number; jitterMs?: number } = {},
+): () => void {
+  const intervalMs = opts.intervalMs ?? 1000;
+  const jitterMs = opts.jitterMs ?? 250;
+  let lastSeen: number | null = null;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const tick = async () => {
+    if (lastSeen === null) {
+      lastSeen = await latestEventId();
+      return;
+    }
+    const rows = (await db.execute(sql`
+      WITH fresh AS (SELECT id, document_id FROM events WHERE id > ${lastSeen})
+      SELECT DISTINCT f.document_id AS "documentId", o.owner AS "ownerId",
+             (SELECT MAX(id) FROM fresh) AS "maxId"
+      FROM fresh f
+      JOIN documents d ON d.id = f.document_id
+      JOIN users u ON u.id = d.uploader_id
+      CROSS JOIN LATERAL (VALUES (d.uploader_id), (u.via_user_id)) AS o(owner)
+      WHERE o.owner IS NOT NULL
+    `)) as unknown as (Touched[number] & { maxId: number | string })[];
+    if (rows.length === 0) return;
+    lastSeen = Math.max(lastSeen, ...rows.map((r) => Number(r.maxId)));
+    notifyEventsCommitted(rows);
+  };
+
+  const schedule = (delay: number) => {
+    timer = setTimeout(() => {
+      void tick()
+        .catch((err) => logger.warn({ err }, 'event wake poller: tick failed'))
+        .finally(() => {
+          if (!stopped) schedule(intervalMs + Math.random() * jitterMs);
+        });
+    }, delay);
+  };
+  schedule(0);
+
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }
 
 // ───────────────────────── Working status ─────────────────────────
