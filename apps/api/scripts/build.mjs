@@ -58,12 +58,6 @@ await build({
   outfile: resolve(apiRoot, 'dist/jobs/purge-cli.js'),
 });
 
-await build({
-  ...common,
-  entryPoints: [resolve(apiRoot, 'src/jobs/reindex-live-cli.ts')],
-  outfile: resolve(apiRoot, 'dist/jobs/reindex-live-cli.js'),
-});
-
 // Copy static assets that the runtime reads directly from disk.
 // The companion script and the vendored Mermaid bundle are served byte-for-byte
 // by their respective routes — esbuild won't bundle them because nothing imports

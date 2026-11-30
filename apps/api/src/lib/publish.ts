@@ -26,6 +26,9 @@ import { transactionWithEvents } from './events.ts';
 import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissions.ts';
 import { carryOpenThreads, loadCarryOrigins } from './threadCarry.ts';
 import { parseDocumentMode } from './documentMode.ts';
+import { deleteDoc, hubConfigured } from '../live/hub-client.ts';
+import { seedLiveDoc } from '../live/service.ts';
+import { logger } from '../logger.ts';
 
 export const MAX_VERSION_NOTE = 500;
 
@@ -96,7 +99,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
   let description: string | null = null;
   let mode: DocumentMode = 'immutable';
   if (existingId === undefined) {
-    const parsed = parseDocumentMode(input.mode, input.format);
+    const parsed = parseDocumentMode(input.mode, input.format, hubConfigured());
     if (!parsed.ok) return refuse(400, 'bad_request', parsed.message, "Pass mode 'immutable', or publish Markdown.", 'validation_failed');
     mode = parsed.mode;
     title = (input.title ?? '').trim();
@@ -131,6 +134,10 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
 
   const documentId = existingId ?? uuidv7();
   const versionId = uuidv7();
+  // A new live document starts with the upload as its content, written into
+  // its (empty) y/hub room as its creator before Primer records the document.
+  // If that fails nothing is recorded; the upload is still kept as version 1.
+  if (mode === 'live') await seedLiveDoc(documentId, actor, new TextDecoder('utf-8').decode(input.content));
   const storageKey = `v1/${versionId}.html`;
   const originalKey = `v1/${versionId}.orig`;
   const htmlBytes = new TextEncoder().encode(rendered.html);
@@ -200,6 +207,9 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     });
   } catch (err) {
     await cleanup();
+    if (mode === 'live') {
+      await deleteDoc(documentId).catch((e) => logger.warn({ err: e, documentId }, 'publish: live room cleanup failed'));
+    }
     if (err instanceof StaleBase) {
       return refuse(
         409,

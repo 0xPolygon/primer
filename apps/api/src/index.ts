@@ -7,6 +7,7 @@ import { storageFromEnv } from './storage/fromEnv.ts';
 import { notifierFromEnv } from './notifications/fromEnv.ts';
 import { startPurgeInterval } from './jobs/purge.ts';
 import { startEventWakePoller } from './lib/events.ts';
+import { startLiveIndexInterval } from './jobs/liveIndex.ts';
 import { mockResolver, makeOktaResolver, type UserResolver } from './auth/resolver.ts';
 import { OpenIdClientAdapter, makeDisabledOktaAdapter, type OktaAdapter } from './auth/okta.ts';
 import { makeProxyResolver, parseMaxTokenAgeSec } from './auth/proxy.ts';
@@ -116,6 +117,8 @@ const purgeIntervalMs = process.env.PURGE_INTERVAL_MS
 const stopPurge = startPurgeInterval({ storage, intervalMs: purgeIntervalMs });
 // Streams on this replica wake for events committed by any replica.
 const stopEventWakes = startEventWakePoller();
+// Live documents' text reaches search after people edit them in the browser.
+const stopLiveIndex = startLiveIndexInterval();
 
 const server = serve({ fetch: app.fetch, port }, () => {
   logger.info({ port, storage: storageDescription, authMode }, 'primer api listening');
@@ -123,7 +126,7 @@ const server = serve({ fetch: app.fetch, port }, () => {
 
 const shutdown = async () => {
   stopEventWakes();
-  await stopPurge();
+  await Promise.all([stopPurge(), stopLiveIndex()]);
   if ('close' in server) {
     const http = server as { close: (cb?: () => void) => void; closeAllConnections?: () => void };
     http.close(() => process.exit(0));

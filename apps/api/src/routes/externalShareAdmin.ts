@@ -252,7 +252,7 @@ export function registerExternalShareAdminRoutes(
   // frozen copy; the live document stays where it is.
   app.post('/api/documents/:docId/external-share/freeze', async (c) => {
     const docId = c.req.param('docId');
-    const gate = await loadDocForManage(docId, c.get('user').id);
+    const gate = await loadDocForManage(docId, c.get('user'));
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);
@@ -262,7 +262,7 @@ export function registerExternalShareAdminRoutes(
 
     let frozen;
     try {
-      frozen = await freezeLiveDocument(deps.storage, docId);
+      frozen = await freezeLiveDocument(deps.storage, docId, c.get('user'));
     } catch (err) {
       if (err instanceof LiveLimitError) return c.json({ error: 'rate_limited', message: err.message }, 429);
       if (err instanceof FreezeError) return c.json({ error: 'cannot_freeze', message: err.message }, 400);

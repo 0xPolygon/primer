@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { AuthUser } from '../app.ts';
 import { logger } from '../logger.ts';
 import { liveDocAccess, type LiveFailure } from './access.ts';
 import { docToPm } from './editor.ts';
@@ -13,7 +14,7 @@ import { editLiveDoc, withLiveDoc } from './transform.ts';
 export type Failure = LiveFailure & { fix?: string };
 export type Outcome<T> = { ok: true; value: T } | Failure;
 
-type Caller = { id: string };
+type Caller = AuthUser;
 
 /**
  * The attribution an agent's edit carries. The only place that decides who an
@@ -28,6 +29,16 @@ function failure(err: unknown): Failure {
   if (err instanceof LiveLimitError) return { ok: false, code: 'rate_limited', message: err.message };
   if (err instanceof OpsError) return { ok: false, code: 'bad_request', message: `op ${err.index}: ${err.message}`, fix: err.fix };
   throw err;
+}
+
+/**
+ * Writes a new live document's first content (its Markdown upload) into its
+ * empty y/hub room, attributed to its creator. The document row does not exist
+ * yet, so there is no access check: the caller is the publish path.
+ */
+export async function seedLiveDoc(documentId: string, creator: AuthUser, markdown: string): Promise<void> {
+  const by: HubAttribution = { source: creator.kind === 'agent' ? 'ai' : 'human', actorId: creator.id };
+  await editLiveDoc(documentId, by, async (before) => (await applyOps(before, [{ op: 'add', position: 'end', blocks: [markdown] }])).doc);
 }
 
 /** Reads a live document's blocks for an agent. */

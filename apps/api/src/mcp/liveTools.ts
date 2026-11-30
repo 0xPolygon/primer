@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { readLiveDoc, editLive, runUndoEnabled, undoLiveRun, type Outcome } from '../live/service.ts';
+import type { AuthUser } from '../app.ts';
 import type { ToolResult } from './tools.ts';
 
 // Block tools for live documents. They are fixed-name additions to the MCP
@@ -23,7 +24,7 @@ function result(outcome: Outcome<unknown>): ToolResult {
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
-export const LIVE_TOOL_HANDLERS: Record<LiveToolName, (args: Record<string, unknown>, user: { id: string }) => Promise<ToolResult>> = {
+export const LIVE_TOOL_HANDLERS: Record<LiveToolName, (args: Record<string, unknown>, user: AuthUser) => Promise<ToolResult>> = {
   primer_get_live_doc: async (args, user) => {
     const format = args.format === 'html' || args.format === 'json' ? args.format : 'markdown';
     const blockIds = Array.isArray(args.blockIds) ? args.blockIds.filter((x): x is string => typeof x === 'string') : undefined;

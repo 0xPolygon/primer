@@ -39,8 +39,11 @@ vi.mock('./hub-client.ts', async () => {
     rollbackRun: async () => {},
     deleteDoc: async () => {},
     recheckAccess: async () => {},
+    hubConfigured: () => true,
   };
 });
+
+const owner = { id: 'mock-user-1', email: 'mock@example.com', displayName: 'Mock', kind: 'person', viaUserId: null } as const;
 
 const block = (id: string, text: string) => ({ id, type: 'paragraph', content: text }) as never;
 
@@ -90,7 +93,7 @@ describe('live documents: agent edits, limits and sharing', () => {
       hub.afterGet = null;
       humanTypes(ydoc, 'b', ' (typed by a person)');
     };
-    const out = await editLive(id, { id: 'mock-user-1' }, [{ op: 'add', at: 'a', position: 'after', blocks: ['Agent **paragraph**'] }]);
+    const out = await editLive(id, owner, [{ op: 'add', at: 'a', position: 'after', blocks: ['Agent **paragraph**'] }]);
     expect(out.ok).toBe(true);
     expect(texts(ydoc)).toEqual(['first', 'Agent paragraph', 'second (typed by a person)']);
     // The patch is attributed to the agent run, and the new text is searchable.
@@ -103,7 +106,7 @@ describe('live documents: agent edits, limits and sharing', () => {
   it('a document over the byte cap is refused with 429 and no PATCH', async () => {
     const { id } = await liveDoc([block('a', 'x'.repeat(500))]);
     process.env.LIVE_MAX_DOC_BYTES = '100';
-    const out = await editLive(id, { id: 'mock-user-1' }, [{ op: 'delete', target: 'a' }]);
+    const out = await editLive(id, owner, [{ op: 'delete', target: 'a' }]);
     expect(out).toMatchObject({ ok: false, code: 'rate_limited' });
     expect(hub.patches).toHaveLength(0);
   });

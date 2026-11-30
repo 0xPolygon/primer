@@ -1,8 +1,7 @@
-import { asc, eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { db } from '../db/client.ts';
-import { documents, documentSearchText } from '../db/schema.ts';
-import { logger } from '../logger.ts';
+import { documentSearchText } from '../db/schema.ts';
 import { exportText } from './export.ts';
 import { withLiveDoc } from './transform.ts';
 
@@ -25,33 +24,4 @@ export async function indexLiveText(documentId: string, pm: PmNode): Promise<voi
 /** Rebuilds one live document's search body from the hub. */
 export async function reindexLiveDoc(documentId: string): Promise<void> {
   await withLiveDoc(documentId, async ({ pm }) => indexLiveText(documentId, pm));
-}
-
-/**
- * Re-indexes live documents, least recently indexed first, so edits people
- * typed (which Primer never sees) reach search. One pass over at most `limit`
- * documents; run it from a scheduled job (`jobs/reindex-live-cli.ts`).
- */
-export async function reindexLiveSweep(limit = 200): Promise<{ indexed: number; failed: number }> {
-  const rows = await db
-    .select({ id: documents.id })
-    .from(documents)
-    .leftJoin(documentSearchText, eq(documentSearchText.documentId, documents.id))
-    .where(sql`${documents.mode} = 'live' AND ${documents.deletedAt} IS NULL`)
-    .orderBy(sql`${documentSearchText.indexedAt} ASC NULLS FIRST`, asc(documents.id))
-    .limit(limit);
-  let indexed = 0;
-  let failed = 0;
-  for (const { id } of rows) {
-    try {
-      await reindexLiveDoc(id);
-      // Touch the row so the next pass starts with documents not yet seen.
-      await db.update(documentSearchText).set({ indexedAt: sql`now()` }).where(eq(documentSearchText.documentId, id));
-      indexed += 1;
-    } catch (err) {
-      failed += 1;
-      logger.warn({ err, documentId: id }, 'live search reindex failed');
-    }
-  }
-  return { indexed, failed };
 }

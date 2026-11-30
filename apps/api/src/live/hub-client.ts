@@ -30,6 +30,11 @@ function hubConfig(): { url: string; secret: string } | null {
   return url && secret ? { url: url.replace(/\/$/, ''), secret } : null;
 }
 
+/** Whether live documents are configured (YHUB_URL and PRIMER_INTERNAL_SECRET). */
+export function hubConfigured(): boolean {
+  return hubConfig() !== null;
+}
+
 function requireHub(): { url: string; secret: string } {
   const hub = hubConfig();
   if (!hub) throw new Error('live documents are not configured (YHUB_URL, PRIMER_INTERNAL_SECRET)');
