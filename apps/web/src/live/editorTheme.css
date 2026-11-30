@@ -277,6 +277,14 @@ html .bn-suggestion-mark--delete {
   text-decoration: line-through;
 }
 
+/* Cursor name labels: BlockNote writes black text over the person's colour
+   inline, unreadable on the dark colours people get. The caret keeps the
+   colour; the name sits on the tooltip surface, readable in both themes. */
+html .bn-editor .bn-collaboration-cursor__base[data-active] .bn-collaboration-cursor__label {
+  background-color: var(--pe-tooltip) !important;
+  color: var(--pe-tooltip-text) !important;
+}
+
 /* A read-only document has no trailing empty block: keep a gap below its last line. */
 html .bn-editor[contenteditable='false'] {
   padding-bottom: 24px;
