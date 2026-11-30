@@ -73,7 +73,16 @@ export default function LiveEditor(props: LiveEditorProps) {
   const [synced, setSynced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [slow, setSlow] = useState(false);
   const qc = useQueryClient();
+
+  // A first sync that takes this long has probably failed: say so and offer a retry.
+  useEffect(() => {
+    if (synced) return;
+    setSlow(false);
+    const timer = setTimeout(() => setSlow(true), 10_000);
+    return () => clearTimeout(timer);
+  }, [synced, attempt]);
 
   // One effect makes and tears down the connection, so a remount (React runs
   // effects twice in development) never reuses a destroyed provider.
@@ -120,8 +129,13 @@ export default function LiveEditor(props: LiveEditorProps) {
   }
   if (!live || !synced) {
     return (
-      <div className="p-6 text-sm text-neutral-600 dark:text-neutral-400" role="status">
-        Connecting…
+      <div className="flex flex-col items-start gap-2 p-6 text-sm text-neutral-600 dark:text-neutral-400" role="status">
+        {slow ? 'Still connecting. Check your connection, then try again.' : 'Connecting…'}
+        {slow && (
+          <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded border border-neutral-400 px-3 py-1 text-sm text-neutral-800 dark:border-neutral-600 dark:text-neutral-200">
+            Try again
+          </button>
+        )}
       </div>
     );
   }
