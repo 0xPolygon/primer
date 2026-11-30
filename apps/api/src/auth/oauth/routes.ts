@@ -1,4 +1,4 @@
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { registerOAuthMetadataRoutes } from './metadata.ts';
 import { registerOAuthRegistrationRoute } from './register.ts';
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
@@ -9,6 +9,7 @@ import { oauthRateLimitMiddleware } from './rateLimit.ts';
 export interface OAuthRoutesDeps {
   issuer: string;
   sessionCookieName: string;
+  proxy?: { user: (c: Context) => Promise<{ id: string } | null>; origin: string };
 }
 
 export function registerOAuthRoutes(app: Hono<any>, deps: OAuthRoutesDeps): void {
@@ -21,7 +22,10 @@ export function registerOAuthRoutes(app: Hono<any>, deps: OAuthRoutesDeps): void
 
   registerOAuthMetadataRoutes(app, { issuer: deps.issuer });
   registerOAuthRegistrationRoute(app);
-  registerOAuthAuthorizationRoutes(app, { sessionCookieName: deps.sessionCookieName });
+  registerOAuthAuthorizationRoutes(app, {
+    sessionCookieName: deps.sessionCookieName,
+    ...(deps.proxy ? { proxy: deps.proxy } : {}),
+  });
   registerOAuthTokenRoute(app);
   registerOAuthRevocationRoute(app);
 }

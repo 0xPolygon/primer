@@ -40,6 +40,9 @@ export interface BodyText {
   /** For each character of `text`, whether it is a block-boundary space that
    *  the DOM text doesn't have. */
   synthetic: boolean[];
+  /** For each character of `text`, whether it is a space at a block boundary
+   *  (synthetic or real): matching may use it or skip it. */
+  boundary: boolean[];
 }
 
 const BLOCKS = new Set(
@@ -71,20 +74,34 @@ export function bodyText(html: string): BodyText {
   let text = '';
   const rawOffset: number[] = [];
   const synthetic: boolean[] = [];
-  const push = (ch: string, at: number, fake: boolean): void => {
+  const boundary: boolean[] = [];
+  const push = (ch: string, at: number, fake: boolean, edge: boolean): void => {
     text += ch;
     rawOffset.push(at);
     synthetic.push(fake);
+    boundary.push(edge);
   };
   for (let i = 0; i < raw.length; i++) {
-    if (breaks.has(i) && text.length > 0 && !text.endsWith(' ')) push(' ', i, true);
-    if (/\s/.test(raw[i])) {
-      if (!text.endsWith(' ')) push(' ', i, false);
+    const edge = breaks.has(i) && text.length > 0;
+    const space = /\s/.test(raw[i]);
+    // The boundary's space is the real whitespace there when there is any (the
+    // DOM text has it); only a boundary with none gets a synthetic one.
+    if (edge && text.endsWith(' ')) boundary[boundary.length - 1] = true;
+    else if (edge && !space) push(' ', i, true, true);
+    if (space) {
+      if (!text.endsWith(' ')) push(' ', i, false, edge);
     } else {
-      push(raw[i], i, false);
+      push(raw[i], i, false, false);
     }
   }
-  return { text, rawOffset, synthetic };
+  return { text, rawOffset, synthetic, boundary };
+}
+
+/** A context cut at a fixed code-unit count can split a surrogate pair; a lone
+ *  surrogate can't be stored (Postgres jsonb rejects it). Drop a dangling half. */
+function wholeChars(s: string, side: 'prefix' | 'suffix'): string {
+  if (side === 'prefix') return /^[\uDC00-\uDFFF]/.test(s) ? s.slice(1) : s;
+  return /[\uD800-\uDBFF]$/.test(s) ? s.slice(0, -1) : s;
 }
 
 function collapse(s: string): string {
@@ -100,7 +117,7 @@ function matchAt(body: BodyText, needle: string, at: number, from = 0): number {
     if (body.text[i] === needle[j]) {
       i++;
       j++;
-    } else if (body.synthetic[i]) i++;
+    } else if (body.boundary[i]) i++;
     else return -1;
   }
   return i;
@@ -111,7 +128,7 @@ function occurrences(body: BodyText, needle: string): [number, number][] {
   const out: [number, number][] = [];
   if (needle.length === 0) return out;
   for (let i = 0; i < body.text.length; i++) {
-    if (body.synthetic[i] && needle[0] !== ' ') continue;
+    if (body.boundary[i] && needle[0] !== ' ') continue;
     const end = matchAt(body, needle, i);
     if (end !== -1) out.push([i, end]);
   }
@@ -149,9 +166,9 @@ function quoteInOrigin(
   // Legacy anchors carry their own context.
   if (typeof anchor.prefix === 'string' && typeof anchor.suffix === 'string') {
     return {
-      prefix: collapse(anchor.prefix).slice(-CONTEXT_CHARS),
+      prefix: wholeChars(collapse(anchor.prefix).slice(-CONTEXT_CHARS), 'prefix'),
       quote,
-      suffix: collapse(anchor.suffix).slice(0, CONTEXT_CHARS),
+      suffix: wholeChars(collapse(anchor.suffix).slice(0, CONTEXT_CHARS), 'suffix'),
     };
   }
 
@@ -172,9 +189,9 @@ function quoteInOrigin(
     at = hits[0];
   }
   return {
-    prefix: origin.text.slice(Math.max(0, at[0] - CONTEXT_CHARS), at[0]),
+    prefix: wholeChars(origin.text.slice(Math.max(0, at[0] - CONTEXT_CHARS), at[0]), 'prefix'),
     quote,
-    suffix: origin.text.slice(at[1], at[1] + CONTEXT_CHARS),
+    suffix: wholeChars(origin.text.slice(at[1], at[1] + CONTEXT_CHARS), 'suffix'),
   };
 }
 
@@ -201,9 +218,9 @@ export function placeTextRange(
   for (const [from] of occurrences(target, q.prefix + q.quote)) {
     const start = matchAt(target, q.prefix, from);
     if (start === -1) continue;
-    // The synthetic space between the context and the quote belongs to neither.
+    // The block-boundary space between the context and the quote belongs to neither.
     let qs = start;
-    while (target.synthetic[qs] && q.quote[0] !== ' ') qs++;
+    while (target.boundary[qs] && q.quote[0] !== ' ') qs++;
     found.set(qs, matchAt(target, q.quote, qs));
   }
   for (const [from] of occurrences(target, q.quote + q.suffix)) found.set(from, matchAt(target, q.quote, from));
@@ -212,36 +229,46 @@ export function placeTextRange(
   return {
     type: 'text-range',
     selectorText: domText(target, from, to),
-    prefix: domText(target, from - CONTEXT_CHARS, from),
-    suffix: domText(target, to, to + CONTEXT_CHARS),
+    prefix: wholeChars(domText(target, from - CONTEXT_CHARS, from), 'prefix'),
+    suffix: wholeChars(domText(target, to, to + CONTEXT_CHARS), 'suffix'),
     containerPath: 'body',
   };
 }
 
+/** Takes the lock a publish holds exclusively (the document row), so a thread
+ *  state change and a publish run one after the other: the publish then sees
+ *  the thread as it was left, and the change sees the version the publish made. */
+export async function lockDocumentForThreads(tx: Tx, documentId: string): Promise<void> {
+  await tx.execute(sql`SELECT id FROM documents WHERE id = ${documentId} FOR SHARE`);
+}
+
 /**
- * Gives a reopened thread a placement on the document's latest version. Resolved
- * threads stay behind at publish, so one reopened later has none there and would
- * be invisible until the next publish. Element anchors carry over unchanged; a
- * text range cannot be matched without the version text, so it shows as "context
- * changed" until the next publish matches it. No-op when it is already placed.
+ * Gives a thread that is open again a placement on the document's latest version
+ * and returns that version's id (null when the thread or version is missing).
+ * Resolved threads and threads without a live comment stay behind at publish,
+ * so one that comes back later has no placement there and would be invisible
+ * until the next publish. Element anchors carry over unchanged; a text range
+ * cannot be matched without the version text, so it shows as "context changed"
+ * until the next publish matches it. Call under `lockDocumentForThreads`.
  */
-export async function placeReopened(tx: Tx, threadId: string): Promise<void> {
+export async function placeReopened(tx: Tx, threadId: string): Promise<string | null> {
   const [t] = await tx
     .select({ documentId: threads.documentId, anchor: threads.anchor })
     .from(threads)
     .where(eq(threads.id, threadId));
-  if (!t) return;
+  if (!t) return null;
   const [latest] = await tx
     .select({ id: versions.id })
     .from(versions)
     .where(eq(versions.documentId, t.documentId))
     .orderBy(desc(versions.versionNumber))
     .limit(1);
-  if (!latest) return;
+  if (!latest) return null;
   await tx
     .insert(threadPlacements)
     .values({ threadId, versionId: latest.id, anchor: isElementPathAnchor(t.anchor) ? t.anchor : null })
     .onConflictDoNothing();
+  return latest.id;
 }
 
 const OPEN_THREADS_WHERE = (documentId: string) =>

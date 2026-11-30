@@ -68,6 +68,9 @@ describe('event wakes across replicas', () => {
       const stop = startEventWakePoller(POLL);
       try {
         await settle(150);
+        // Taking the baseline wakes streams that opened before it was read.
+        expect(wake).toHaveBeenCalledTimes(1);
+        wake.mockClear();
         await remoteEvent(documentId, 1);
         await vi.waitFor(() => expect(wake).toHaveBeenCalledTimes(1), { timeout: 500, interval: 20 });
         // Nothing new: no further wakes for the same event.

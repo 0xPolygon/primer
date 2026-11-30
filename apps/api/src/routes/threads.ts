@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { placeReopened } from '../lib/threadCarry.ts';
+import { lockDocumentForThreads, placeReopened, type Tx } from '../lib/threadCarry.ts';
 import { eq, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
@@ -217,7 +217,8 @@ export async function resolveThread(user: AuthUser, threadId: string): Promise<R
   if (!authz.ok) return authz;
   const { ctx } = authz;
 
-  await transactionWithEvents(async (tx, emit) => {
+  const refused = await transactionWithEvents(async (tx, emit) => {
+    if (!(await lockThreadForMutation(tx, threadId, ctx.docId, user))) return true;
     await tx
       .update(threads)
       .set({ resolvedAt: new Date(), resolvedBy: user.id })
@@ -228,7 +229,9 @@ export async function resolveThread(user: AuthUser, threadId: string): Promise<R
       type: 'thread.resolved',
       payload: { document_id: ctx.docId, thread_id: threadId, by: user.id },
     });
+    return false;
   });
+  if (refused) return { ok: false, status: 403, error: 'forbidden', refusal: AGENT_BLOCKED };
   const dto = await loadThreadDTO(threadId);
   if (!dto) return { ok: false, status: 404, error: 'not_found', refusal: THREAD_NOT_FOUND };
   return { ok: true, thread: dto };
@@ -403,7 +406,7 @@ export function registerThreadRoutes(
     // Lock the document row (a publish holds it exclusively) and recheck: a publish that
     // committed since the check above would leave this thread placed only on the old version.
     const stale = await transactionWithEvents(async (tx, emit) => {
-      await tx.execute(sql`SELECT id FROM documents WHERE id = ${latestRow.doc_id} FOR SHARE`);
+      await lockDocumentForThreads(tx, latestRow.doc_id);
       const [now] = (await tx.execute(sql`
         SELECT MAX(version_number)::int AS max_n FROM versions WHERE document_id = ${latestRow.doc_id}
       `)) as unknown as { max_n: number }[];
@@ -472,7 +475,8 @@ export function registerThreadRoutes(
     if (!authz.ok) return c.json({ error: authz.error, refusal: authz.refusal }, authz.status);
     const { ctx } = authz;
 
-    await transactionWithEvents(async (tx, emit) => {
+    const refused = await transactionWithEvents(async (tx, emit) => {
+      if (!(await lockThreadForMutation(tx, threadId, ctx.docId, user))) return true;
       await tx
         .update(threads)
         .set({ resolvedAt: null, resolvedBy: null })
@@ -484,11 +488,34 @@ export function registerThreadRoutes(
         type: 'thread.updated',
         payload: { document_id: ctx.docId, thread_id: threadId, by: user.id },
       });
+      return false;
     });
+    if (refused) return c.json({ error: 'forbidden', refusal: AGENT_BLOCKED }, 403);
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);
   });
+}
+
+const AGENT_BLOCKED: Refusal = {
+  code: 'forbidden',
+  message: 'A person wrote in this thread, so an agent cannot resolve or reopen it.',
+  fix: 'Reply in the thread and ask a person to resolve it.',
+};
+
+/** Locks what a resolve or reopen changes, then decides whether this caller may.
+ *  The document lock orders it against a publish; the thread lock conflicts with
+ *  the key-share a new comment's insert takes, so "a person wrote here" is judged
+ *  on the thread as it is when the change is made. False when an agent is barred. */
+async function lockThreadForMutation(tx: Tx, threadId: string, docId: string, user: AuthUser): Promise<boolean> {
+  await lockDocumentForThreads(tx, docId);
+  await tx.execute(sql`SELECT id FROM threads WHERE id = ${threadId} FOR UPDATE`);
+  if (user.kind !== 'agent') return true;
+  const [row] = (await tx.execute(sql`
+    SELECT EXISTS (SELECT 1 FROM comments c INNER JOIN users u ON u.id = c.author_id
+                    WHERE c.thread_id = ${threadId} AND u.kind = 'person') AS "personWrote"
+  `)) as unknown as { personWrote: boolean }[];
+  return !row.personWrote;
 }
 
 const THREAD_NOT_FOUND: Refusal = {
@@ -532,11 +559,7 @@ async function authorizeThreadMutation(
       ok: false,
       status: 403,
       error: 'forbidden',
-      refusal: {
-        code: 'forbidden',
-        message: 'A person wrote in this thread, so an agent cannot resolve or reopen it.',
-        fix: 'Reply in the thread and ask a person to resolve it.',
-      },
+      refusal: AGENT_BLOCKED,
     };
   }
   if (eff === 'owner' || row.firstAuthorId === user.id) return { ok: true, ctx };

@@ -32,7 +32,10 @@ services:
       - "127.0.0.1:${PRIMER_PORT:-3000}:3000"
     environment:
       AUTH_MODE: ${AUTH_MODE:-proxy}
-      DATABASE_URL: postgres://primer:${POSTGRES_PASSWORD}@postgres:5432/primer
+      # The password goes in on its own (the driver reads PGPASSWORD) so any
+      # character is safe: a URL would need it percent-encoded.
+      DATABASE_URL: postgres://primer@postgres:5432/primer
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       STORAGE_BACKEND: filesystem
       STORAGE_ROOT: /data/blobs
       AUTH_BASE_URL: ${AUTH_BASE_URL:?set AUTH_BASE_URL (the public https URL) in .env}

@@ -410,14 +410,17 @@ function runEventStream(
       try {
         do {
           again = false;
-          const read = nextReader ?? (await open());
-          nextReader = null;
-          if (read === null) {
-            await shutdown();
-            return;
-          }
           for (;;) {
             if (closed) return;
+            // Access is re-checked before every bounded page, so rows are
+            // only read while the reader still holds access (the first page
+            // reuses the check made when the stream was opened).
+            const read = nextReader ?? (await open());
+            nextReader = null;
+            if (read === null) {
+              await shutdown();
+              return;
+            }
             const page = await read(cursor);
             for (const row of page.rows) {
               if (closed) return;

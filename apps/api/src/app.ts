@@ -65,6 +65,7 @@ export interface AppDeps {
   notifier: Notifier;
   userResolver?: UserResolver;     // defaults to mockResolver (tests + dev)
   oktaAdapter?: OktaAdapter;            // NEW
+  proxySignIn?: UserResolver;           // AUTH_MODE=proxy: the proxy-only resolver (no bearer), for OAuth authorize/consent
   proxyAuth?: boolean;                  // AUTH_MODE=proxy: no login flow, 401 page instead
   authCookieName?: string;              // NEW; defaults to 'primer_sid'
   authStateCookieName?: string;         // NEW; defaults to 'primer_auth_state'
@@ -140,6 +141,19 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
     registerOAuthRoutes(app, {
       issuer,
       sessionCookieName: deps.authCookieName ?? 'primer_sid',
+      // Proxy deployments have no session cookie: the verified proxy identity
+      // (never a bearer token) signs the person in for authorize and consent.
+      ...(deps.proxySignIn
+        ? {
+            proxy: {
+              origin: new URL(issuer).origin,
+              user: async (c) => {
+                const u = await deps.proxySignIn!(c);
+                return u?.kind === 'person' ? u : null;
+              },
+            },
+          }
+        : {}),
     });
     registerMcpRoute(app, {
       storage: deps.storage,
