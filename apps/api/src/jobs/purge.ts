@@ -2,6 +2,7 @@ import { sql, eq } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { documents, versions } from '../db/schema.ts';
 import { logger } from '../logger.ts';
+import { deleteDoc } from '../live/hub-client.ts';
 import type { Storage } from '../storage/types.ts';
 
 export const RESTORE_WINDOW_DAYS = 30;
@@ -30,6 +31,15 @@ export async function purgeExpiredDocuments(deps: { storage: Storage }): Promise
   `)) as unknown as { id: string }[];
 
   for (const { id: docId } of candidates) {
+    // Erase the live copy first: if y/hub is unreachable the row stays, and
+    // the next purge round retries, rather than losing the only pointer to it.
+    try {
+      await deleteDoc(docId);
+    } catch (err) {
+      logger.warn({ docId, err }, 'purge: live document delete failed; retrying next round');
+      continue;
+    }
+
     const versionRows = await db
       .select({ id: versions.id, storageKey: versions.storageKey })
       .from(versions)

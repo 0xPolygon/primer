@@ -1,6 +1,10 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+  # y/hub's own image (npm, its own lockfile): y/hub depends on uWebSockets.js
+  # from GitHub, which blockExoticSubdeps refuses, and it runs as a separate
+  # AGPL process that apps/* never import. See packages/yhub-auth/README.md.
+  - '!packages/yhub-auth'
   # Versioning shells only — each plugin's package.json exists so changesets
   # can version it; the mirror script copies that version into the plugin
   # manifest Claude Code clients actually read (.claude-plugin/plugin.json).

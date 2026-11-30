@@ -12,6 +12,7 @@ import {
 import { documents, documentCollaborators, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
+import { recheckAccess } from '../live/hub-client.ts';
 import {
   canManage,
   canRead,
@@ -163,6 +164,7 @@ export function registerCollaboratorRoutes(
       grantedBy: user.id,
       createdAt: createdAt.toISOString(),
     };
+    await recheckAccess(docId);
     return c.json(body, 201);
   });
 
@@ -201,6 +203,7 @@ export function registerCollaboratorRoutes(
       .update(documentCollaborators)
       .set({ role })
       .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+    await recheckAccess(docId);
 
     const [row] = await db
       .select({
@@ -235,6 +238,7 @@ export function registerCollaboratorRoutes(
     await db
       .delete(documentCollaborators)
       .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+    await recheckAccess(docId);
     return new Response(null, { status: 204 });
   });
 }

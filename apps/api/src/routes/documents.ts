@@ -14,6 +14,7 @@ import {
   type Visibility,
 } from '../lib/permissions.ts';
 import { tokenScopes } from '../auth/scopes.ts';
+import { recheckAccess } from '../live/hub-client.ts';
 
 export function registerDocumentRoutes(
   app: Hono<{ Variables: AppVariables }>,
@@ -194,6 +195,7 @@ export function registerDocumentRoutes(
     }
 
     await db.update(documents).set(updates).where(eq(documents.id, docId));
+    if (hasVisibility) await recheckAccess(docId);
 
     const [updated] = await db
       .select({
@@ -249,6 +251,7 @@ export function registerDocumentRoutes(
     } else {
       deletedAt = new Date();
       await db.update(documents).set({ deletedAt }).where(eq(documents.id, docId));
+      await recheckAccess(docId);
     }
 
     return c.json({ id: docId, deletedAt: deletedAt.toISOString() }, 200);
