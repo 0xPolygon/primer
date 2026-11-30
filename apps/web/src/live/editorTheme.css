@@ -186,6 +186,19 @@ html .bn-ariakit .bn-snapshot.selected:hover {
   background-color: var(--pe-accent-soft);
   color: var(--pe-text);
 }
+/* BlockNote paints the selected card's date and menu white for its dark
+   accent; on Primer's soft accent they must stay text-coloured. */
+html .bn-ariakit .bn-snapshot.selected :is(.bn-snapshot-date, .bn-ak-button) {
+  color: var(--pe-text);
+}
+/* Long author names wrap inside the card instead of running past it. */
+html .bn-ariakit :is(.bn-snapshot-body, .bn-snapshot-user, .bn-snapshot-user > span) {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 html .bn-ariakit :is(.bn-snapshot-comparison-source, .bn-snapshot.comparing) {
   border-color: var(--pe-accent);
   box-shadow: 0 0 0 1px var(--pe-accent);
