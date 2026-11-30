@@ -131,16 +131,21 @@ export function DocumentPage() {
       : `/d/${canonicalDocId}`;
     return <Navigate to={target} replace />;
   }
-  // A numbered version is a stored snapshot (a live document's frozen exports too).
-  if (versionNumberParam) return <DocumentPageInner />;
-  return <DocumentModeSwitch docId={canonicalDocId ?? ''} />;
+  return <DocumentModeSwitch docId={canonicalDocId ?? ''} versionNumber={versionNumberParam} />;
 }
 
-/** Live documents have their own page; immutable ones render exactly as before. */
-function DocumentModeSwitch({ docId }: { docId: string }) {
+/**
+ * Live documents have their own page; immutable ones render exactly as before.
+ * A live document's version 1 is its live text (its threads hang there, and
+ * comment links name it); its later versions are frozen exports, shown as
+ * stored snapshots.
+ */
+function DocumentModeSwitch({ docId, versionNumber }: { docId: string; versionNumber: string | undefined }) {
   const docQuery = useDocument(docId);
   if (docQuery.isPending) return <p className="p-6 text-sm text-neutral-600 dark:text-neutral-400">Loading…</p>;
-  if (docQuery.data?.document.mode === 'live') return <LiveDocumentPage docId={docId} />;
+  if (docQuery.data?.document.mode === 'live' && (versionNumber === undefined || versionNumber === '1')) {
+    return <LiveDocumentPage docId={docId} />;
+  }
   return <DocumentPageInner />;
 }
 

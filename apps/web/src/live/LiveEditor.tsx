@@ -64,12 +64,10 @@ export default function LiveEditor(props: LiveEditorProps) {
         // change too). Still allowed: reload the role and reconnect at the new level.
         created.provider.on('closed', (event: { code: number }) => {
           if (event.code !== 4401 || cancelled) return;
+          // The role comes back before the editor does, so it never opens at the old level.
           fetchLiveInfo(props.documentId)
-            .then(() => {
-              if (cancelled) return;
-              void qc.invalidateQueries({ queryKey: ['document', props.documentId] });
-              setAttempt((n) => n + 1);
-            })
+            .then(() => qc.refetchQueries({ queryKey: ['document', props.documentId] }))
+            .then(() => !cancelled && setAttempt((n) => n + 1))
             .catch(() => undefined);
         });
         if (created.provider.synced) setSynced(true);

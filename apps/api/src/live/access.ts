@@ -5,7 +5,8 @@ import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import { canEdit, canRead, loadEffectiveRole, type EffectiveRole, type Visibility } from '../lib/permissions.ts';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Lowercase only (one y/hub room per document; see routes/live.ts).
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** A live, undeleted document and the caller's role on it; null when there is
  *  none or the caller can't read it (both read as "not found"). */

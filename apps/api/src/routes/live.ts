@@ -4,13 +4,16 @@ import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import { tokenScopes } from '../auth/scopes.ts';
 import { hubPermissions, liveAccess } from '../live/access.ts';
+import { bodyLimit } from 'hono/body-limit';
 import { decodeAny } from 'lib0/buffer';
 import { hubRoom, INTERNAL_HEADER, restoreToVersion, type RestoreRequest } from '../live/hub-client.ts';
 import { logger } from '../logger.ts';
 
 export const INTERNAL_PERMISSIONS_PATH = '/internal/live/permissions';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Lowercase only: y/hub keys rooms by the exact string, so one document must
+// have one spelling (Postgres would accept any casing).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest();
 
@@ -91,20 +94,25 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
    * editors restore by time range and content ids only, and keeps run undo
    * (rollback by attribution) to itself.
    */
-  app.post('/hub/api/rollback/v1/:org/:docId', async (c) => {
-    const documentId = c.req.param('docId');
-    if (c.req.param('org') !== (process.env.HUB_ORG || 'primer') || !UUID_RE.test(documentId)) return c.json({ error: 'not_found' }, 404);
-    const access = await liveAccess(c.get('user'), c.get('authMethod'), tokenScopes(c), documentId);
-    if (access === 'none') return c.json({ error: 'not_found' }, 404);
-    if (access !== 'write') return c.json({ error: 'forbidden' }, 403);
-    const restore = parseRestore(new Uint8Array(await c.req.arrayBuffer()));
-    if (!restore) return c.json({ error: 'invalid_body', message: 'A restore takes from, to and contentIds only.' }, 400);
-    try {
-      await restoreToVersion(documentId, restore, c.get('user').id);
-    } catch (err) {
-      logger.warn({ err, documentId }, 'live: restore failed');
-      return c.json({ error: 'restore_failed' }, 502);
-    }
-    return c.body(null, 200);
-  });
+  app.post(
+    '/hub/api/rollback/v1/:org/:docId',
+    // A restore names a time range and content ids: small.
+    bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json({ error: 'too_large' }, 413) }),
+    async (c) => {
+      const documentId = c.req.param('docId');
+      if (c.req.param('org') !== (process.env.HUB_ORG || 'primer') || !UUID_RE.test(documentId)) return c.json({ error: 'not_found' }, 404);
+      const access = await liveAccess(c.get('user'), c.get('authMethod'), tokenScopes(c), documentId);
+      if (access === 'none') return c.json({ error: 'not_found' }, 404);
+      if (access !== 'write') return c.json({ error: 'forbidden' }, 403);
+      const restore = parseRestore(new Uint8Array(await c.req.arrayBuffer()));
+      if (!restore) return c.json({ error: 'invalid_body', message: 'A restore takes from, to and contentIds only.' }, 400);
+      try {
+        await restoreToVersion(documentId, restore, c.get('user').id);
+      } catch (err) {
+        logger.warn({ err, documentId }, 'live: restore failed');
+        return c.json({ error: 'restore_failed' }, 502);
+      }
+      return c.body(null, 200);
+    },
+  );
 }

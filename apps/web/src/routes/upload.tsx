@@ -5,9 +5,11 @@ import { FileDropZone } from '../components/FileDropZone.tsx';
 import { DesktopOnly } from '../components/DesktopOnly.tsx';
 import { api } from '../lib/fetch.ts';
 import { extractFrontmatterTitle } from '../lib/frontmatterTitle.ts';
+import { useMe } from '../queries/me.ts';
 
 export function UploadPage() {
   const navigate = useNavigate();
+  const serverRunsLive = useMe().data?.liveDocuments === true;
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -58,8 +60,7 @@ export function UploadPage() {
       fd.append('file', file);
       fd.append('title', title);
       if (description) fd.append('description', description);
-      // Live is the server's default for Markdown when it runs live documents.
-      if (!liveAvailable || mode === 'immutable') fd.append('mode', 'immutable');
+      fd.append('mode', liveAvailable ? mode : 'immutable');
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
       if (!res.ok) {
@@ -78,7 +79,8 @@ export function UploadPage() {
 
   // Live editing supports Markdown for now; HTML uploads are immutable.
   const lowerName = file?.name.toLowerCase() ?? '';
-  const liveAvailable = !file || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
+  const markdown = !file || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
+  const liveAvailable = serverRunsLive && markdown;
   const canSubmit = file !== null && title.trim().length > 0 && !submitting;
 
   return (
@@ -134,7 +136,11 @@ export function UploadPage() {
                 <span>
                   <span className="block text-sm font-medium">{label}</span>
                   <span className="block text-xs text-neutral-600 dark:text-neutral-400">
-                    {disabled ? 'Live editing supports Markdown for now. HTML uploads are immutable.' : hint}
+                    {disabled
+                      ? serverRunsLive
+                        ? 'Live editing supports Markdown for now. HTML uploads are immutable.'
+                        : 'This server does not run live documents.'
+                      : hint}
                   </span>
                 </span>
               </label>

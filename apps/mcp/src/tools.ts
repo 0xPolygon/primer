@@ -385,9 +385,14 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
           resolvedVersionId = versionId;
         } else {
           const detail = await auth.client.getDocument(documentId!);
-          resolvedVersionId = detail.latestVersion.id;
+          // A live document's threads are on version 1 (its later versions are frozen exports).
+          const target =
+            detail.document.mode === 'live'
+              ? ((await auth.client.listVersions(documentId!)).versions.find((v) => v.versionNumber === 1) ?? detail.latestVersion)
+              : detail.latestVersion;
+          resolvedVersionId = target.id;
           docTitle = detail.document.title;
-          versionNumber = detail.latestVersion.versionNumber;
+          versionNumber = target.versionNumber;
         }
         const threads = await auth.client.getVersionThreads(resolvedVersionId);
         return ok({

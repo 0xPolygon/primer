@@ -39,14 +39,15 @@ function useInvalidating<TArgs>(docId: string, fn: (args: TArgs) => Promise<Resp
     mutationFn: async (args: TArgs) => {
       const res = await fn(args);
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? `HTTP ${res.status}`);
+        const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+        throw new Error(body?.message ?? body?.error ?? `HTTP ${res.status}`);
       }
       return res.json();
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: key(docId) });
       void qc.invalidateQueries({ queryKey: ['document', docId] }); // badge flag
+      void qc.invalidateQueries({ queryKey: ['versions', docId] }); // a live freeze adds one
     },
   });
 }

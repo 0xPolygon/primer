@@ -48,9 +48,10 @@ export async function indexUpdatedLiveDocs(): Promise<LiveIndexReport> {
           } catch (err) {
             report.failed += 1;
             logger.warn({ err, documentId: id }, 'live index: reindex failed');
-            // Over the byte cap stays over it: skip. Anything else (y/hub
-            // down, slots busy) retries this page on the next run.
-            if (!(err instanceof LiveLimitError && !err.retryable)) break pages;
+            // Busy transform slots retry this page on the next run; any other
+            // failure is this document's own, so it is skipped (re-indexed on
+            // its next change) rather than holding up everyone else's.
+            if (err instanceof LiveLimitError && err.retryable) break pages;
           }
         }
         await db

@@ -130,7 +130,11 @@ export function ExternalSharePanel({ docId }: Props) {
               >
                 Publish the current text
               </button>
-            ) : (
+            ) : null}
+            {live && publishLive.error && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{publishLive.error.message}</p>
+            )}
+            {live ? null : (
             <div className="mt-2 flex items-center gap-2">
               <select
                 value={publishTarget}

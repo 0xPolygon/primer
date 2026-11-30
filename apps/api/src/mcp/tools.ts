@@ -462,11 +462,12 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         versionId = args.versionId;
       } else if (typeof args.documentId === 'string' && args.documentId.length > 0) {
         const docId = args.documentId;
-        // Resolve to latest version
+        // Resolve to the latest version; a live document's threads are on version 1.
         const [latestVersion] = await db
           .select({ id: versions.id, versionNumber: versions.versionNumber })
           .from(versions)
-          .where(eq(versions.documentId, docId))
+          .innerJoin(documents, eq(documents.id, versions.documentId))
+          .where(and(eq(versions.documentId, docId), sql`(${documents.mode} <> 'live' OR ${versions.versionNumber} = 1)`))
           .orderBy(desc(versions.versionNumber))
           .limit(1);
         if (!latestVersion) return err('not_found', 'document has no versions');

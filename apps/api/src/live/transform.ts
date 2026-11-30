@@ -1,5 +1,6 @@
 import type { Node as PmNode } from '@tiptap/pm/model';
-import { pmnodeToDelta } from '@y/prosemirror';
+import { $prosemirrorDelta, pmnodeToDelta } from '@y/prosemirror';
+import * as delta from 'lib0/delta';
 import { blockNoteTransformer, docDiffToDelta } from '@blocknote/core/y';
 import * as Y from '@y/y';
 import { docToPm, isEmptyDoc, LIVE_FRAGMENT } from './editor.ts';
@@ -41,11 +42,25 @@ export async function editLiveDoc(
     const fragment = ydoc.get(LIVE_FRAGMENT);
     const before = Y.encodeStateVector(ydoc);
     // An empty fragment has no blocks to diff against: write the whole document.
-    const delta = isEmptyDoc(ydoc)
+    // Otherwise the ProseMirror diff goes through BlockNote's transformer, as
+    // the browser's sync does: its block groups are not one-to-one with the
+    // Y fragment's, so a raw ProseMirror delta could delete a group a person
+    // just added a block to.
+    const change = isEmptyDoc(ydoc)
       ? pmnodeToDelta(after, { transformer: blockNoteTransformer } as never)
-      : docDiffToDelta(pm, after);
-    fragment.applyDelta(delta as never);
+      : toYDelta(fragment, pm, after);
+    fragment.applyDelta(change as never);
     await patchDoc(documentId, Y.encodeStateAsUpdate(ydoc, before), by);
     return { after };
   });
+}
+
+/** The Y-side delta for turning `before` (the fragment's current projection) into `after`. */
+function toYDelta(fragment: ReturnType<Y.Doc['get']>, before: PmNode, after: PmNode): unknown {
+  const render = (fragment as any).toDeltaDeep({ renderer: null });
+  const t = (blockNoteTransformer as any)({ getState: () => render, schema: before.type.schema })($prosemirrorDelta).init();
+  // Teach the transformer the fragment's current shape, then map the view-side diff back.
+  t.applyA(delta.cloneDeep(render));
+  const diff = docDiffToDelta(before, after);
+  return t.applyB(diff).a ?? diff;
 }

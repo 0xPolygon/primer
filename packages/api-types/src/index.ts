@@ -178,6 +178,8 @@ export interface MeResponse extends UserDTO {
   kind: ActorKind;
   /** The person an agent acts via; null for people. */
   viaUserId: string | null;
+  /** Whether this server runs live documents (y/hub is configured). */
+  liveDocuments: boolean;
 }
 
 /** One of the caller's agents (GET /api/agents). */

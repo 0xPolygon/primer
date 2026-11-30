@@ -10,7 +10,8 @@ const MAX_INDEXED_CHARS = 1_000_000;
 
 /** Stores `pm`'s text as the document's search body (a no-op when unchanged). */
 export async function indexLiveText(documentId: string, pm: PmNode): Promise<void> {
-  const body = exportText(pm).slice(0, MAX_INDEXED_CHARS);
+  // Postgres text can't hold NUL, which Yjs text can.
+  const body = exportText(pm).replaceAll('\u0000', '').slice(0, MAX_INDEXED_CHARS);
   await db
     .insert(documentSearchText)
     .values({ documentId, body })

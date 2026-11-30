@@ -12,8 +12,7 @@ export type LiveOp =
   | { op: 'add'; position: EdgePosition; blocks: BlockInput[] }
   | { op: 'update'; target: string; block: BlockInput }
   | { op: 'replaceRange'; from: string; to: string; blocks: BlockInput[] }
-  | { op: 'delete'; target: string }
-  | { op: 'move'; target: string; at: string; position: Position };
+  | { op: 'delete'; target: string };
 
 export const MAX_OPS = 200;
 const MAX_BLOCKS_PER_OP = 500;
@@ -174,6 +173,15 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
   const existing = new Set(blockIds(doc));
   const track = (index: number, nodes: PmNode[]) => {
     for (const node of nodes) {
+      node.descendants((n) => {
+        if (n.type.name === 'blockContainer' && (typeof n.attrs.id !== 'string' || n.attrs.id === '')) {
+          throw new OpsError(index, 'A block id is a non-empty string.', 'Leave out the id, or send it as a string.');
+        }
+        return true;
+      });
+      if (node.type.name === 'blockContainer' && (typeof node.attrs.id !== 'string' || node.attrs.id === '')) {
+        throw new OpsError(index, 'A block id is a non-empty string.', 'Leave out the id, or send it as a string.');
+      }
       for (const id of blockIds(node)) {
         if (existing.has(id)) throw new OpsError(index, `Block id ${id} is already in the document.`, 'Leave out the id, or pick an unused one.');
         existing.add(id);
@@ -183,7 +191,7 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
   };
 
   for (const [index, op] of ops.entries()) {
-    if (!op || typeof op !== 'object') throw new OpsError(index, 'An op is an object with an `op` field.', 'Send { op: "add" | "update" | "replaceRange" | "delete" | "move", ... }.');
+    if (!op || typeof op !== 'object') throw new OpsError(index, 'An op is an object with an `op` field.', 'Send { op: "add" | "update" | "replaceRange" | "delete", ... }.');
     const o = op as Record<string, unknown>;
     const position = o.position === 'before' || o.position === 'after' || o.position === 'firstChild' ? (o.position as Position) : null;
     switch (o.op) {
@@ -233,28 +241,27 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
         break;
       }
       case 'delete': {
-        deleteBlock(tr, need(index, tr, o.target, 'target'));
-        break;
-      }
-      case 'move': {
-        const target = need(index, tr, o.target, 'target');
-        const at = need(index, tr, o.at, 'at');
-        if (!position) throw new OpsError(index, '`position` must be "before", "after" or "firstChild".', 'Say where the block goes relative to `at`.');
-        if (at.pos >= target.pos && at.pos < target.pos + target.node.nodeSize) {
-          throw new OpsError(index, 'A block cannot move next to itself or into its own children.', 'Pick an `at` block outside the one you move.');
-        }
-        const dest = slot(at, position);
-        const node = target.node;
-        deleteBlock(tr, target);
-        insertNodes(tr, tr.mapping.map(dest.pos), dest.wrap, [node]);
+        const at = need(index, tr, o.target, 'target');
+        // The deleted blocks' ids are free again.
+        for (const id of blockIds(at.node)) existing.delete(id);
+        deleteBlock(tr, at);
         break;
       }
       default:
-        throw new OpsError(index, `Unknown op ${JSON.stringify(o.op)}.`, 'Use add, update, replaceRange, delete or move.');
+        throw new OpsError(index, `Unknown op ${JSON.stringify(o.op)}.`, 'Use add, update, replaceRange or delete.');
     }
   }
-  // The unnamed empty block of a never-written document is not content: drop it once real blocks exist.
-  if (placeholder && tr.doc.firstChild!.childCount > 1 && tr.doc.firstChild!.firstChild!.attrs.id == null) tr.delete(1, 1 + tr.doc.firstChild!.firstChild!.nodeSize);
+  // The unnamed empty block of a never-written document is not content: drop it
+  // once real blocks exist (a start insert leaves it last, an end insert first).
+  if (placeholder && tr.doc.firstChild!.childCount > 1) {
+    const from = tr.steps.length;
+    let pos = 1;
+    tr.doc.firstChild!.forEach((child) => {
+      const map = tr.mapping.slice(from);
+      if (child.attrs.id == null) tr.delete(map.map(pos), map.map(pos + child.nodeSize));
+      pos += child.nodeSize;
+    });
+  }
   // A transform that left the schema (a rare structural clash) is refused, not stored.
   try {
     tr.doc.check();
