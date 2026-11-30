@@ -179,7 +179,7 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-live-editor={documentId} data-mode={mode}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-neutral-200 px-3 py-1.5 dark:border-neutral-800 sm:px-4">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <ConnectionStatus provider={live.provider} />
           <div role="group" aria-label="How you work on this document" className="flex items-center gap-1">
             <button type="button" className={tab(mode === 'edit')} aria-pressed={mode === 'edit'} onClick={() => chooseMode('edit')}>
