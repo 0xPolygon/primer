@@ -125,7 +125,7 @@ export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): vo
                         )
                         OR (d.visibility = 'org' AND EXISTS (
                           SELECT 1 FROM document_views dv
-                           WHERE dv.document_id = d.id AND dv.user_id = ${userId}
+                           WHERE dv.document_id = d.id AND dv.user_id IN (${userId}, ${actorId})
                         ))
                       )
                  )
