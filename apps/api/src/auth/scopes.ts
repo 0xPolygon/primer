@@ -103,6 +103,7 @@ export const NOT_GRANTABLE: readonly { method: Method; path: string; reason: str
   // Called by y/hub with the internal secret; the forwarded credential's own
   // scopes are checked in the handler (live/access.ts).
   { method: 'GET', path: '/internal/live/permissions', reason: 'server to server (y/hub auth plugin)' },
+  { method: 'POST', path: '/hub/api/rollback/v1/:org/:docId', reason: 'browser version restore (session-only)' },
 ];
 
 function compile(path: string): RegExp {

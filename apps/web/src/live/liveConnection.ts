@@ -11,7 +11,7 @@ export type LiveConnection = {
   doc: Y.Doc;
   provider: WebsocketProvider;
   /** The history routes BlockNote's version sidebar calls. */
-  history: { baseUrl: string; org: string; docId: string };
+  history: { baseUrl: string; org: string; docId: string; headers: Record<string, string> };
   destroy(): void;
 };
 
@@ -37,12 +37,15 @@ function absolute(url: string, socket: boolean): string {
  */
 export function createLiveConnection(info: LiveInfo): LiveConnection {
   const doc = new Y.Doc();
-  const provider = new WebsocketProvider(absolute(info.wsUrl, true), info.room, doc);
+  // No cross-tab BroadcastChannel: every tab syncs through y/hub, whose
+  // permissions decide what a socket may write.
+  const provider = new WebsocketProvider(absolute(info.wsUrl, true), info.room, doc, { disableBc: true });
   const slash = info.room.indexOf('/');
   return {
     doc,
     provider,
-    history: { baseUrl: absolute(info.historyUrl, false), org: info.room.slice(0, slash), docId: info.room.slice(slash + 1) },
+    // Restoring a version posts to Primer (routes/live.ts), which wants the CSRF header.
+    history: { baseUrl: absolute(info.historyUrl, false), org: info.room.slice(0, slash), docId: info.room.slice(slash + 1), headers: { 'X-Primer-Csrf': '1' } },
     destroy() {
       provider.destroy();
       doc.destroy();

@@ -31,6 +31,8 @@ export default defineConfig({
       '/api': 'http://localhost:3000',
       '/companion': 'http://localhost:3000',
       '/auth': 'http://localhost:3000',
+      // Restoring a version: Primer checks the body and forwards it (routes/live.ts).
+      '/hub/api/rollback/': 'http://localhost:3000',
       '/hub/': {
         target: `http://localhost:${process.env.YHUB_PORT ?? '4400'}`,
         ws: true,

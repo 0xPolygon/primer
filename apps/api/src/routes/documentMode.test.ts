@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,19 @@ import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS } from '../test/harness.ts';
+
+// y/hub is configured; a new live document's content is seeded into its room.
+const seeded = vi.hoisted(() => [] as { documentId: string; creatorId: string; markdown: string }[]);
+vi.mock('../live/hub-client.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../live/hub-client.ts')>()),
+  hubConfigured: () => true,
+}));
+vi.mock('../live/service.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../live/service.ts')>()),
+  seedLiveDoc: async (documentId: string, creator: { id: string }, markdown: string) => {
+    seeded.push({ documentId, creatorId: creator.id, markdown });
+  },
+}));
 
 function form(mode?: string): FormData {
   const fd = new FormData();
@@ -29,11 +42,12 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
 }
 
 describe('documents.mode', () => {
-  it('creating a document defaults to live', async () => {
+  it('creating a document defaults to live, seeded with its content as its creator', async () => {
     await withApp(async (app) => {
       const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });
       expect(res.status).toBe(200);
       const { documentId } = (await res.json()) as UploadResponse;
+      expect(seeded).toEqual([{ documentId, creatorId: 'mock-user-1', markdown: '# Hello\n\nbody' }]);
       const detail = await app.request(`/api/documents/${documentId}`);
       expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('live');
     });

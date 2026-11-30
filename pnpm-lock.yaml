@@ -74,6 +74,9 @@ importers:
       jsdom:
         specifier: 29.1.1
         version: 29.1.1
+      lib0:
+        specifier: 1.0.0-rc.36
+        version: 1.0.0-rc.36
       markdown-it:
         specifier: ^14.2.0
         version: 14.3.3

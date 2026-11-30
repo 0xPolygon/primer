@@ -191,10 +191,15 @@ stripped and the `Host` header kept, and forward **only**:
 | `/api/ydoc/v1/…`, `/api/activity/v1/…`, `/api/changeset/v1/…` | GET |
 | `/api/version/v1/…` | GET, POST, PUT, PATCH, DELETE |
 
-Refuse everything else (patch, rollback, prune, delete, updated, recheckAuth), and strip
+Route `POST /hub/api/rollback/v1/…` (restoring a version) to the **Primer API**, path
+unchanged: Primer lets owners and editors restore by time range only and forwards it.
+Refuse everything else (patch, prune, delete, updated, recheckAuth), and strip
 the `x-primer-internal` and `x-primer-actor` request headers. y/hub's permission objects
 refuse those routes to browsers anyway; the proxy is the second layer. In development
 Vite does this (`apps/web/vite.config.ts`). Never expose y/hub's port publicly.
+
+Leave `LIVE_RUN_UNDO` unset: undoing an agent's run (y/hub rollback by attribution) also
+deletes text a person typed inside a block the agent inserted.
 
 The browser asks `GET /api/documents/:id/live` for `{ wsUrl, room, historyUrl }`. Behind a
 TLS proxy set `AUTH_BASE_URL`, so the URLs use your public origin.

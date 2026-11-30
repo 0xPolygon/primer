@@ -107,6 +107,22 @@ export async function rollbackRun(documentId: string, runId: string): Promise<vo
   });
 }
 
+/** What a browser's "restore this version" may ask: a time range and/or content ids, never an attribution filter. */
+export type RestoreRequest = { from?: number; to?: number; contentIds?: Uint8Array };
+
+/**
+ * Restores the document to a version for a person (BlockNote's version
+ * sidebar): y/hub's rollback with only `from`/`to`/`contentIds`, attributed
+ * to `actorId`. Attribution-filtered rollback (run undo) stays rollbackRun's.
+ */
+export async function restoreToVersion(documentId: string, restore: RestoreRequest, actorId: string): Promise<void> {
+  const body: Record<string, unknown> = {};
+  if (restore.from !== undefined) body.from = restore.from;
+  if (restore.to !== undefined) body.to = restore.to;
+  if (restore.contentIds !== undefined) body.contentIds = Buffer.from(restore.contentIds).toString('base64');
+  await call(requireHub(), 'POST', `/api/rollback/v1/${hubRoom(documentId)}`, { actorId, body });
+}
+
 /**
  * Erases the live document for good (y/hub hard delete): rows, blobs and
  * history. For the expired-document purge. A no-op without y/hub, where
