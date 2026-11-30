@@ -1,18 +1,29 @@
 /* Data-table blocks (DataTableView.tsx): a compact grid over a records collection. */
 .primer-data-table { width: 100%; margin: 4px 0; font-size: 13px; color: var(--pe-text); }
-.primer-data-table-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--pe-muted); }
-.primer-data-table-name { font-family: ui-monospace, monospace; }
-.primer-data-table-add { font-size: 12px; color: var(--pe-accent-text); }
+.primer-data-table-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; color: var(--pe-muted); }
+.primer-data-table-name { font-weight: 500; }
+.primer-data-table-column { display: flex; align-items: center; gap: 6px; }
+.primer-data-table-column input { min-height: 24px; padding: 0 6px; border: 1px solid var(--pe-border-strong); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; }
+.primer-data-table-bar button, .primer-data-table-actions button, .primer-data-table-error button { min-height: 24px; padding: 0 8px; border: 1px solid var(--pe-border-strong); border-radius: 6px; background: var(--pe-surface); color: var(--pe-text); font-size: 12px; font-weight: 500; }
+.primer-data-table-bar button:hover:not(:disabled), .primer-data-table-actions button:hover { background: var(--pe-hover); }
+.primer-data-table-bar button:disabled { color: var(--pe-muted); cursor: default; }
+.primer-data-table button:focus-visible, .primer-data-table-column input:focus-visible { outline: 2px solid var(--pe-ring); outline-offset: 1px; }
 .primer-data-table-scroll { overflow-x: auto; }
-.primer-data-table table { border-collapse: collapse; width: 100%; }
+.primer-data-table table { border-collapse: collapse; width: 100%; table-layout: auto; }
 .primer-data-table th, .primer-data-table td { border: 1px solid var(--pe-border); padding: 2px 6px; text-align: left; vertical-align: top; }
 .primer-data-table th { background: var(--pe-hover); font-weight: 600; }
 .primer-data-table td input { width: 100%; border: 0; background: transparent; font: inherit; color: inherit; padding: 2px 0; }
 .primer-data-table td input:focus { outline: 2px solid var(--pe-ring); }
 .primer-data-table-actions { width: 1%; white-space: nowrap; }
-.primer-data-table-actions button { color: var(--pe-muted); }
+.primer-data-table td.primer-data-table-actions { padding: 2px 4px; }
+.primer-data-table-actions button { border-color: transparent; background: transparent; color: var(--pe-muted); }
 .primer-data-table-empty, .primer-data-table-more { color: var(--pe-muted); text-align: center; padding: 8px; }
 .primer-data-table-error { margin: 0 0 4px; color: #b91c1c; }
 html.dark .primer-data-table-error { color: #fca5a5; }
 .primer-data-table-setup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border: 1px dashed var(--pe-border-strong); border-radius: 8px; }
+.primer-data-table-setup button { min-height: 24px; padding: 0 10px; border: 1px solid var(--pe-border-strong); border-radius: 6px; font-weight: 500; }
 .primer-data-table-setup input { margin-left: 6px; padding: 2px 6px; border: 1px solid var(--pe-border-strong); border-radius: 4px; background: transparent; color: inherit; }
+/* Phones: touch-sized controls. */
+@media (max-width: 639px) {
+  .primer-data-table button, .primer-data-table-column input { min-height: 44px; }
+}

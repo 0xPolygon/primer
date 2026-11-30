@@ -157,14 +157,14 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
                 </td>
               </tr>
             )}
-            {rows.map((row) => (
+            {rows.map((row, index) => (
               <tr key={row.recordId}>
                 {columns.map((c) => (
                   <td key={c.key}>
                     {canWrite ? (
                       <CellInput
                         value={show(row.data[c.key])}
-                        label={`${c.label}, ${row.recordId}`}
+                        label={`${c.label}, row ${index + 1}`}
                         onCommit={(text) =>
                           void write({
                             verb: 'update',
@@ -182,7 +182,14 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
                 ))}
                 {canWrite && (
                   <td className="primer-data-table-actions">
-                    <button type="button" aria-label={`Delete row ${row.recordId}`} onClick={() => void write({ verb: 'delete', collection, recordId: row.recordId, expectVersion: row.version })}>
+                    <button
+                      type="button"
+                      aria-label={`Delete row ${index + 1}`}
+                      onClick={() => {
+                        if (!window.confirm(`Delete row ${index + 1}? Everyone viewing this table loses it.`)) return;
+                        void write({ verb: 'delete', collection, recordId: row.recordId, expectVersion: row.version });
+                      }}
+                    >
                       Delete
                     </button>
                   </td>

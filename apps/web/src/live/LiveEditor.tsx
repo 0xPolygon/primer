@@ -210,6 +210,13 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
         <PanelTabs panel={panel} setPanel={setPanel} historyAvailable={mode === 'edit'} tab={tab} />
       </div>
       <TabStrip doc={live.doc} tabs={tabs} active={activeTab} onSelect={setSelectedTab} canWrite={canWrite && mode === 'edit'} />
+      {!canWrite && mode === 'edit' && (
+        <p className="border-b border-neutral-200 px-3 py-1.5 text-xs text-neutral-700 dark:border-neutral-800 dark:text-neutral-300 sm:px-4">
+          {viewer.canComment
+            ? 'Only the owner and editors change this document. Choose Suggesting to propose a change, or select text to comment.'
+            : 'Only the owner and editors change this document. Choose Suggesting to propose a change.'}
+        </p>
+      )}
       {suggesting && suggestError ? (
         <div className="flex flex-1 flex-col items-start gap-2 p-6" role="alert">
           <p className="text-sm text-red-700 dark:text-red-400">Could not open the suggestions. {suggestError}</p>

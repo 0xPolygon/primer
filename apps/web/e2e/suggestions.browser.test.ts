@@ -167,7 +167,22 @@ describe('suggestions', () => {
       await expect.poll(() => added.first().getAttribute('data-user-ids'), { timeout: 20_000 }).toContain(COMMENTER);
       expect(await owner.page.locator('.bn-editor del').allInnerTexts()).toContain('friday');
 
-      await owner.page.getByRole('button', { name: decision === 'accept' ? 'Accept all' : 'Reject all' }).click();
+      if (decision === 'accept') {
+        // One at a time, from the keyboard: Next picks a suggestion, Accept applies it.
+        const bar = owner.page.locator('[data-suggestion-bar]');
+        for (let i = 0; i < 10 && !(await bar.getByText('No suggestions to review.').isVisible()); i++) {
+          await bar.getByRole('button', { name: 'Next suggestion' }).focus();
+          await owner.page.keyboard.press('Enter');
+          await bar.getByText(/^Accept or reject/).waitFor();
+          await bar.getByRole('button', { name: 'Accept', exact: true }).focus();
+          await owner.page.keyboard.press('Enter');
+          await owner.page.waitForTimeout(300);
+        }
+      } else {
+        // Deciding on every suggestion asks first.
+        owner.page.once('dialog', (dialog) => void dialog.accept());
+        await owner.page.getByRole('button', { name: 'Reject all' }).click();
+      }
       if (decision === 'accept') {
         await expect.poll(() => mainText(documentId), { timeout: 20_000 }).toBe('ship on monday then tuesday');
       } else {
