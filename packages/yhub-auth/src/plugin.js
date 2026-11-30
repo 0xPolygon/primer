@@ -8,7 +8,7 @@
 // - Primer itself (hub-client.ts), recognised by the shared internal secret.
 //   It gets full access and may act as a named user (x-primer-actor), so agent
 //   edits are attributed to the agent, not to the service.
-// - Browsers and agents, by the cookie or Authorization header they sent. The
+// - Browsers and agents, by the cookie, Authorization or proxy identity header they sent. The
 //   plugin forwards those to Primer unchanged and keeps them in authInfo:
 //   authenticate cannot run again on a recheck, so the recheck re-forwards
 //   them and a signed-out session or revoked token loses the socket.
@@ -40,9 +40,12 @@ const digest = (value) => createHash('sha256').update(value, 'utf8').digest();
 const present = (value) => (value === '' ? undefined : value);
 
 /**
- * @param {{ primerUrl: string, secret: string, org: string, timeout?: number }} opts
+ * @param {{ primerUrl: string, secret: string, org: string, identityHeader?: string, timeout?: number }} opts
+ *   `identityHeader`: Primer's PROXY_AUTH_HEADER under AUTH_MODE=proxy (the
+ *   signed identity JWT the sign-in proxy adds), forwarded like the cookie.
  */
-export function createPrimerAuth({ primerUrl, secret, org, timeout = AUTH_TIMEOUT_MS }) {
+export function createPrimerAuth({ primerUrl, secret, org, identityHeader, timeout = AUTH_TIMEOUT_MS }) {
+  const identityName = identityHeader?.toLowerCase();
   if (!secret) throw new Error('PRIMER_INTERNAL_SECRET must be set');
   if (!primerUrl) throw new Error('PRIMER_INTERNAL_URL must be set');
   const secretDigest = digest(secret);
@@ -55,7 +58,7 @@ export function createPrimerAuth({ primerUrl, secret, org, timeout = AUTH_TIMEOU
    * may do there. No access is a value (`permissions: null`); only an outage
    * throws, which y/hub turns into a retryable 503 / 1013.
    *
-   * @param {{ cookie?: string, authorization?: string }} credential
+   * @param {{ cookie?: string, authorization?: string, identity?: string }} credential
    * @param {string} [documentId]
    * @returns {Promise<{ userid: string|null, permissions: any }>}
    */
@@ -66,6 +69,7 @@ export function createPrimerAuth({ primerUrl, secret, org, timeout = AUTH_TIMEOU
     const headers = { [INTERNAL_HEADER]: secret, accept: 'application/json' };
     if (credential.cookie) headers.cookie = credential.cookie;
     if (credential.authorization) headers.authorization = credential.authorization;
+    if (identityName && credential.identity) headers[identityName] = credential.identity;
     const res = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
     if (!res.ok) {
       // A 401 here means the two sides disagree on the secret: a deploy
@@ -84,6 +88,7 @@ export function createPrimerAuth({ primerUrl, secret, org, timeout = AUTH_TIMEOU
         const actor = present(req.getHeader(ACTOR_HEADER));
         const cookie = present(req.getHeader('cookie'));
         const authorization = present(req.getHeader('authorization'));
+        const identity = identityName ? present(req.getHeader(identityName)) : undefined;
         const customAttributions = present(req.getQuery('customAttributions') ?? '');
 
         if (internal !== undefined) {
@@ -94,14 +99,17 @@ export function createPrimerAuth({ primerUrl, secret, org, timeout = AUTH_TIMEOU
         // labelling its own edits could fake agent authorship or make a run
         // undo take human edits with it.
         if (customAttributions !== undefined) throw apiError(403, 'customAttributions are set by Primer only');
-        if (!cookie && !authorization) return null;
+        if (!cookie && !authorization && !identity) return null;
 
-        const { userid } = await ask({ cookie, authorization });
+        const { userid } = await ask({ cookie, authorization, identity });
         if (!userid) return null;
-        /** @type {{ userid: string, cookie?: string, authorization?: string }} */
+        /** @type {{ userid: string, cookie?: string, authorization?: string, identity?: string }} */
         const authInfo = { userid };
         if (cookie) authInfo.cookie = cookie;
         if (authorization) authInfo.authorization = authorization;
+        // A proxy identity token is short-lived: a recheck after it expires
+        // closes the socket, and the browser reconnects with a fresh one.
+        if (identity) authInfo.identity = identity;
         return authInfo;
       },
 

@@ -1,7 +1,7 @@
 # Self-hosting Primer
 
-Primer runs as two containers (plus y/hub and Redis for live documents, below): the app (the API, which also serves the web
-app) and Postgres. Documents are stored on a volume. Sign-in is delegated to a
+Primer runs as four containers: the app (the API, which also serves the web
+app), Postgres, and y/hub with Redis for live documents (below). Documents are stored on a volume. Sign-in is delegated to a
 reverse proxy you already run (AUTH_MODE=proxy), so Primer needs no identity
 provider of its own.
 
@@ -21,7 +21,8 @@ database. Back up the `primer-pg` and `primer-blobs` volumes.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `POSTGRES_PASSWORD` | yes | Password for the bundled Postgres |
+| `POSTGRES_PASSWORD` | yes | Password for the bundled Postgres (URL-safe characters: y/hub takes it in a URL) |
+| `PRIMER_INTERNAL_SECRET` | yes | Shared by the API and y/hub (live documents) |
 | `AUTH_BASE_URL` | yes | Public URL of the instance (secure cookies, links in emails, OAuth issuer for MCP) |
 | `AUTH_MODE` | yes | `proxy` for this guide (also `okta`, or `mock` for local dev) |
 | `ADMIN_EMAILS` | no | Comma-separated admin emails (may mint service tokens) |
@@ -193,6 +194,7 @@ stripped and the `Host` header kept, and forward **only**:
 
 Route `POST /hub/api/rollback/v1/…` (restoring a version) to the **Primer API**, path
 unchanged: Primer lets owners and editors restore by time range only and forwards it.
+Under `AUTH_MODE=proxy`, add the identity header on `/hub/` too (y/hub forwards it to Primer).
 Refuse everything else (patch, prune, delete, updated, recheckAuth), and strip
 the `x-primer-internal` and `x-primer-actor` request headers. y/hub's permission objects
 refuse those routes to browsers anyway; the proxy is the second layer. In development

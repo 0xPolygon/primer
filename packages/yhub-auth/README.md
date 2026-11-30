@@ -26,6 +26,7 @@ install --package-lock-only`).
 | `POSTGRES` | y/hub's database (its own database on Primer's Postgres is fine; created on start). |
 | `PRIMER_INTERNAL_URL` | Where y/hub reaches Primer's API, server to server. |
 | `PRIMER_INTERNAL_SECRET` | Shared with the Primer API. |
+| `PROXY_AUTH_HEADER` | Under Primer's `AUTH_MODE=proxy`: the same header name, forwarded to Primer with the cookie. |
 | `HUB_ORG` | y/hub org for Primer's documents (default `primer`). Same value as the API. |
 | `YHUB_ROLE` | `all` (default), `server` or `worker`. |
 | `PORT` | Server port (default 4400). |
