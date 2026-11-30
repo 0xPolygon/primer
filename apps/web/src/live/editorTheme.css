@@ -26,6 +26,8 @@
   --pe-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 20px -4px rgb(0 0 0 / 0.12);
   --pe-suggest: #047857;
   --pe-suggest-soft: #ecfdf5;
+  --pe-delete: #b91c1c;
+  --pe-delete-soft: #fef2f2;
 }
 html.dark {
   --pe-surface: #0a0a0a;
@@ -45,6 +47,8 @@ html.dark {
   --pe-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px -6px rgb(0 0 0 / 0.7);
   --pe-suggest: #34d399;
   --pe-suggest-soft: rgb(16 185 129 / 0.14);
+  --pe-delete: #fca5a5;
+  --pe-delete-soft: rgb(239 68 68 / 0.14);
 }
 
 /* Surfaces: toolbars, popovers, menus, comment cards. */
@@ -247,4 +251,19 @@ html.dark .primer-comment-selected {
 }
 html .bn-thread.primer-orphaned {
   opacity: 1;
+}
+
+/* Suggestions: insertions in green, underlined; deletions struck through in
+   red. Shape carries the meaning too, so it reads without colour. */
+html .bn-suggestion-mark:not(.bn-suggestion-mark--delete) {
+  background-color: var(--pe-suggest-soft);
+  color: var(--pe-suggest);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+html .bn-suggestion-mark--delete {
+  background-color: var(--pe-delete-soft);
+  color: var(--pe-delete);
+  text-decoration: line-through;
 }
