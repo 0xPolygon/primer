@@ -213,6 +213,15 @@ html .bn-ariakit .bn-snapshot-comparing-to {
 html .bn-ariakit .bn-snapshot:focus-visible {
   outline: 2px solid var(--pe-ring);
 }
+/* Threads in Primer's comments panel fill its width (a hovercard is 320px, wider than the panel). */
+html [data-comments-panel] .bn-thread {
+  width: auto;
+}
+/* Primer has no avatars: an image with no source would show as a broken picture. */
+html .bn-ak-avatar:not([src]),
+html .bn-ak-avatar[src=''] {
+  display: none;
+}
 html .bn-threads-sidebar .bn-thread {
   border: 1px solid var(--pe-border);
   border-radius: 8px;
