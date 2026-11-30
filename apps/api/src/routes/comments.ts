@@ -222,8 +222,18 @@ export async function replyToThread(
            ${ownerPersonOf(sql`d.uploader_id`)} AS uploader_id,
            v.id AS version_id, v.version_number::int AS version_number
     FROM threads t
-    INNER JOIN versions v ON v.id = t.version_id
-    INNER JOIN documents d ON d.id = v.document_id
+    INNER JOIN documents d ON d.id = t.document_id
+    INNER JOIN LATERAL (
+      -- A thread carried onto newer versions lives on its newest placement.
+      SELECT pv.id, pv.version_number
+      FROM thread_placements tp
+      INNER JOIN versions pv ON pv.id = tp.version_id
+      WHERE tp.thread_id = t.id
+      UNION ALL
+      SELECT ov.id, ov.version_number FROM versions ov WHERE ov.id = t.version_id
+      ORDER BY version_number DESC
+      LIMIT 1
+    ) v ON true
     WHERE t.id = ${threadId}
     LIMIT 1
   `)) as unknown as Array<{
