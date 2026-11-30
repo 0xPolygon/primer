@@ -96,9 +96,9 @@ async function load(widgetId: string): Promise<Row | null> {
  */
 const editedCache = new Map<string, { settledAt: number | null; read: Promise<Record<string, string>> }>();
 const CACHE_MS = 1500;
-function allEditedLabels(documentId: string): Promise<Record<string, string>> {
+function allEditedLabels(documentId: string, maxAgeMs = CACHE_MS): Promise<Record<string, string>> {
   const hit = editedCache.get(documentId);
-  if (hit && (hit.settledAt === null || Date.now() - hit.settledAt < CACHE_MS)) return hit.read;
+  if (hit && (hit.settledAt === null || Date.now() - hit.settledAt < maxAgeMs)) return hit.read;
   const read = withLiveDoc(documentId, async ({ ydoc }) => {
     const out: Record<string, string> = Object.create(null);
     for (const [key, value] of Object.entries(ydoc.get(WIDGET_LABELS_MAP).getAttrs() as Record<string, unknown>)) {
@@ -117,12 +117,11 @@ function allEditedLabels(documentId: string): Promise<Record<string, string>> {
   return read;
 }
 
-/** The words people see on each published label now: their edits over the publish. `fresh` skips the shared image-request read (a frozen export must not embed a stale label). */
+/** The words people see on each published label now: their edits over the publish. `fresh` takes only a very recent read (a frozen export must not embed a stale label). */
 async function currentLabels(row: Row, fresh = false): Promise<Record<string, string>> {
   const published = row.publishedSvgLight ? labelsOf(row.publishedSvgLight) : {};
-  const edited = fresh
-    ? await withLiveDoc(row.documentId, async ({ ydoc }) => editedLabels(ydoc, row.id)).then((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [labelKey(row.id, k), v])))
-    : await allEditedLabels(row.documentId);
+  // A frozen export reads labels at most 300 ms old: its widgets, frozen one after another, share one read.
+  const edited = await allEditedLabels(row.documentId, fresh ? 300 : CACHE_MS);
   return Object.fromEntries(Object.entries(published).map(([id, text]) => [id, edited[labelKey(row.id, id)] ?? text]));
 }
 

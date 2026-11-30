@@ -111,18 +111,44 @@ function render(
 }
 
 /**
- * Uploads to one document run one after another across every API replica: a
- * Postgres advisory lock, held on its own connection until the upload is done,
- * so two uploads of a live page cannot both pass the stale-base pre-check and
- * both rewrite its text in y/hub before the loser is refused.
+ * Uploads to one document run one after another: in turn on this pod, and
+ * across replicas by a Postgres advisory lock, so two uploads of a live page
+ * cannot both pass the stale-base pre-check and both rewrite its text in
+ * y/hub before the loser is refused. The lock holds one pool connection, so at
+ * most LOCK_SLOTS uploads hold or wait for one: the rest of the pool stays free
+ * for the upload's own queries.
  */
+const LOCK_SLOTS = 4;
+let lockSlotsUsed = 0;
+const lockSlotWaiters: (() => void)[] = [];
+async function withLockSlot<T>(run: () => Promise<T>): Promise<T> {
+  while (lockSlotsUsed >= LOCK_SLOTS) await new Promise<void>((resolve) => lockSlotWaiters.push(resolve));
+  lockSlotsUsed++;
+  try {
+    return await run();
+  } finally {
+    lockSlotsUsed--;
+    lockSlotWaiters.shift()?.();
+  }
+}
+const publishQueues = new Map<string, Promise<unknown>>();
 export async function publishDocument(storage: Storage, input: PublishInput): Promise<PublishResult> {
   const key = input.documentId;
   if (key === undefined) return publishDocumentUnlocked(storage, input);
-  return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${key}`}, 0))`);
-    return publishDocumentUnlocked(storage, input);
-  });
+  const locked = () =>
+    withLockSlot(() =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${key}`}, 0))`);
+        return publishDocumentUnlocked(storage, input);
+      }),
+    );
+  const turn = (publishQueues.get(key) ?? Promise.resolve()).catch(() => undefined).then(locked);
+  publishQueues.set(key, turn);
+  try {
+    return await turn;
+  } finally {
+    if (publishQueues.get(key) === turn) publishQueues.delete(key);
+  }
 }
 
 async function publishDocumentUnlocked(storage: Storage, input: PublishInput): Promise<PublishResult> {
