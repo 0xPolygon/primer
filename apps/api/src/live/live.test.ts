@@ -16,6 +16,11 @@ import { docToPm, LIVE_FRAGMENT, serverEditor } from './editor.ts';
 import { editLive } from './service.ts';
 import { v7 as uuidv7 } from 'uuid';
 import { generateShareToken } from '../external/tokens.ts';
+import { composeResolvers } from '../auth/bearer.ts';
+import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
+import { createClient } from '../auth/oauth/clients.ts';
+import { generateAccessToken } from '../auth/oauth/tokens.ts';
+import { oauthAccessTokens } from '../db/schema.ts';
 
 // A fake y/hub: one in-memory Y.Doc per document, recording every patch.
 const hub = vi.hoisted(() => ({
@@ -129,5 +134,41 @@ describe('live documents: agent edits, limits and sharing', () => {
     expect(html).toContain('Hello live world and then some');
     const [share] = await db.select().from(externalShares).where(eq(externalShares.documentId, id));
     expect(share!.publishedVersionId).toBe(versionId);
+  });
+
+  it('primer_apply_ops takes an anchored add and an edge add through the MCP tool schema', async () => {
+    const app = createApp({
+      storage: new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-live-mcp-'))),
+      notifier: new NoopNotifier(),
+      userResolver: composeResolvers(makeOAuthBearerResolver()),
+      authBaseUrl: 'http://localhost:5173',
+    });
+    const client = await createClient({ clientName: 'test', redirectUris: ['https://claude.ai/api/mcp/auth_callback'], grantTypes: ['authorization_code'] });
+    const { token, tokenHash } = generateAccessToken();
+    await db.insert(oauthAccessTokens).values({ id: uuidv7(), tokenHash, userId: 'mock-user-1', clientId: client.clientId, scopes: ['primer'], expiresAt: new Date(Date.now() + 3600_000) });
+    const { id, ydoc } = await liveDoc([block('a', 'first')]);
+    const res = await app.request('/mcp', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'primer_apply_ops',
+          arguments: {
+            documentId: id,
+            ops: [
+              { op: 'add', at: 'a', position: 'after', blocks: ['second'] },
+              { op: 'add', position: 'end', blocks: ['last'] },
+            ],
+          },
+        },
+      }),
+    });
+    const body = await res.text();
+    expect(body).not.toContain('"isError":true');
+    expect(body).toContain('runId');
+    expect(texts(ydoc)).toEqual(['first', 'second', 'last']);
   });
 });

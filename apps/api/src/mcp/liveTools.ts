@@ -36,8 +36,14 @@ export const LIVE_TOOL_HANDLERS: Record<LiveToolName, (args: Record<string, unkn
 };
 
 const blockInput = z.union([z.string(), z.object({ html: z.string() }), z.object({ json: z.record(z.string(), z.unknown()) })]);
-const position = z.enum(['before', 'after', 'firstChild']);
-const edge = z.enum(['start', 'end']);
+const position = z.enum(['before', 'after', 'firstChild', 'start', 'end']);
+// One `add` shape: zod's discriminatedUnion refuses two members with the same `op`.
+const addOp = z
+  .object({ op: z.literal('add'), at: z.string().optional(), position, blocks: z.array(blockInput) })
+  .refine((o) => o.position === 'start' || o.position === 'end' || o.at !== undefined, {
+    message: '`at` is required unless position is "start" or "end".',
+    path: ['at'],
+  });
 
 export const LIVE_TOOL_CONFIGS = {
   primer_get_live_doc: {
@@ -52,14 +58,13 @@ export const LIVE_TOOL_CONFIGS = {
   },
   primer_apply_ops: {
     description:
-      'Edit a live document by block, all or nothing. Your edit merges with what people are typing at the same time, so there is no version to pass. Ops: add { at, position: before|after|firstChild, blocks } or add { position: start|end, blocks } (the start or end of the document; the way to write into an empty document), update { target, block }, replaceRange { from, to, blocks } (sibling blocks, from first), delete { target }. Targets are block ids from primer_get_live_doc. A block is Markdown (several paragraphs or list items make several blocks), { html: "<one element>" }, or { json: BlockNote partial block }. A bad op refuses the whole batch with the op index and a fix. Over the size or concurrency limit the call is refused with rate_limited: retry later. Returns { documentId, runId, changed, created } where created lists the new block ids and runId names this edit for primer_undo_run.',
+      'Edit a live document by block, all or nothing. Your edit merges with what people are typing at the same time, so there is no version to pass. Ops: add { at, position: before|after|firstChild, blocks } or add { position: start|end, blocks } with no `at` (the start or end of the document; the way to write into an empty document), update { target, block }, replaceRange { from, to, blocks } (sibling blocks, from first), delete { target }. Targets are block ids from primer_get_live_doc. A block is Markdown (several paragraphs or list items make several blocks), { html: "<one element>" }, or { json: BlockNote partial block }. A bad op refuses the whole batch with the op index and a fix. Over the size or concurrency limit the call is refused with rate_limited: retry later. Returns { documentId, runId, changed, created } where created lists the new block ids and runId names this edit for primer_undo_run.',
     inputSchema: {
       documentId: z.string(),
       ops: z
         .array(
           z.discriminatedUnion('op', [
-            z.object({ op: z.literal('add'), at: z.string(), position, blocks: z.array(blockInput) }),
-            z.object({ op: z.literal('add'), position: edge, blocks: z.array(blockInput) }),
+            addOp,
             z.object({ op: z.literal('update'), target: z.string(), block: blockInput }),
             z.object({ op: z.literal('replaceRange'), from: z.string(), to: z.string(), blocks: z.array(blockInput) }),
             z.object({ op: z.literal('delete'), target: z.string() }),
