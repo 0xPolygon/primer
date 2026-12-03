@@ -76,6 +76,16 @@ export interface MsgSetFocusedAnchor {
 export interface MsgRequestAnchorPositions {
   type: 'request_anchor_positions';
 }
+/** In-page anchor: scroll the iframe to the element with this id, mimicking
+ *  native `#fragment` navigation. The parent owns the hash (the document is
+ *  cross-origin, so its own `location.hash` never sees the viewer's); it
+ *  resolves `#id` and forwards it here on init and on every hash change.
+ *  The companion ignores ids it cannot find — a stale or foreign anchor must
+ *  never throw or block the handshake. */
+export interface MsgScrollToFragment {
+  type: 'scroll_to_fragment';
+  fragment: string;
+}
 export interface MsgThemeChanged {
   type: 'theme_changed';
   theme: Theme;
@@ -109,6 +119,7 @@ export type OutboundProtocolMessage =
   | MsgExitPickMode
   | MsgSetFocusedAnchor
   | MsgRequestAnchorPositions
+  | MsgScrollToFragment
   | MsgThemeChanged
   | MsgEventsRelay
   | MsgSubmitResult;

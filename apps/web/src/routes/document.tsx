@@ -50,6 +50,7 @@ import {
 } from '../lib/exportComments.ts';
 import { buildNotebookLmSource, countLiveComments } from '../lib/notebookLm.ts';
 import { internalDocUrl } from '../lib/internalDocUrl.ts';
+import { fragmentIdFromHash } from '../lib/docFragment.ts';
 import { hasAnyComments, hasLiveComments } from '../lib/liveComments.ts';
 import { BottomSheet, type SnapPoint } from '../components/BottomSheet.tsx';
 import { useMediaQuery } from '../lib/useMediaQuery.ts';
@@ -566,6 +567,24 @@ function DocumentPageInner() {
   // it painted until we send a new value.
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(null);
 
+  // In-page anchor support. Documents render in a sandboxed cross-origin
+  // iframe, so our `#hash` never reaches them on its own; the resolved id is
+  // forwarded over the companion port instead (see lib/docFragment.ts and the
+  // `fragment` prop on ArtifactIframe). Track the hash so a link pasted into
+  // the address bar scrolls an already-open document, and so a router
+  // navigation that carries a hash is applied too.
+  const [docHash, setDocHash] = useState<string>(() =>
+    typeof window === 'undefined' ? '' : window.location.hash,
+  );
+  useEffect(() => {
+    const onHashChange = () => setDocHash(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+  useEffect(() => {
+    setDocHash(location.hash);
+  }, [location.hash]);
+
   // Push focus changes to the companion. Re-pushes on version change too so
   // the new iframe picks up the existing focus on mount.
   useEffect(() => {
@@ -877,6 +896,7 @@ function DocumentPageInner() {
               src={`/api/versions/${currentVersionId}/content`}
               anchors={anchorsForCompanion}
               theme={theme}
+              fragment={fragmentIdFromHash(docHash)}
               fitToWidth={isMobile}
               onMessage={onMessage}
               registerSender={registerSender}

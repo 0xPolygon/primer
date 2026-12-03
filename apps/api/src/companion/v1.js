@@ -450,6 +450,61 @@
   window.addEventListener('message', onWindowMessage);
   startReadyRetry();
 
+  // ── In-page anchors (#fragment) ──────────────────────────────────
+  // The parent page owns the hash: this document is cross-origin, so a
+  // `#fragment` on the parent URL never reaches us. The parent forwards the
+  // resolved id as `scroll_to_fragment` on init and on every hash change, and
+  // we also honor our own location.hash, which is what in-document TOC links
+  // set. Missing ids are ignored — a stale or foreign anchor must never throw
+  // or block the handshake. The parent does the full validation (length,
+  // control characters, thread deep links) in apps/web/src/lib/docFragment.ts;
+  // only the thread-link check is mirrored here.
+  const THREAD_HASH_ID = /^thread-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  function fragmentTargetId(rawHash) {
+    if (typeof rawHash !== 'string') return null;
+    const raw = rawHash.charAt(0) === '#' ? rawHash.slice(1) : rawHash;
+    if (raw === '') return null;
+    let id;
+    try {
+      id = decodeURIComponent(raw).trim();
+    } catch (e) {
+      return null; // malformed percent-escape
+    }
+    if (id === '' || THREAD_HASH_ID.test(id)) return null;
+    return id;
+  }
+
+  function scrollToFragment(rawHash) {
+    const id = fragmentTargetId(rawHash);
+    if (id === null) return false;
+    let el = null;
+    try {
+      el = document.getElementById(id);
+    } catch (e) {
+      el = null;
+    }
+    if (!el) return false;
+    try {
+      el.scrollIntoView({ behavior: SCROLL_BEHAVIOR, block: 'start' });
+    } catch (e) {
+      return false;
+    }
+    return true;
+  }
+
+  function scrollToCurrentFragment() {
+    scrollToFragment(window.location.hash);
+  }
+
+  window.addEventListener('hashchange', scrollToCurrentFragment);
+  scrollToCurrentFragment();
+  // Uploaded documents often settle their layout (webfonts, Mermaid) after the
+  // first fragment navigation — re-run once the load event has fired.
+  window.addEventListener('load', () => {
+    setTimeout(scrollToCurrentFragment, 0);
+  });
+
   // ── 2. Port message dispatcher ───────────────────────────────────
   function onPortMessage(event) {
     const msg = event.data;
@@ -473,6 +528,9 @@
         break;
       case 'set_focused_anchor':
         setFocusedAnchor(typeof msg.anchorId === 'string' ? msg.anchorId : null);
+        break;
+      case 'scroll_to_fragment':
+        scrollToFragment(typeof msg.fragment === 'string' ? msg.fragment : '');
         break;
       case 'request_anchor_positions':
         if (port) {
