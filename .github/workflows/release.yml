@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   release:
-    uses: 0xPolygon/pipelines/.github/workflows/apps-npm-release.yml@04f6373c6a0197562386116d2c1b0f4139be18e7 # main @ 2026-11-17
+    uses: 0xPolygon/pipelines/.github/workflows/apps-npm-release.yml@6aef3c581f9f5701235a9313af9479442f620b62 # main
     with:
       version_script: true
     secrets:
