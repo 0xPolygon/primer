@@ -19,6 +19,11 @@ interface Props {
   src: string;
   anchors: Anchor[];
   theme: Theme;
+  /** In-page anchor (`#fragment`) resolved to an element id, or null. Sent to
+   *  the companion as `scroll_to_fragment` after the handshake and on every
+   *  change — never appended to `src`, because a fragment navigation would
+   *  re-run the handshake effect below and drop the port. */
+  fragment?: string | null;
   onMessage: (msg: InboundProtocolMessage) => void;
   /** Imperative outbound channel. Parent stores a setter; child stores the sender. */
   registerSender?: (send: ((msg: OutboundProtocolMessage) => void) | null) => void;
@@ -41,7 +46,7 @@ interface Props {
 // Both tokens are scoped to the iframe's opaque origin: they do not grant
 // access to parent cookies, storage, or DOM and do not open the
 // fake-SSO-popup vector that the three forbidden tokens above would.
-export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender, fitToWidth }: Props) {
+export function ArtifactIframe({ src, anchors, theme, fragment, onMessage, registerSender, fitToWidth }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const portRef = useRef<MessagePort | null>(null);
 
@@ -49,10 +54,12 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
   // closed over at mount.
   const anchorsRef = useRef(anchors);
   const themeRef = useRef(theme);
+  const fragmentRef = useRef(fragment);
   const onMessageRef = useRef(onMessage);
   const registerSenderRef = useRef(registerSender);
   useEffect(() => { anchorsRef.current = anchors; }, [anchors]);
   useEffect(() => { themeRef.current = theme; }, [theme]);
+  useEffect(() => { fragmentRef.current = fragment ?? null; }, [fragment]);
   useEffect(() => { onMessageRef.current = onMessage; }, [onMessage]);
   useEffect(() => { registerSenderRef.current = registerSender; }, [registerSender]);
 
@@ -128,6 +135,15 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
       // on the port being live whenever this sender is reachable.
       registerSenderRef.current?.((msg) => port.postMessage(msg));
       buffer.drain((msg) => port.postMessage(msg));
+
+      // Deep link: the parent page owns the hash, so the initial `#fragment`
+      // rides along with init rather than on the iframe src (see Props).
+      if (fragmentRef.current) {
+        port.postMessage({
+          type: 'scroll_to_fragment',
+          fragment: fragmentRef.current,
+        } satisfies OutboundProtocolMessage);
+      }
     };
 
     const onWindowMessage = (event: MessageEvent) => {
@@ -164,6 +180,13 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
   useEffect(() => {
     portRef.current?.postMessage({ type: 'theme_changed', theme } satisfies OutboundProtocolMessage);
   }, [theme]);
+
+  // Forward later hash edits (pasted link, in-app navigation). On mount the
+  // port does not exist yet — init carries the fragment instead.
+  useEffect(() => {
+    if (!fragment) return;
+    portRef.current?.postMessage({ type: 'scroll_to_fragment', fragment } satisfies OutboundProtocolMessage);
+  }, [fragment]);
 
   const scale = fitToWidth ? computeFitScale(fit, containerWidth) : 1;
   const fitStyle = fitIframeStyle(scale, fit);

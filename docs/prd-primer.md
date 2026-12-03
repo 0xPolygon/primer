@@ -193,6 +193,7 @@ A single signed script served from the app's domain at `/companion/v1.js` is inj
 3. Render in-iframe comment markers (highlights on text ranges, badges next to elements) based on anchor data the parent sends down via postMessage.
 4. Resolve anchors on initial load: given anchors from the parent, find their current positions in the live DOM and report pixel coordinates back, used by the parent to align sidebar entries with their in-iframe positions.
 5. Forward external navigation to the parent: intercept clicks on `<a target="_blank">` and calls to `window.open()`; postMessage the URL to the parent, which validates (`https:` only) and opens a new tab from the trusted parent context. Required because the sandbox drops `allow-popups`.
+6. Honor in-page anchors: the parent resolves its `#fragment` to an element id and sends it down; the companion also honors its own `location.hash` (in-document TOC links). The scroll re-runs on `load` and `hashchange` once the layout settles, and silently ignores ids that do not exist.
 
 The companion script makes no network requests, accesses no parent state, and stores nothing. It is pure DOM + postMessage. Every byte added to it is attack surface inside the iframe, so we resist scope creep aggressively.
 
@@ -202,6 +203,7 @@ The companion script makes no network requests, accesses no parent state, and st
 - `init(anchors[])` — render existing anchors
 - `enter_pick_mode()` / `exit_pick_mode()`
 - `highlight_anchor(anchorId)` — scroll into view and visually emphasize
+- `scroll_to_fragment(fragment)` — scroll to the element with this id (in-page `#fragment` deep link; missing ids are ignored)
 - `request_anchor_positions()` — return current pixel coords for all anchors
 
 **Iframe → Parent:**
