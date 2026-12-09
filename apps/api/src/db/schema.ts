@@ -24,6 +24,7 @@ export const users = pgTable('users', {
   displayName: text('display_name').notNull(),
   slackUserId: text('slack_user_id'),                                // nullable; populated in Phase 2
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  disabledAt: timestamp('disabled_at', { withTimezone: true }),     // set by the identity provider (SCIM); blocks sign-in and every credential
 });
 
 export const documents = pgTable('documents', {

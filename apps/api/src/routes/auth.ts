@@ -6,6 +6,13 @@ import { logger } from '../logger.ts';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { createSession, deleteSession } from '../auth/session.ts';
+import { SCIM_ID_PREFIX } from './scim.ts';
+
+const DISABLED_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Access turned off</title></head>
+<body style="font-family: system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5">
+<h1>Your access to Primer is turned off</h1>
+<p>Your organization's identity provider has deactivated your account for Primer. Ask your administrator to restore it, then sign in again.</p>
+</body></html>`;
 
 const STATE_COOKIE_MAX_AGE_SEC = 10 * 60;            // 10 minutes
 const DEFAULT_SESSION_COOKIE = 'primer_sid';
@@ -99,16 +106,28 @@ export function registerAuthRoutes(
       return c.json({ error: 'oidc_failure', message: (err as Error).message }, 400);
     }
 
-    // Upsert user
+    // The principal: theirs by `sub`, else the one the identity provider
+    // provisioned for this email before their first sign-in (routes/scim.ts).
+    const [known] = (await db.execute(sql`
+      SELECT id, disabled_at FROM users
+      WHERE id = ${claims.sub}
+         OR (id LIKE ${SCIM_ID_PREFIX + '%'} AND lower(email) = lower(${claims.email}))
+      ORDER BY (id = ${claims.sub}) DESC
+      LIMIT 1
+    `)) as unknown as { id: string; disabled_at: Date | string | null }[];
+    if (known?.disabled_at) {
+      return c.html(DISABLED_PAGE, 403);
+    }
+    const userId = known?.id ?? claims.sub;
     await db.execute(sql`
       INSERT INTO users (id, email, display_name)
-      VALUES (${claims.sub}, ${claims.email}, ${claims.name})
+      VALUES (${userId}, ${claims.email}, ${claims.name})
       ON CONFLICT (id)
       DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name
     `);
 
     const userAgent = c.req.header('user-agent') ?? null;
-    const { id: sid, expiresAt } = await createSession({ userId: claims.sub, userAgent });
+    const { id: sid, expiresAt } = await createSession({ userId, userAgent });
 
     const maxAgeSec = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
     const sessionCookie = serializeCookie(sessionCookieName, sid, sessionCookieOpts(maxAgeSec));

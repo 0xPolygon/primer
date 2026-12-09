@@ -50,6 +50,7 @@ export async function lookupSession(id: string): Promise<SessionLookup | null> {
     INNER JOIN users u ON u.id = s.user_id
     WHERE s.id = ${id}
       AND s.expires_at > now()
+      AND u.disabled_at IS NULL
     LIMIT 1
   `)) as unknown as Array<{
     s_id: string;
