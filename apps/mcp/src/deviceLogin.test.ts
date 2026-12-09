@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fsp from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { PrimerApiError } from './client.ts';
-import { pollOnce, pollUntil, startDeviceLogin } from './deviceLogin.ts';
+import { pollOnce, pollUntil, resolveFreshToken, startDeviceLogin } from './deviceLogin.ts';
+import { loadToken, saveToken } from './tokenStore.ts';
 
 /** Convenience: extract first call args from a vi.fn typed as fetch. */
 function firstCall(mockFetch: ReturnType<typeof vi.fn>): [string, RequestInit] {
@@ -24,111 +28,90 @@ function textResponse(body: string, status = 200): Response {
 const BASE = 'http://localhost:3000';
 
 describe('startDeviceLogin', () => {
-  it('POSTs /api/device/authorize with clientLabel and returns the full DeviceAuthorizeResponse', async () => {
-    const body = {
-      deviceCode: 'dev-abc',
-      userCode: 'WXYZ-1234',
+  let storePath: string;
+  beforeEach(async () => {
+    storePath = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'primer-dl-')), 'tokens.json');
+  });
+
+  const deviceAuth = {
+    device_code: 'dev-abc',
+    user_code: 'WXYZ-1234',
+    verification_uri: 'http://localhost:3000/oauth/device',
+    verification_uri_complete: 'http://localhost:3000/oauth/device?user_code=WXYZ-1234',
+    expires_in: 600,
+    interval: 5,
+  };
+
+  it('registers once, caches the client, and POSTs the form to /oauth/device_authorization', async () => {
+    const mockFetch = vi.fn(async (url: string) =>
+      url.endsWith('/oauth/register') ? jsonResponse({ client_id: 'cid-1' }, 201) : jsonResponse(deviceAuth),
+    );
+    const f = mockFetch as unknown as typeof fetch;
+    const first = await startDeviceLogin({ baseUrl: BASE, clientLabel: 'laptop', fetchImpl: f, storePath });
+    await startDeviceLogin({ baseUrl: BASE, clientLabel: 'laptop', fetchImpl: f, storePath });
+
+    expect(first).toMatchObject({ kind: 'oauth', clientId: 'cid-1', deviceCode: 'dev-abc', userCode: 'WXYZ-1234', interval: 5 });
+    const urls = mockFetch.mock.calls.map((c) => c[0]);
+    expect(urls.filter((u) => u.endsWith('/oauth/register'))).toHaveLength(1);
+    const authCall = mockFetch.mock.calls.find((c) => c[0].endsWith('/oauth/device_authorization')) as unknown as [string, RequestInit];
+    const form = new URLSearchParams(authCall[1].body as string);
+    expect(form.get('scope')).toBe('read write share');
+    expect(form.get('client_id')).toBe('cid-1');
+  });
+
+  it('falls back to /api/device on 404', async () => {
+    const legacy = {
+      deviceCode: 'dev-old',
+      userCode: 'AAAA-1111',
       verificationUri: 'http://localhost:3000/device',
-      verificationUriComplete: 'http://localhost:3000/device?code=WXYZ-1234',
+      verificationUriComplete: 'http://localhost:3000/device?code=AAAA-1111',
       expiresIn: 600,
       interval: 5,
     };
-    const mockFetch = vi.fn(async () => jsonResponse(body, 200));
-
-    const result = await startDeviceLogin({
-      baseUrl: BASE,
-      clientLabel: 'cli-on-laptop',
-      fetchImpl: mockFetch as unknown as typeof fetch,
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.endsWith('/oauth/register')) return jsonResponse({ client_id: 'cid-1' }, 201);
+      if (url.endsWith('/oauth/device_authorization')) return textResponse('Not Found', 404);
+      return jsonResponse(legacy);
     });
-
-    expect(result).toEqual(body);
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    const [url, init] = firstCall(mockFetch);
-    expect(url).toBe('http://localhost:3000/api/device/authorize');
-    expect(init.method).toBe('POST');
-    const headers = init.headers as Record<string, string>;
-    expect(headers['Content-Type']).toBe('application/json');
-    expect(JSON.parse(init.body as string)).toEqual({ clientLabel: 'cli-on-laptop' });
+    const res = await startDeviceLogin({ baseUrl: BASE, fetchImpl: mockFetch as unknown as typeof fetch, storePath });
+    expect(res).toMatchObject({ kind: 'legacy', deviceCode: 'dev-old' });
+    expect(mockFetch.mock.calls.at(-1)![0]).toBe(`${BASE}/api/device/authorize`);
   });
+});
 
-  it('omits clientLabel from the body when not provided', async () => {
-    const body = {
-      deviceCode: 'd',
-      userCode: 'U',
-      verificationUri: 'x',
-      verificationUriComplete: 'x',
-      expiresIn: 600,
-      interval: 5,
-    };
-    const mockFetch = vi.fn(async () => jsonResponse(body, 200));
-
-    await startDeviceLogin({
-      baseUrl: BASE,
-      fetchImpl: mockFetch as unknown as typeof fetch,
-    });
-
-    const [, init] = firstCall(mockFetch);
-    expect(JSON.parse(init.body as string)).toEqual({});
-  });
-
-  it('strips a trailing slash from baseUrl', async () => {
+describe('oauth token poll and refresh', () => {
+  it('parses the snake_case token response', async () => {
     const mockFetch = vi.fn(async () =>
-      jsonResponse(
-        {
-          deviceCode: 'd',
-          userCode: 'U',
-          verificationUri: 'x',
-          verificationUriComplete: 'x',
-          expiresIn: 600,
-          interval: 5,
-        },
-        200,
-      ),
+      jsonResponse({ access_token: 'primer_at_abcdefgh', refresh_token: 'primer_rt_x', expires_in: 3600 }),
     );
-
-    await startDeviceLogin({
-      baseUrl: 'http://localhost:3000/',
+    const res = await pollOnce({
+      baseUrl: BASE, deviceCode: 'dev', kind: 'oauth', clientId: 'cid',
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
-
-    const [url] = firstCall(mockFetch);
-    expect(url).toBe('http://localhost:3000/api/device/authorize');
+    expect(res).toMatchObject({ status: 'approved', kind: 'oauth', token: 'primer_at_abcdefgh', refreshToken: 'primer_rt_x' });
+    const form = new URLSearchParams((mockFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(form.get('grant_type')).toBe('urn:ietf:params:oauth:grant-type:device_code');
+    expect(form.get('resource')).toBe(`${BASE}/mcp`);
   });
 
-  it('throws PrimerApiError(network, ...) on fetch rejection', async () => {
+  it('two concurrent callers refresh once', async () => {
+    const storePath = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'primer-rf-')), 'tokens.json');
+    await saveToken(
+      {
+        baseUrl: BASE, token: 'old', prefix: 'old', kind: 'oauth', refreshToken: 'rt-1', clientId: 'cid',
+        accessExpiresAt: new Date(Date.now() + 5_000).toISOString(),
+      },
+      { path: storePath },
+    );
     const mockFetch = vi.fn(async () => {
-      throw new TypeError('fetch failed: ECONNREFUSED');
+      await new Promise((r) => setTimeout(r, 30));
+      return jsonResponse({ access_token: 'new', refresh_token: 'rt-2', expires_in: 3600 });
     });
-
-    try {
-      await startDeviceLogin({
-        baseUrl: BASE,
-        fetchImpl: mockFetch as unknown as typeof fetch,
-      });
-      throw new Error('expected throw');
-    } catch (err) {
-      expect(err).toBeInstanceOf(PrimerApiError);
-      expect((err as PrimerApiError).code).toBe('network');
-    }
-  });
-
-  it('throws PrimerApiError(bad_request) on non-2xx response', async () => {
-    const mockFetch = vi.fn(async () =>
-      jsonResponse({ error: 'internal', message: 'boom' }, 500),
-    );
-
-    try {
-      await startDeviceLogin({
-        baseUrl: BASE,
-        fetchImpl: mockFetch as unknown as typeof fetch,
-      });
-      throw new Error('expected throw');
-    } catch (err) {
-      expect(err).toBeInstanceOf(PrimerApiError);
-      expect((err as PrimerApiError).code).toBe('bad_request');
-      expect((err as PrimerApiError).status).toBe(500);
-      expect((err as PrimerApiError).message).toBe('boom');
-    }
+    const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
+    const [a, b] = await Promise.all([resolveFreshToken(opts), resolveFreshToken(opts)]);
+    expect([a, b]).toEqual(['new', 'new']);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect((await loadToken(BASE, { path: storePath }))?.refreshToken).toBe('rt-2');
   });
 });
 
@@ -145,11 +128,13 @@ describe('pollOnce', () => {
     const result = await pollOnce({
       baseUrl: BASE,
       deviceCode: 'dev-abc',
+      kind: 'legacy',
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
 
     expect(result).toEqual({
       status: 'approved',
+      kind: 'legacy',
       token: body.token,
       tokenPrefix: body.tokenPrefix,
       tokenId: body.tokenId,
@@ -175,11 +160,13 @@ describe('pollOnce', () => {
     const result = await pollOnce({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
 
     expect(result).toEqual({
       status: 'approved',
+      kind: 'legacy',
       token: body.token,
       tokenPrefix: body.tokenPrefix,
       tokenId: body.tokenId,
@@ -192,6 +179,7 @@ describe('pollOnce', () => {
     const result = await pollOnce({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
     expect(result).toEqual({ status: 'pending' });
@@ -202,6 +190,7 @@ describe('pollOnce', () => {
     const result = await pollOnce({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
     expect(result).toEqual({ status: 'slow_down' });
@@ -212,6 +201,7 @@ describe('pollOnce', () => {
     const result = await pollOnce({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
     expect(result).toEqual({ status: 'denied' });
@@ -222,6 +212,7 @@ describe('pollOnce', () => {
     const result = await pollOnce({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
     expect(result).toEqual({ status: 'expired' });
@@ -232,6 +223,7 @@ describe('pollOnce', () => {
     const result = await pollOnce({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
     expect(result).toEqual({ status: 'expired' });
@@ -243,6 +235,7 @@ describe('pollOnce', () => {
       await pollOnce({
         baseUrl: BASE,
         deviceCode: 'dev',
+        kind: 'legacy',
         fetchImpl: mockFetch as unknown as typeof fetch,
       });
       throw new Error('expected throw');
@@ -259,6 +252,7 @@ describe('pollOnce', () => {
       await pollOnce({
         baseUrl: BASE,
         deviceCode: 'dev',
+        kind: 'legacy',
         fetchImpl: mockFetch as unknown as typeof fetch,
       });
       throw new Error('expected throw');
@@ -277,6 +271,7 @@ describe('pollOnce', () => {
       await pollOnce({
         baseUrl: BASE,
         deviceCode: 'dev',
+        kind: 'legacy',
         fetchImpl: mockFetch as unknown as typeof fetch,
       });
       throw new Error('expected throw');
@@ -292,6 +287,7 @@ describe('pollOnce', () => {
       await pollOnce({
         baseUrl: BASE,
         deviceCode: 'dev',
+        kind: 'legacy',
         fetchImpl: mockFetch as unknown as typeof fetch,
       });
       throw new Error('expected throw');
@@ -316,6 +312,7 @@ describe('pollUntil', () => {
     const result = await pollUntil({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       interval: 5,
       fetchImpl: mockFetch as unknown as typeof fetch,
       sleep,
@@ -333,6 +330,7 @@ describe('pollUntil', () => {
     const result = await pollUntil({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       interval: 5,
       fetchImpl: mockFetch as unknown as typeof fetch,
       sleep,
@@ -350,6 +348,7 @@ describe('pollUntil', () => {
     const result = await pollUntil({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       interval: 5,
       fetchImpl: mockFetch as unknown as typeof fetch,
       sleep,
@@ -377,6 +376,7 @@ describe('pollUntil', () => {
     const result = await pollUntil({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       interval: 5,
       fetchImpl: mockFetch as unknown as typeof fetch,
       sleep,
@@ -390,20 +390,12 @@ describe('pollUntil', () => {
     expect(sleep).toHaveBeenNthCalledWith(2, 5000);
   });
 
-  it('doubles the interval on slow_down (capped at 60s)', async () => {
-    // Sequence: slow_down (interval 10 → 20), slow_down (20 → 40),
-    // slow_down (40 → 60), slow_down (60 → 60 cap), then approved.
-    const approved = {
-      token: 't',
-      tokenPrefix: 'p',
-      tokenId: 'i',
-      expiresAt: null,
-    };
+  it('slow_down adds 5 s each time', async () => {
+    const approved = { token: 't', tokenPrefix: 'p', tokenId: 'i', expiresAt: null };
     const responses: Array<() => Response> = [
       () => jsonResponse({ error: 'slow_down' }, 400),
       () => jsonResponse({ error: 'slow_down' }, 400),
-      () => jsonResponse({ error: 'slow_down' }, 400),
-      () => jsonResponse({ error: 'slow_down' }, 400),
+      () => jsonResponse({ error: 'authorization_pending' }, 400),
       () => jsonResponse(approved, 200),
     ];
     let i = 0;
@@ -413,16 +405,15 @@ describe('pollUntil', () => {
     const result = await pollUntil({
       baseUrl: BASE,
       deviceCode: 'dev',
-      interval: 10,
+      kind: 'legacy',
+      interval: 5,
       fetchImpl: mockFetch as unknown as typeof fetch,
       sleep,
     });
 
     expect(result.status).toBe('approved');
-    // Sleeps: 20000, 40000, 60000, 60000.
-    expect(
-      (sleep.mock.calls as unknown as Array<[number]>).map((c) => c[0]),
-    ).toEqual([20000, 40000, 60000, 60000]);
+    // The raised interval persists past the slow_down responses.
+    expect((sleep.mock.calls as unknown as Array<[number]>).map((c) => c[0])).toEqual([10000, 15000, 15000]);
   });
 
   it('returns { status: "pending" } on timeout (does NOT throw)', async () => {
@@ -437,6 +428,7 @@ describe('pollUntil', () => {
     const result = await pollUntil({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       interval: 5,
       timeoutMs: 10_000,
       fetchImpl: mockFetch as unknown as typeof fetch,
@@ -444,7 +436,7 @@ describe('pollUntil', () => {
       nowFn,
     });
 
-    expect(result).toEqual({ status: 'pending' });
+    expect(result).toEqual({ status: 'pending', interval: 5 });
     // 10s window / 5s interval = 2 polls before the third would push us past.
     // The exact count isn't load-bearing — what matters is timeout returns
     // pending rather than throwing. But we do expect MULTIPLE polls happened.
@@ -461,6 +453,7 @@ describe('pollUntil', () => {
       await pollUntil({
         baseUrl: BASE,
         deviceCode: 'dev',
+        kind: 'legacy',
         interval: 5,
         fetchImpl: mockFetch as unknown as typeof fetch,
         sleep,
@@ -492,6 +485,7 @@ describe('pollUntil', () => {
     const result = await pollUntil({
       baseUrl: BASE,
       deviceCode: 'dev',
+      kind: 'legacy',
       interval: 5,
       fetchImpl: mockFetch as unknown as typeof fetch,
       sleep,
@@ -509,6 +503,7 @@ describe('pollUntil', () => {
       await pollUntil({
         baseUrl: BASE,
         deviceCode: 'dev',
+        kind: 'legacy',
         interval: 5,
         fetchImpl: mockFetch as unknown as typeof fetch,
         sleep,

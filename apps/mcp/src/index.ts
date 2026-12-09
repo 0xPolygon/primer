@@ -26,7 +26,7 @@ import * as os from 'node:os';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { PrimerApiError, PrimerClient } from './client.ts';
-import { pollUntil, startDeviceLogin } from './deviceLogin.ts';
+import { pollUntil, resolveFreshToken, startDeviceLogin } from './deviceLogin.ts';
 import { clearToken, loadToken, resolveToken, saveToken } from './tokenStore.ts';
 import { registerTools } from './tools.ts';
 
@@ -71,6 +71,7 @@ async function runCliLogin(baseUrl: string): Promise<never> {
   process.stdout.write(`Then type this code on the page:\n  ${authorize.userCode}\n`);
 
   let lastHeartbeat = Date.now();
+  let interval = authorize.interval;
 
   for (;;) {
     let state;
@@ -78,7 +79,9 @@ async function runCliLogin(baseUrl: string): Promise<never> {
       state = await pollUntil({
         baseUrl,
         deviceCode: authorize.deviceCode,
-        interval: authorize.interval,
+        kind: authorize.kind,
+        clientId: authorize.clientId,
+        interval,
         timeoutMs: POLL_WINDOW_MS,
       });
     } catch (e) {
@@ -93,6 +96,10 @@ async function runCliLogin(baseUrl: string): Promise<never> {
         tokenId: state.tokenId,
         token: state.token,
         prefix: state.tokenPrefix,
+        kind: state.kind === 'oauth' ? 'oauth' : 'pat',
+        refreshToken: state.refreshToken,
+        accessExpiresAt: state.kind === 'oauth' ? (state.expiresAt ?? undefined) : undefined,
+        clientId: state.clientId,
       });
       process.stdout.write('Logged in.\n');
       process.exit(0);
@@ -108,6 +115,7 @@ async function runCliLogin(baseUrl: string): Promise<never> {
       process.exit(1);
     }
 
+    if (state.status === 'pending' && state.interval !== undefined) interval = state.interval;
     // state.status === 'pending' — pollUntil's window elapsed without
     // a terminal answer. Loop again, throttling the heartbeat so we
     // don't spam if pollUntil happens to return quickly.
@@ -124,7 +132,7 @@ async function runMcpServer(baseUrl: string): Promise<void> {
   // calls (in-agent `primer_login_status` writes the store mid-session) and
   // we don't want to bake a stale `null` into a long-lived client.
   async function clientBuilder(): Promise<PrimerClient | null> {
-    const token = await resolveToken({ env: process.env, baseUrl });
+    const token = await resolveFreshToken({ env: process.env, baseUrl });
     if (!token) return null;
     return new PrimerClient({ baseUrl, token });
   }
