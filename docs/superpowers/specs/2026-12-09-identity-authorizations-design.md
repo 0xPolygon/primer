@@ -1,7 +1,11 @@
 # Identity as authorizations: design
 
-Status: revised after review of #200 (rev 2). The code in #200 will be rebuilt from this document once it is agreed. The
-PRs stacked above #200 stay unchanged until then.
+Status: rev 3. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+
+Rev 3: the device grant stays, hardened against phishing (D13); connectors and old device logins map to the default
+bundle, with no end date (Cutover); no fixed lifetime anywhere, and sessions keep their cookie while they slide (D6); SCIM
+deprovisioning is the next change (D14); every record event, its payload and audience are listed (D7); filing in a folder
+is personal and not recorded.
 
 ## Intent
 
@@ -68,25 +72,61 @@ A stored scope list that is empty or contains nothing recognised is refused, nev
   Admin service tokens (D11) keep today's default: no expiry unless one is given.
 
 ### D6. Lifetimes
-Once someone has signed in or approved a grant, their access stays for as long as they use it:
-- Browser sessions slide, as today: 14 days, extended while in use.
-- OAuth grants have no fixed end. Refresh tokens rotate on every use and lapse after 30 days without use, as today.
-  An active connection never forces a new sign-in.
+Once someone has signed in or approved a grant, their access stays for as long as they use it. Nothing has a fixed
+lifetime, and there is no interim cap:
+- Browser sessions slide, as today: 14 days, extended while in use. When the server extends a session it sends the
+  cookie again with a fresh `Max-Age`, so the browser keeps it as long as the server does.
+- OAuth grants, including those approved through the device grant (D13), have no fixed end. Refresh tokens rotate on
+  every use and lapse after 30 days without use, as today. An active connection never forces a new sign-in.
 - Keys end at their chosen expiry, or never if none was chosen.
+
+Why a key gets a default expiry and a grant does not: nothing renews a key, so a forgotten key stays valid until
+someone revokes it, and the default expiry bounds that. A grant renews itself only while it is used (each refresh is
+use), and 30 days without use ends it. This matches common practice: Google, GitHub and Slack grants to third-party apps
+last until they are revoked or go unused, and a person who leaves is cut off by deprovisioning from the identity
+provider (SCIM), not by expiring every grant.
 
 Access ends on revoke, on the inactivity limits above, or when the principal leaves the identity provider (D14).
 
 ### D7. The write record lives in events
-- Every change to who can see or do something emits an event carrying the record: visibility changes; collaborator
-  add, role change and removal; external-share recipients, publish and revoke; delete and restore; comment edits and
-  deletions.
+- Every change to who can see or do something emits an event carrying the record. Other writes whose record no returned
+  column carries emit one too. Each is written in the same transaction as the change.
 - The record is `via`: `{ kind: 'session' | 'api_key' | 'oauth_grant' | 'system', authId, label, agent }`. `label` is
   the authorization's label copied at write time, so history reads correctly after a rename or revoke.
 - The events API returns `via`. Comments and threads also return `via` (author, resolver), because readers use it.
 - No record columns that nothing returns.
-- A coverage test enumerates every non-GET route and every MCP write tool, and exempts nothing a token can call.
-  Two kinds of write have no document to record on and are listed by name: a bearer revoking itself, and the caller's
-  own folders (create, rename, delete), which no one else sees. Filing a document in a folder is recorded.
+- Record events use namespace `primer` (D16) and audience `author`: the acting principal and the document's owner read
+  them, and no one else. Today the owner sees all of these facts and the actor saw them when acting, so no one learns
+  more than the screens show. A commenter cannot read the collaborator list or external recipients from the events API.
+- A payload carries the facts themselves, so a record stays readable after the rows it names change. People are
+  `{ id, email, name }` as they were at write time. Comment records carry ids only, never comment bodies.
+
+| Type | Emitted when | Payload |
+|---|---|---|
+| `document-created` | a document is created (upload, MCP) | `title`, `visibility` |
+| `document-updated` | title or description changes | `title` and/or `description`, each `{ from, to }` |
+| `visibility-changed` | visibility changes | `from`, `to` |
+| `document-deleted` | a document is deleted | `title` |
+| `document-restored` | a deleted document is restored | `title` |
+| `version-added` | a version is added | `versionNumber` (event `versionId` names the version) |
+| `version-note-updated` | a version's note changes | `versionNumber`, `note` |
+| `collaborator-added` | a person gets access | `person`, `role` |
+| `collaborator-role-changed` | a collaborator's role changes | `person`, `from`, `to` |
+| `collaborator-removed` | a collaborator loses access | `person`, `role` (the role they had) |
+| `external-share-created` | an external share is created | `shareId` |
+| `external-share-published` | a version is published to the share | `shareId`, `versionNumber` |
+| `external-share-revoked` | an external share is revoked | `shareId` |
+| `external-recipient-added` | a recipient is added | `shareId`, `recipientId`, `email` |
+| `external-recipient-removed` | a recipient is removed | `shareId`, `recipientId`, `email` |
+| `thread-reopened` | a resolved thread is reopened | `threadId` |
+| `comment-edited` | a comment is edited | `threadId`, `commentId` |
+| `comment-deleted` | a comment is deleted | `threadId`, `commentId` |
+| `comment-restored` | a deleted comment is restored | `threadId`, `commentId` |
+
+- A coverage test enumerates every non-GET route and every MCP write tool, and exempts nothing a token can call. Writes
+  that are personal to the caller have no document record, and are listed by name with that reason: a bearer revoking
+  itself, and the caller's own folders (create, rename, delete, and filing a document in one or taking it out).
+  Folders are personal: no one else sees them, and filing never changes who can see or do anything with the document.
 
 ### D8. Comment editing
 A session edits and deletes its principal's comments. An authorization edits and deletes only the comments it wrote.
@@ -129,24 +169,44 @@ A session edits and deletes its principal's comments. An authorization edits and
 - A container test runs it inside the built image.
 
 ### D13. Device authorization grant (RFC 8628)
-- For clients that cannot receive a redirect: a CLI on a remote machine or in an SSH session, and server-side agent
-  platforms on private networks.
+- For clients that cannot receive a redirect: a CLI on a remote machine or in an SSH session, and self-hosted agent
+  platforms, including ones reachable only on a private network or tailnet, that connect to a shared Primer.
+- Why not the alternatives for those platforms:
+  - Registering each instance's redirect URI: a pattern rule broad enough for private hostnames (for example any
+    tailnet name) accepts every tailnet, not only the organization's.
+  - A relay address on the allowlist: a hosted service in the sign-in path, run by someone, that every instance
+    depends on.
+  - Client ID metadata documents (CIMD): the client must be publicly reachable for Primer to fetch its document.
 - It is the same pattern as `gh auth login`, `az login --use-device-code`, `aws sso login`, Google's OAuth for
   limited-input devices, and Okta's own device authorization grant.
-- Safeguards:
-  - The approval page is the consent page (D3) and shows the signed-in account and the scopes.
-  - The client's name is marked unverified.
+- The risk is phishing: the person approving is not at the device that asked, so an attacker can start a sign-in and
+  send someone the code. Device-code phishing is in current use. Safeguards:
+  - The code entry page warns, before the code box: "Only enter a code you started yourself on your own device. Never
+    enter a code someone sent you: it gives them access to your documents as you."
+  - The code is typed by hand: the device grant issues no link that carries the code, and the page ignores one.
+  - The consent page (D3) shows the client as unverified, the requesting IP address, the signed-in account and the
+    scopes. Approve stays disabled until the person ticks an unticked "I started this sign-in myself", and the server
+    refuses an approval without it.
   - User codes are short-lived, single-use and rate-limited per person.
   - Device codes never reach model output.
-  - Approval issues a grant (D4), not a key.
-- The old `/api/device` flow keeps working until the stdio MCP server's device-grant release has shipped, then retires
-  in its own change.
+  - Approval issues a grant (D4), not a key, listed and revocable in settings like any grant.
+- A device-issued grant has the same lifetime as every grant (D6): no fixed end.
+- The old `/api/device` flow keeps working until the stdio MCP server's loopback and device-grant release has shipped,
+  then retires in its own change. Until then its page carries the same warning and confirmation, and the keys it issues
+  hold the default bundle (`read`, `write`, `share`). It is the one exception to principle 3 while it remains.
 
 ### D14. Leaving the identity provider ends access
-- When a principal is deactivated in the identity provider, Primer disables the principal, ends its sessions, and
-  revokes its keys and grants.
-- Delivered by the identity provider's standard deactivation feed (SCIM 2.0 user deactivation), in its own change.
-- This is a gate before any hosted rollout; the bound is stated in that change.
+- Delivered by SCIM 2.0 in the next change, with an owner on the PR. It is a gate before any hosted rollout.
+- The identity provider (Okta, or any SCIM provider) sends `active=false` when a person is deactivated or unassigned
+  from Primer. Primer disables the principal and, in one transaction, deletes its sessions, revokes its keys and deletes
+  its grants (their tokens cascade). It then rechecks open streams, which close. Reactivation requires a fresh sign-in;
+  nothing revoked comes back.
+- Suspension is not a deprovisioning signal.
+- Before hosted rollout, a test on a real identity-provider test user: deactivation and unassignment each end live
+  sessions, keys, grants and open streams.
+- No fail-closed freshness window: requiring a recent identity-provider check would pause everyone during an
+  identity-provider outage, and every self-hosted install without SCIM. Comparable services do not do it.
+- Possible later: an admin "deactivate in Primer" action, and a periodic status poll as a backstop.
 
 ### D15. Audience binding (RFC 8707)
 `resource` is the issuer or `<issuer>/mcp`. A token issued for either works on REST and on `/mcp`. Clients that send
@@ -162,13 +222,18 @@ explicitly, so nothing is left unscoped afterwards.
 
 | Existing credential | Before | After |
 |---|---|---|
-| Unscoped API key (including keys from the old device login) | everything the principal can do | all five scopes |
+| Unscoped API key a person created | everything the principal can do | all five scopes |
+| Key from the old device login (`/api/device`) | everything the principal can do | the default bundle: `read`, `write`, `share` |
 | Scoped API key | its scopes; could not widen to org, delete or share externally | exactly its scopes, plus `documents:create_org` if it could create documents |
-| OAuth grant (MCP connectors) | everything the principal can do | all five scopes |
+| OAuth grant (MCP connectors) | everything the principal can do | the default bundle: `read`, `write`, `share` |
 | Admin service token | its scopes | exactly its scopes (plus `documents:create_org` as above), until D11 retires it |
 
+Connectors and device logins get the bundle a person approving today gets by default, so the same client holds the same
+access whenever it connected. Keys people created keep exactly what they had. The mapping has no end date: each
+credential lives by D6.
+
 `documents:create_org` (in `share`) lets a key create org-visible documents, as create-capable keys did before, without
-the right to widen an existing document later.
+the right to widen an existing document later. The migration adds it once, to keys holding `documents:write`.
 
 Declared differences for existing credentials:
 1. Managing keys and grants becomes session-only (D2). Self-revocation stays.
@@ -176,8 +241,10 @@ Declared differences for existing credentials:
    comments.
 3. Documents created through an authorization start private unless the request asks for `org` (D10). Before, they were
    org-visible. Clients that mean `org` send it.
+4. Connectors and old device-login keys lose `delete` and `share_external`. They get them back by connecting again and
+   ticking them.
 
-Nothing else changes for an existing credential. The upgrade test checks this mapping and the three differences; it
+Nothing else changes for an existing credential. The upgrade test checks this mapping and the four differences; it
 does not claim to prove that nothing else changes.
 
 ## Deploy
@@ -189,15 +256,19 @@ by side, so the migration adds no compatibility paths for them.
 D1 to D12, D15 and D16, plus D13's device grant and the stdio MCP server's use of it.
 
 ## Separate changes, each landing with its consumer
+- Identity-provider deactivation by SCIM (D14): the next change, before any hosted rollout.
 - Revocation across replicas and a shared rate limiter: with the multi-replica change, where streams first fan out
   across processes.
-- Retiring `/api/device`: after the stdio MCP server's device-grant release has shipped.
-- Identity-provider deactivation (D14): before any hosted rollout.
+- Retiring `/api/device`: after the stdio MCP server's loopback and device-grant release has shipped.
 - Workload Authorization Grants for service accounts: #199.
 
 ## Checks
 - A request without scopes cannot create a key. A token whose stored scopes are empty or unrecognised is refused.
 - After two changes to one document through two authorizations, both are recoverable from the events API.
+- Each record event is readable from the event alone, and a commenter cannot read the collaborator list or external
+  recipients from the events API.
+- The device code entry page carries the warning and ignores a code in the URL; approval needs the confirmation.
+- A session extended by use gets its cookie again with a fresh `Max-Age`.
 - With a 64-character agent label, the principal's name is fully visible, and `authorDisplayName` matches today.
 - The connector's consent page shows `share_external` and `delete`, unticked.
 - `provision` runs inside the built image and refuses an existing person's id.
