@@ -41,7 +41,8 @@ call only the REST routes and MCP tools its scopes grant, since
 document role already allows; it never grants access the role doesn't have (a
 commenter's or an org reader's key with `events:write` still gets 403
 `forbidden`: writing events needs the owner, editor or responder role).
-`documents:publish` (in `share`) makes a document org-visible,
+`documents:publish` (in `share`) makes a document org-visible, at creation or
+later (`documents:create_org`, also in `share`, allows only the first),
 `documents:share_external` and `documents:delete` guard external sharing and
 deletion, and `collaborators:manage` changes who can access a document, so grant
 `share` deliberately. OAuth access tokens (`primer_oat_`, used by remote MCP

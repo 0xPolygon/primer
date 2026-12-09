@@ -2,8 +2,20 @@
 -- backfill touches only rows still in their pre-0015 shape. The scope list
 -- below mirrors FULL_ACCESS in packages/api-types/src/scopes.ts (every
 -- bundle's fine scopes); migrations.upgrade.test.ts pins it. Cutover: unscoped keys and
--- OAuth consents get all of it, scoped keys and service tokens keep exactly
--- their scopes, and every OAuth code and token is tied to its grant.
+-- OAuth consents get all of it, scoped keys and service tokens keep their
+-- scopes (plus documents:create_org where they could create documents, which
+-- were org-visible before), and every OAuth code and token is tied to its grant.
+--
+-- Create-capable scoped keys and service tokens keep creating org-visible
+-- documents. Runs only on the first application (before the table below exists),
+-- so a key created later with documents:write alone is never widened.
+DO $$ BEGIN
+  IF to_regclass('public.oauth_consent_requests') IS NULL THEN
+    UPDATE "api_tokens" SET "scopes" = array_append("scopes", 'documents:create_org')
+    WHERE 'documents:write' = ANY("scopes") AND NOT ('documents:create_org' = ANY("scopes"));
+  END IF;
+END $$;
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "oauth_consent_requests" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"csrf_hash" text NOT NULL,
@@ -102,18 +114,18 @@ EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 --> statement-breakpoint
 -- Unscoped keys (including keys from the old device login) get every scope.
-UPDATE "api_tokens" SET "scopes" = ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:share_external','documents:delete','folders:write']::text[] WHERE "scopes" IS NULL;
+UPDATE "api_tokens" SET "scopes" = ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:create_org','documents:share_external','documents:delete','folders:write']::text[] WHERE "scopes" IS NULL;
 --> statement-breakpoint
 -- Pre-grant consents (they hold no fine scope, e.g. ["primer"]) become grants
 -- holding every scope.
 UPDATE "oauth_consents" g
-SET "scopes" = '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish","documents:share_external","documents:delete","folders:write"]'::jsonb, "label" = cl."client_name", "resource_path" = '/mcp'
+SET "scopes" = '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish","documents:create_org","documents:share_external","documents:delete","folders:write"]'::jsonb, "label" = cl."client_name", "resource_path" = '/mcp'
 FROM "oauth_clients" cl
-WHERE cl."client_id" = g."client_id" AND NOT (g."scopes" ?| ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:share_external','documents:delete','folders:write']);
+WHERE cl."client_id" = g."client_id" AND NOT (g."scopes" ?| ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:create_org','documents:share_external','documents:delete','folders:write']);
 --> statement-breakpoint
 -- A live code or token whose person never had a consent row gets one.
 INSERT INTO "oauth_consents" ("id", "user_id", "client_id", "scopes", "label", "resource_path")
-SELECT gen_random_uuid(), r."user_id", r."client_id", '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish","documents:share_external","documents:delete","folders:write"]'::jsonb, cl."client_name", '/mcp'
+SELECT gen_random_uuid(), r."user_id", r."client_id", '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish","documents:create_org","documents:share_external","documents:delete","folders:write"]'::jsonb, cl."client_name", '/mcp'
 FROM (
   SELECT "user_id", "client_id" FROM "oauth_refresh_tokens"
   WHERE "grant_id" IS NULL AND "revoked_at" IS NULL AND "rotated_at" IS NULL AND "expires_at" > now()

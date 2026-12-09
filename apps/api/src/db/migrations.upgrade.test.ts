@@ -33,16 +33,19 @@ scratchUrl.pathname = `/${SCRATCH_DB}`;
 
 // The cutover table (spec "Cutover"), as literals the SQL backfill must match:
 // unscoped keys and OAuth grants get all five bundles; scoped keys and service
-// tokens keep exactly their scopes.
+// tokens keep their scopes, plus documents:create_org where they could create
+// documents (master created them org-visible).
 const ALL_FIVE = [
   'documents:read', 'users:read',
   'documents:write', 'comments:write', 'events:write', 'folders:write',
-  'collaborators:manage', 'documents:publish',
+  'collaborators:manage', 'documents:publish', 'documents:create_org',
   'documents:share_external',
   'documents:delete',
 ];
 const PADD = ['documents:read', 'documents:write', 'events:write', 'collaborators:manage', 'users:read'];
 const SERVICE = ['documents:read', 'documents:write'];
+const READER = ['documents:read'];
+const CREATES_ORG = 'documents:create_org';
 const sorted = (xs: readonly string[]) => [...xs].sort();
 
 let scratch: ReturnType<typeof postgres>;
@@ -52,6 +55,7 @@ const ids = {
   pat: uuidv7(),
   padd: uuidv7(),
   service: uuidv7(),
+  reader: uuidv7(),
   clientRow: uuidv7(),
   consent: uuidv7(),
   access: uuidv7(),
@@ -63,6 +67,7 @@ const CLIENT_ID = 'upgrade-client';
 const pat = generateToken();
 const paddKey = generateToken();
 const serviceKey = generateToken();
+const readerKey = generateToken();
 const access = generateAccessToken();
 const refresh = generateRefreshToken();
 
@@ -130,7 +135,8 @@ beforeAll(async () => {
   await scratch`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, scopes) VALUES
                 (${ids.padd}, 'padd-user', 'padd', ${paddKey.tokenHash}, ${paddKey.tokenPrefix}, ${PADD}),
                 (${ids.service}, 'service-claude', 'claude tag', ${serviceKey.tokenHash}, ${serviceKey.tokenPrefix},
-                 ${SERVICE})`;
+                 ${SERVICE}),
+                (${ids.reader}, 'padd-user', 'reader', ${readerKey.tokenHash}, ${readerKey.tokenPrefix}, ${READER})`;
   await scratch`INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types) VALUES
                 (${ids.clientRow}, ${CLIENT_ID}, 'Claude', '["https://claude.ai/api/mcp/auth_callback"]'::jsonb,
                  '["authorization_code","refresh_token"]'::jsonb)`;
@@ -157,14 +163,15 @@ afterAll(async () => {
 });
 
 describe('upgrading a database that already holds credentials', () => {
-  it('writes the cutover table: nothing left unscoped, nothing added to scoped keys', async () => {
+  it('writes the cutover table: nothing left unscoped, scoped keys keep their scopes', async () => {
     expect(sorted(ALL_FIVE)).toEqual(sorted(FULL_ACCESS));
 
     const keys = await scratch`SELECT id, scopes FROM api_tokens`;
     const scopesOf = (id: string) => sorted(keys.find((k) => k.id === id)!.scopes);
     expect(scopesOf(ids.pat)).toEqual(sorted(ALL_FIVE));
-    expect(scopesOf(ids.padd)).toEqual(sorted(PADD));
-    expect(scopesOf(ids.service)).toEqual(sorted(SERVICE));
+    expect(scopesOf(ids.padd)).toEqual(sorted([...PADD, CREATES_ORG]));
+    expect(scopesOf(ids.service)).toEqual(sorted([...SERVICE, CREATES_ORG]));
+    expect(scopesOf(ids.reader)).toEqual(sorted(READER));
     const [{ n: unscoped }] = await scratch`SELECT count(*) AS n FROM api_tokens WHERE scopes IS NULL`;
     expect(Number(unscoped)).toBe(0);
 
@@ -182,8 +189,9 @@ describe('upgrading a database that already holds credentials', () => {
   it('every existing credential authenticates with its cutover scopes', async () => {
     await copyMigratedRows();
     expect(sorted(await resolvedScopes(pat.token))).toEqual(sorted(ALL_FIVE));
-    expect(sorted(await resolvedScopes(paddKey.token))).toEqual(sorted(PADD));
-    expect(sorted(await resolvedScopes(serviceKey.token))).toEqual(sorted(SERVICE));
+    expect(sorted(await resolvedScopes(paddKey.token))).toEqual(sorted([...PADD, CREATES_ORG]));
+    expect(sorted(await resolvedScopes(serviceKey.token))).toEqual(sorted([...SERVICE, CREATES_ORG]));
+    expect(sorted(await resolvedScopes(readerKey.token))).toEqual(sorted(READER));
     expect(sorted(await resolvedScopes(access.token))).toEqual(sorted(ALL_FIVE));
 
     const a = app();
@@ -198,6 +206,34 @@ describe('upgrading a database that already holds credentials', () => {
       expect({ uploader, status: res.status }).toEqual({ uploader, status: 200 });
       expect(((await res.json()) as { myRole: string }).myRole).toBe('owner');
     }
+  });
+
+  it('an upgraded scoped key still creates org documents, and still cannot widen one', async () => {
+    await copyMigratedRows();
+    const a = app();
+    const headers = { authorization: `Bearer ${paddKey.token}` };
+    const fd = new FormData();
+    fd.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'r.html');
+    fd.append('title', 'Created');
+    fd.append('visibility', 'org');
+    const created = await a.request('/api/upload', { method: 'POST', headers, body: fd });
+    expect(created.status).toBe(200);
+    const { documentId } = (await created.json()) as { documentId: string };
+    const [doc] = await testSql`SELECT visibility FROM documents WHERE id = ${documentId}`;
+    expect(doc.visibility).toBe('org');
+
+    const narrowed = await a.request(`/api/documents/${documentId}`, {
+      method: 'PATCH',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ visibility: 'private' }),
+    });
+    expect(narrowed.status).toBe(200);
+    const widened = await a.request(`/api/documents/${documentId}`, {
+      method: 'PATCH',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ visibility: 'org' }),
+    });
+    expect(widened.status).toBe(403);
   });
 
   it('a pre-cutover refresh token rotates and keeps every scope', async () => {
