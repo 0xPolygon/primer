@@ -14,6 +14,7 @@ import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer
 import type { DocumentPatchRequest } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
 import { generateShareToken } from '../external/tokens.ts';
+import { bearer, seedGrant, seedKey, withCredentialApp, type App } from '../test/credentials.ts';
 
 async function uploadFixture(app: ReturnType<typeof createApp>): Promise<UploadResponse> {
   const fd = new FormData();
@@ -922,6 +923,79 @@ describe('GET /api/documents/:docId — externallyShared flag', () => {
 
       const after = await app.request(`/api/documents/${documentId}`, { headers: asUser('mock-user-1') });
       expect(((await after.json()) as { document: { externallyShared: boolean } }).document.externallyShared).toBe(true);
+    });
+  });
+});
+
+async function uploadWith(app: App, headers: Record<string, string>, visibility?: string): Promise<Response> {
+  const fd = new FormData();
+  fd.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'r.html');
+  fd.append('title', 'Created');
+  if (visibility !== undefined) fd.append('visibility', visibility);
+  const { 'content-type': _json, ...rest } = headers;
+  return app.request('/api/upload', { method: 'POST', headers: rest, body: fd });
+}
+
+async function visibilityOf(documentId: string): Promise<string> {
+  const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
+  return row.visibility;
+}
+
+describe('private by default, org on request', () => {
+  it('creates private through an authorization unless it asks for org with the share scope', async () => {
+    await withCredentialApp(async (app) => {
+      const sharing = bearer(await seedGrant('mock-user-1', 'AidenHQ', ['read', 'write', 'share']));
+      const noShare = bearer(await seedGrant('mock-user-1', 'padd', ['read', 'write']));
+
+      const plain = await uploadWith(app, sharing);
+      expect(plain.status).toBe(200);
+      const privateId = ((await plain.json()) as UploadResponse).documentId;
+      expect(await visibilityOf(privateId)).toBe('private');
+
+      const org = await uploadWith(app, sharing, 'org');
+      expect(await visibilityOf(((await org.json()) as UploadResponse).documentId)).toBe('org');
+
+      const refused = await uploadWith(app, noShare, 'org');
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: 'insufficient_scope', scope: 'share' });
+      expect(refused.headers.get('www-authenticate')).toBe('Bearer error="insufficient_scope", scope="share"');
+
+      const session = await uploadWith(app, CSRF_HEADERS);
+      expect(await visibilityOf(((await session.json()) as UploadResponse).documentId)).toBe('org');
+
+      const patch = (headers: Record<string, string>, visibility: string) =>
+        app.request(`/api/documents/${privateId}`, { method: 'PATCH', headers, body: JSON.stringify({ visibility }) });
+      expect((await patch(noShare, 'org')).status).toBe(403);
+      expect((await patch(noShare, 'private')).status).toBe(200);
+    });
+  });
+});
+
+describe('restore with an external share', () => {
+  it('also needs share_external when an unrevoked share would come back', async () => {
+    await withCredentialApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const share = await app.request(`/api/documents/${documentId}/external-share`, {
+        method: 'POST',
+        headers: asUserJson('mock-user-1'),
+        body: '{}',
+      });
+      expect(share.status).toBe(201);
+      expect((await app.request(`/api/documents/${documentId}`, { method: 'DELETE', headers: asUserJson('mock-user-1') })).status).toBe(200);
+
+      const restore = (token: string) =>
+        app.request(`/api/documents/${documentId}/restore`, { method: 'POST', headers: bearer(token) });
+      const deleteOnly = await seedKey('mock-user-1', 'cleanup', ['documents:delete']);
+      const refused = await restore(deleteOnly.token);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: 'insufficient_scope', scope: 'share_external' });
+      const [still] = await db.select({ deletedAt: documents.deletedAt }).from(documents).where(eq(documents.id, documentId));
+      expect(still.deletedAt).not.toBeNull();
+
+      const both = await seedKey('mock-user-1', 'cleanup', ['documents:delete', 'documents:share_external']);
+      expect((await restore(both.token)).status).toBe(200);
+      const [back] = await db.select({ deletedAt: documents.deletedAt }).from(documents).where(eq(documents.id, documentId));
+      expect(back.deletedAt).toBeNull();
     });
   });
 });

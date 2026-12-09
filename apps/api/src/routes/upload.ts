@@ -8,6 +8,8 @@ import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
+import { resolveCreateVisibility } from '../lib/permissions.ts';
+import { insufficientScope, tokenScopes } from '../auth/scopes.ts';
 
 export function registerUploadRoute(
   app: Hono<{ Variables: AppVariables }>,
@@ -20,6 +22,12 @@ export function registerUploadRoute(
     const title = typeof form['title'] === 'string' ? form['title'] : '';
     const description =
       typeof form['description'] === 'string' ? form['description'] : undefined;
+    const requested = form['visibility'];
+    if (requested !== undefined && requested !== 'org' && requested !== 'private') {
+      return c.json({ error: 'invalid_body', message: "visibility must be 'org' or 'private'" }, 400);
+    }
+    const visibility = resolveCreateVisibility(user, tokenScopes(c), requested);
+    if (typeof visibility !== 'string') return insufficientScope(c, visibility.missing);
 
     let bytes: Uint8Array | undefined;
     let filename = '';
@@ -90,6 +98,7 @@ export function registerUploadRoute(
           title: validated.title,
           description: validated.description,
           uploaderId: user.id,
+          visibility,
           createdVia: user.via,
         });
         await tx.insert(versions).values({

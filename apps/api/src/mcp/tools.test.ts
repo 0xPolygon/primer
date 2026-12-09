@@ -9,6 +9,8 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { documents, documentCollaborators, users, versions, threads, comments } from '../db/schema.ts';
 import { buildMcpToolHandlers, type ToolDeps } from './tools.ts';
+import { keyProvenance } from '../lib/provenance.ts';
+import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { v7 as uuidv7 } from 'uuid';
 
 async function seedUser(id: string): Promise<void> {
@@ -1157,6 +1159,33 @@ describe('primer_create_thread', () => {
       expect(JSON.parse((await handlers.primer_create_thread(args, owner)).content[0].text).code).toBe('not_found');
 
       expect(await db.select().from(threads)).toHaveLength(0);
+    });
+  });
+});
+
+describe('primer_create_document visibility', () => {
+  it('needs documents:publish to create an org document through an authorization', async () => {
+    await seedUser('tools-key');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const asKey = (scopes: ApiTokenScope[]) => ({
+        id: 'tools-key',
+        email: 'tools-key@x.test',
+        displayName: 'tools-key',
+        via: keyProvenance('tools-key', { id: uuidv7(), name: 'padd', scopes }),
+      });
+      const args = { title: 'T', content: '<p>x</p>', format: 'html', visibility: 'org' };
+
+      const writeOnly: ApiTokenScope[] = ['documents:write'];
+      const refused = await handlers.primer_create_document(args, asKey(writeOnly), writeOnly);
+      expect(refused.isError).toBe(true);
+      expect(JSON.parse(refused.content[0].text).code).toBe('insufficient_scope');
+
+      const publish: ApiTokenScope[] = ['documents:write', 'documents:publish'];
+      const created = await handlers.primer_create_document(args, asKey(publish), publish);
+      const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
+      const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
+      expect(row.visibility).toBe('org');
     });
   });
 });
