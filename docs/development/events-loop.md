@@ -70,6 +70,9 @@ write time) that made it, plus the `Primer-Agent` label if one was sent.
 Payloads carry the facts themselves (who was added, with which role; which
 recipient; the old and new values), never comment bodies.
 `PrimerEventPayloads` in `@polygonlabs/primer-api-types` lists the types.
+A list or stream without `?namespace=` leaves these rows out, so existing
+consumers see only client events; ask for them with `?namespace=primer` (or
+`primer/*`).
 
 **Artifact-originated submissions: where the gates sit.** When an artifact
 dispatches `primer:submit-events`, two layers run before any network call:

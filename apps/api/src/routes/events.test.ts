@@ -25,7 +25,7 @@ import type {
 import { PRIMER_EVENT_NAMESPACE } from '@polygonlabs/primer-api-types';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
-import { publishDocEvents } from '../lib/events.ts';
+import { eventMatchesFilters, publishDocEvents } from '../lib/events.ts';
 
 class NullNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -102,10 +102,7 @@ async function listAll(
     headers: asUser(userId),
   });
   expect(res.status).toBe(200);
-  const page = (await res.json()) as EventsListResponse;
-  // These tests are about what clients write; leave out Primer's own record
-  // of the upload (namespace `primer`).
-  return { ...page, events: page.events.filter((e) => e.namespace !== PRIMER_EVENT_NAMESPACE) };
+  return (await res.json()) as EventsListResponse;
 }
 
 const ev = (over: Record<string, unknown> = {}) => ({
@@ -473,6 +470,28 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
         app, documentId, OWNER, `?namespace=${encodeURIComponent('padd/*')}&type=export`,
       );
       expect(combined.events.map((r) => r.namespace)).toEqual(['padd']);
+    });
+  });
+
+  it("leaves Primer's own `primer` rows out of a read that names no namespace; naming it returns them", async () => {
+    await withApp(async (app) => {
+      // The upload itself is recorded as a `primer` row.
+      const { documentId } = await uploadFixture(app);
+      await postEvents(app, documentId, OWNER, [ev({ namespace: 'padd', type: 'export' })]);
+
+      const plain = await listAll(app, documentId, OWNER);
+      expect(plain.events.map((r) => r.namespace)).toEqual(['padd']);
+      for (const ns of [PRIMER_EVENT_NAMESPACE, `${PRIMER_EVENT_NAMESPACE}/*`]) {
+        const named = await listAll(app, documentId, OWNER, `?namespace=${encodeURIComponent(ns)}`);
+        expect(named.events.length).toBeGreaterThan(0);
+        expect(named.events.every((r) => r.namespace === PRIMER_EVENT_NAMESPACE)).toBe(true);
+      }
+
+      // Live rows on the stream pass the same test.
+      expect(eventMatchesFilters({ namespace: PRIMER_EVENT_NAMESPACE, type: 'x' }, {})).toBe(false);
+      expect(eventMatchesFilters({ namespace: `${PRIMER_EVENT_NAMESPACE}/sub`, type: 'x' }, {})).toBe(false);
+      expect(eventMatchesFilters({ namespace: 'primers', type: 'x' }, {})).toBe(true);
+      expect(eventMatchesFilters({ namespace: PRIMER_EVENT_NAMESPACE, type: 'x' }, { namespace: PRIMER_EVENT_NAMESPACE })).toBe(true);
     });
   });
 
