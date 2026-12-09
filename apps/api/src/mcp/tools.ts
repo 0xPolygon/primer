@@ -10,7 +10,7 @@ import { transformHtml } from '../upload/htmlPipeline.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
 import { quoteAnchor } from './quoteAnchor.ts';
 import { logger } from '../logger.ts';
-import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope } from '@polygonlabs/primer-api-types';
+import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import {
   canRead, canComment, canEdit, effectiveRole, loadCollaboratorRole, type Visibility,
@@ -29,6 +29,7 @@ import {
   validateEventFilters,
   validateVersionFilter,
 } from '../lib/events.ts';
+import { actorLabel, viaDTO } from '../lib/provenance.ts';
 
 export type PrimerErrorCode =
   | 'not_authenticated'
@@ -55,6 +56,11 @@ function ok(payload: unknown): ToolResult {
 }
 function err(code: PrimerErrorCode, message: string): ToolResult {
   return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message }) }] };
+}
+
+/** Display names carry agent and grant labels, which are untrusted text. */
+function escapeMarkdown(s: string): string {
+  return s.replace(/[\\`*_[\]<>]/g, '\\$&');
 }
 
 // Inline port of apps/mcp/src/format.ts — avoids cross-package import.
@@ -88,7 +94,7 @@ function formatCommentsMarkdown(
     const badge = thread.resolvedAt === null ? '[open]' : '[resolved]';
     const commentLines = thread.comments.map((c: CommentDTO) => {
       if (c.deletedAt !== null) return '(deleted)';
-      return `**${c.authorDisplayName}** — ${c.body} (${c.createdAt})`;
+      return `**${escapeMarkdown(c.authorDisplayName)}** — ${c.body} (${c.createdAt})`;
     });
     return [`> ${quote}`, badge, ...commentLines, ''].join('\n');
   });
@@ -519,6 +525,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
             title,
             description: description ?? null,
             uploaderId: user.id,
+            createdVia: user.via,
           });
           await tx.insert(versions).values({
             id: versionId,
@@ -527,6 +534,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
             storageKey,
             sizeBytes: transformedBytes.byteLength,
             versionNote: null,
+            createdVia: user.via,
           });
         });
       } catch (e) {
@@ -622,6 +630,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           storageKey,
           sizeBytes: transformedBytes.byteLength,
           versionNote,
+          createdVia: user.via,
         });
       } catch (e) {
         try { await deps.storage.delete(storageKey); } catch {}
@@ -892,6 +901,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         updatedAt: Date | string | null;
         deletedAt: Date | string | null;
         threadResolvedAt: Date | string | null;
+        via: Provenance | null;
       }
       const toIso = (v: Date | string): string =>
         v instanceof Date ? v.toISOString() : new Date(v).toISOString();
@@ -917,7 +927,8 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
                c.created_at AS "createdAt",
                c.updated_at AS "updatedAt",
                c.deleted_at AS "deletedAt",
-               t.resolved_at AS "threadResolvedAt"
+               t.resolved_at AS "threadResolvedAt",
+               c.via AS "via"
         FROM comments c
         INNER JOIN threads t ON t.id = c.thread_id
         INNER JOIN versions v ON v.id = t.version_id
@@ -942,7 +953,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         documentId: r.documentId,
         documentTitle: r.documentTitle,
         authorId: r.authorId,
-        authorDisplayName: r.authorDisplayName,
+        authorDisplayName: actorLabel(r.authorDisplayName, r.via),
         body: r.deletedAt !== null ? '' : r.body,
         mentions: r.mentions,
         createdAt: toIso(r.createdAt),
@@ -1125,6 +1136,7 @@ async function loadThreadsForVersions(
     resolvedAt: Date | null;
     resolvedBy: string | null;
     resolvedByDisplayName: string | null;
+    resolvedVia: Provenance | null;
     createdAt: Date;
   }
   interface CommentRow {
@@ -1137,6 +1149,7 @@ async function loadThreadsForVersions(
     createdAt: Date;
     updatedAt: Date | null;
     deletedAt: Date | null;
+    via: Provenance | null;
   }
 
   const threadRows = (await db
@@ -1147,6 +1160,7 @@ async function loadThreadsForVersions(
       resolvedAt: threads.resolvedAt,
       resolvedBy: threads.resolvedBy,
       resolvedByDisplayName: users.displayName,
+      resolvedVia: threads.resolvedVia,
       createdAt: threads.createdAt,
     })
     .from(threads)
@@ -1173,6 +1187,7 @@ async function loadThreadsForVersions(
             createdAt: comments.createdAt,
             updatedAt: comments.updatedAt,
             deletedAt: comments.deletedAt,
+            via: comments.via,
           })
           .from(comments)
           .innerJoin(users, eq(users.id, comments.authorId))
@@ -1197,20 +1212,21 @@ async function loadThreadsForVersions(
     anchor: t.anchor as ThreadDTO['anchor'],
     resolvedAt: t.resolvedAt?.toISOString() ?? null,
     resolvedBy: t.resolvedBy,
-    resolvedByDisplayName: t.resolvedByDisplayName,
-    resolvedVia: null,
+    resolvedByDisplayName:
+      t.resolvedByDisplayName === null ? null : actorLabel(t.resolvedByDisplayName, t.resolvedVia),
+    resolvedVia: viaDTO(t.resolvedVia),
     createdAt: t.createdAt.toISOString(),
     comments: (commentsByThread.get(t.id) ?? []).map((c) => ({
       id: c.id,
       threadId: c.threadId,
       authorId: c.authorId,
-      authorDisplayName: c.authorDisplayName,
+      authorDisplayName: actorLabel(c.authorDisplayName, c.via),
       body: c.deletedAt !== null ? '' : c.body,
       createdAt: c.createdAt.toISOString(),
       updatedAt: c.updatedAt?.toISOString() ?? null,
       deletedAt: c.deletedAt?.toISOString() ?? null,
       mentions: c.mentions,
-      via: null,
+      via: viaDTO(c.via),
     })),
   }));
 

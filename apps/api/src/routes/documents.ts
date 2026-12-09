@@ -193,7 +193,7 @@ export function registerDocumentRoutes(
       if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
     }
 
-    await db.update(documents).set(updates).where(eq(documents.id, docId));
+    await db.update(documents).set({ ...updates, updatedVia: user.via }).where(eq(documents.id, docId));
 
     const [updated] = await db
       .select({
@@ -248,7 +248,7 @@ export function registerDocumentRoutes(
       deletedAt = existing.deletedAt;
     } else {
       deletedAt = new Date();
-      await db.update(documents).set({ deletedAt }).where(eq(documents.id, docId));
+      await db.update(documents).set({ deletedAt, deletedVia: user.via }).where(eq(documents.id, docId));
     }
 
     return c.json({ id: docId, deletedAt: deletedAt.toISOString() }, 200);
@@ -285,7 +285,7 @@ export function registerDocumentRoutes(
       if (ageMs > THIRTY_DAYS_MS) {
         return c.json({ error: 'restore_window_expired', message: 'Restore window has expired.' }, 409);
       }
-      await db.update(documents).set({ deletedAt: null }).where(eq(documents.id, docId));
+      await db.update(documents).set({ deletedAt: null, deletedVia: user.via }).where(eq(documents.id, docId));
     }
 
     const [uploader] = await db
@@ -457,6 +457,7 @@ export function registerDocumentRoutes(
         storageKey,
         sizeBytes: transformedBytes.byteLength,
         versionNote,
+        createdVia: user.via,
       });
     } catch (err) {
       try { await deps.storage.delete(storageKey); } catch {}

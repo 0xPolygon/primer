@@ -13,6 +13,7 @@ import type { CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS, asUserJson } from '../test/harness.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
+import { bearer, seedKey, seedLegacyOAuthToken, withCredentialApp } from '../test/credentials.ts';
 
 async function seedDocVersionThread({
   authorId = 'mock-user-1',
@@ -683,6 +684,34 @@ describe('POST /api/comments/:cid/restore', () => {
       const restored = body.threads[0].comments.find((c) => c.id === commentId);
       expect(restored?.deletedAt).toBeNull();
       expect(restored?.body).toBe('first');
+    });
+  });
+});
+
+describe('an authorization edits only its own comments', () => {
+  it('needs decide for the principal’s other comments; a session edits them all', async () => {
+    await withCredentialApp(async (app) => {
+      const { threadId, commentId: sessionComment } = await seedDocVersionThread();
+      const edit = (id: string, headers: Record<string, string>) =>
+        app.request(`/api/comments/${id}`, { method: 'PATCH', headers, body: JSON.stringify({ body: 'edited' }) });
+
+      const plain = await seedKey('mock-user-1', 'padd', ['comments:write']);
+      expect((await edit(sessionComment, bearer(plain.token))).status).toBe(403);
+
+      const decider = await seedKey('mock-user-1', 'aiden', ['comments:write', 'decide']);
+      expect((await edit(sessionComment, bearer(decider.token))).status).toBe(200);
+
+      const posted = await app.request(`/api/threads/${threadId}/comments`, {
+        method: 'POST',
+        headers: bearer(plain.token),
+        body: JSON.stringify({ body: 'from padd' }),
+      });
+      const keyComment = ((await posted.json()) as { comment: CommentDTO }).comment.id;
+      expect((await edit(keyComment, bearer(plain.token))).status).toBe(200);
+      expect((await edit(keyComment, asUserJson('mock-user-1'))).status).toBe(200);
+
+      const legacy = await seedLegacyOAuthToken('mock-user-1');
+      expect((await edit(sessionComment, bearer(legacy))).status).toBe(403);
     });
   });
 });

@@ -1,4 +1,4 @@
-import type { CollaboratorRole } from '@polygonlabs/primer-api-types';
+import type { ApiTokenScope, CollaboratorRole, Provenance } from '@polygonlabs/primer-api-types';
 
 // Re-exported so existing importers (notifier, collaborators routes) keep
 // one import site while the union itself lives in api-types.
@@ -36,6 +36,35 @@ export function canEdit(role: EffectiveRole): boolean {
 
 export function canManage(role: EffectiveRole): boolean {
   return role === 'owner';
+}
+
+/**
+ * Editing, deleting or restoring a comment. Its author's own act (a session,
+ * or an authorization holding `decide`) may touch any of their comments; any
+ * other authorization only the comments it wrote itself.
+ */
+export function mayEditComment(
+  user: { id: string; via: Provenance },
+  comment: { authorId: string; via: Provenance | null },
+): boolean {
+  if (comment.authorId !== user.id) return false;
+  if (user.via.ownAct) return true;
+  return user.via.authId !== null && comment.via?.authId === user.via.authId;
+}
+
+/**
+ * The visibility of a new document. A session keeps the UI's default (org);
+ * anything acting through an authorization creates private documents unless it
+ * asks for org, which needs `documents:publish`.
+ */
+export function resolveCreateVisibility(
+  user: { via: Provenance },
+  scopes: readonly ApiTokenScope[] | null,
+  requested: Visibility | undefined,
+): Visibility | { missing: ApiTokenScope } {
+  if (user.via.kind === 'session') return requested ?? 'org';
+  if (requested !== 'org') return 'private';
+  return scopes?.includes('documents:publish') ? 'org' : { missing: 'documents:publish' };
 }
 
 import { and, eq, inArray } from 'drizzle-orm';

@@ -14,6 +14,7 @@ export function registerUploadRoute(
   deps: AppDeps
 ): void {
   app.post('/api/upload', async (c) => {
+    const user = c.get('user');
     const form = await c.req.parseBody();
     const file = form['file'];
     const title = typeof form['title'] === 'string' ? form['title'] : '';
@@ -88,7 +89,8 @@ export function registerUploadRoute(
           id: documentId,
           title: validated.title,
           description: validated.description,
-          uploaderId: c.get('user').id,
+          uploaderId: user.id,
+          createdVia: user.via,
         });
         await tx.insert(versions).values({
           id: versionId,
@@ -97,6 +99,7 @@ export function registerUploadRoute(
           storageKey,
           sizeBytes: transformedBytes.byteLength,
           versionNote: null,
+          createdVia: user.via,
         });
       });
     } catch (err) {
