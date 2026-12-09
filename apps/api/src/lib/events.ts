@@ -761,6 +761,15 @@ export async function setDocumentStatus(
   });
 }
 
+/** True when `status` was set through `via` (the same principal, authorization and agent). */
+export function isOwnStatus(status: DocumentStatusDTO, via: Provenance): boolean {
+  return (
+    status.by === via.principal &&
+    (status.via?.authId ?? null) === via.authId &&
+    (status.via?.agent?.id ?? null) === (via.agent?.id ?? null)
+  );
+}
+
 /** Every principal, authorization and named agent whose latest status on the
  *  document is an unexpired `working`. */
 export async function activeDocumentStatuses(

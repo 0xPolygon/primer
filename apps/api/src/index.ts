@@ -104,21 +104,28 @@ const server = serve({ fetch: app.fetch, port }, () => {
 });
 
 const shutdown = async () => {
-  stopEventWakes();
   await stopPurge();
-  stopAccessListener();
+  // Open streams keep cross-replica wakes and revocations until they close.
+  const stopListeners = () => {
+    stopEventWakes();
+    stopAccessListener();
+  };
   if ('close' in server) {
     const http = server as {
       close: (cb?: () => void) => void;
       closeIdleConnections?: () => void;
       closeAllConnections?: () => void;
     };
-    http.close(() => process.exit(0));
+    http.close(() => {
+      stopListeners();
+      process.exit(0);
+    });
     http.closeIdleConnections?.();
     // In-flight requests get a few seconds to finish; open event streams would
     // otherwise hold the exit, so they are cut then (browsers reconnect).
     setTimeout(() => http.closeAllConnections?.(), 5_000).unref();
   } else {
+    stopListeners();
     process.exit(0);
   }
 };

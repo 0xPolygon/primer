@@ -61,6 +61,7 @@ import {
   MAX_EVENTS_PAGE_SIZE,
   decodePageToken,
   activeDocumentStatuses,
+  isOwnStatus,
   findForeignVersionIds,
   gateEventAccess as gate,
   insertEventBatch,
@@ -302,7 +303,7 @@ export function registerEventRoutes(
     // Without documents:read the caller sees only its own status, as GET would refuse it the list.
     const statuses = await activeDocumentStatuses(documentId);
     const body: DocumentStatusResponse = {
-      statuses: hasScope(c, 'documents:read') ? statuses : statuses.filter((s) => s.by === user.id),
+      statuses: hasScope(c, 'documents:read') ? statuses : statuses.filter((s) => isOwnStatus(s, user.via)),
     };
     return c.json(body, 200);
   });

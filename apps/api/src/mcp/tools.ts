@@ -26,6 +26,7 @@ import {
   insertEventBatch,
   listEvents,
   activeDocumentStatuses,
+  isOwnStatus,
   parseSince,
   setDocumentStatus,
   transactionWithEvents,
@@ -975,7 +976,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       // Without documents:read the caller sees only its own status.
       const statuses = await activeDocumentStatuses(documentId);
       const mayRead = scopes == null || scopes.includes('documents:read');
-      return ok({ statuses: mayRead ? statuses : statuses.filter((s) => s.by === user.id) });
+      return ok({ statuses: mayRead ? statuses : statuses.filter((s) => isOwnStatus(s, user.via)) });
     },
 
     // ── Thread replies (same core and rules as the REST routes) ─────
