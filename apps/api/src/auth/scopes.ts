@@ -177,6 +177,9 @@ function isSessionOnly(method: string, path: string): boolean {
 export const scopeMiddleware: MiddlewareHandler<{ Variables: AppVariables }> = async (c, next) => {
   const scopes = tokenScopes(c);
   if (scopes === null) return next();
+  // The MCP transport gates each tool itself; GET/DELETE probes from MCP
+  // clients must get the transport's own answer, not a scope error.
+  if (c.req.path === '/mcp') return next();
 
   if (isSessionOnly(c.req.method, c.req.path)) {
     return c.json(
