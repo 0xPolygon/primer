@@ -161,7 +161,7 @@ describe('formatComments', () => {
               id: 'c1',
               threadId: 't1',
               authorId: 'u1',
-              authorDisplayName: 'Mudit_G',
+              authorDisplayName: 'Ada_L',
               body: 'hi',
               createdAt: '2026-06-05T10:00:00.000Z',
               updatedAt: null,
@@ -173,7 +173,7 @@ describe('formatComments', () => {
         },
       ],
     });
-    expect(out).toContain('**Mudit\\_G** (via Aiden\\*HQ, agent R\\`\\[x\\](y)\\<b\\>\\\\) — hi');
+    expect(out).toContain('**Ada\\_L** (via Aiden\\*HQ, agent R\\`\\[x\\](y)\\<b\\>\\\\) — hi');
   });
 
   it('handles the empty case with a clear message', () => {
