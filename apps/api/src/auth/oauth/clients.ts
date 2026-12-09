@@ -29,7 +29,7 @@ export function isRedirectUriAllowed(uri: string): boolean {
     return false;
   }
   const authority = uri.split('//')[1]?.split(/[/?]/)[0] ?? '';
-  if (uri.includes('#') || authority.includes('@')) return false;
+  if (uri.includes('#') || authority.includes('@') || parsed.username || parsed.password) return false;
   if (parsed.protocol === 'https:') return parsed.hostname !== '';
   return parsed.protocol === 'http:' && LOOPBACK.test(uri);
 }
@@ -37,7 +37,7 @@ export function isRedirectUriAllowed(uri: string): boolean {
 /** Exact match against a registered URI; for loopback, any port. */
 export function redirectMatches(registered: readonly string[], requested: string): boolean {
   if (registered.includes(requested)) return true;
-  if (!LOOPBACK.test(requested)) return false;
+  if (!LOOPBACK.test(requested) || !URL.canParse(requested)) return false;
   const bare = withoutLoopbackPort(requested);
   return registered.some((r) => LOOPBACK.test(r) && withoutLoopbackPort(r) === bare);
 }

@@ -165,7 +165,12 @@ export async function startLogin(opts: {
   let redirectUri = '';
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      return page(res, 400, 'Bad request.');
+    }
     if (url.pathname !== '/callback') return page(res, 404, 'Not found.');
     if (url.searchParams.get('state') !== state) {
       return page(res, 400, 'This sign-in was not started by this Primer MCP server.');

@@ -169,6 +169,18 @@ describe('primer_login_status', () => {
     }
   });
 
+  it('a logout during sign-in keeps the late tokens out of the store', async () => {
+    const { settle } = fakeLogin();
+    const { deps, store } = buildDeps();
+    const handlers = buildToolHandlers(deps);
+    await handlers.primer_login({});
+    vi.spyOn(login, 'revokeOAuthToken').mockResolvedValue(undefined);
+    await handlers.primer_logout({});
+    settle({ status: 'approved', tokens: TOKENS });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.saveToken).not.toHaveBeenCalled();
+  });
+
   it('a failed exchange is an error', async () => {
     const { settle } = fakeLogin();
     const handlers = buildToolHandlers(buildDeps().deps);

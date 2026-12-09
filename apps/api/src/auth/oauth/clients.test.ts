@@ -26,6 +26,7 @@ describe('isRedirectUriAllowed', () => {
       'https://claude.ai/cb#',
       'https://a@claude.ai/cb',
       'https://@claude.ai/cb',
+      'https:\\\\a:b@claude.ai/cb',
       'javascript:alert(1)',
       'not a url',
     ]) expect({ uri, ok: isRedirectUriAllowed(uri) }).toEqual({ uri, ok: false });
@@ -40,6 +41,7 @@ describe('redirectMatches', () => {
     expect(redirectMatches(reg, 'https://app.example.com:8443/cb')).toBe(false);
     expect(redirectMatches(reg, 'http://127.0.0.1:51234/other')).toBe(false);
     expect(redirectMatches(reg, 'http://localhost:51234/callback')).toBe(false);
+    expect(redirectMatches(reg, 'http://127.0.0.1:99999/callback')).toBe(false);
   });
 });
 

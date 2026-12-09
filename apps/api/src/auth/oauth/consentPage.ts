@@ -24,6 +24,9 @@ export const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 export function htmlPage(c: Context, title: string, body: string, status = 200) {
+  // Never framed: a frame could hide where approving sends the access.
+  c.header('content-security-policy', "frame-ancestors 'none'");
+  c.header('x-frame-options', 'DENY');
   return c.html(
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
 <style>:root{color-scheme:light dark}
