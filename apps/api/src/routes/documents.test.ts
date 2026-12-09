@@ -963,6 +963,24 @@ describe('private by default, org on request', () => {
       const session = await uploadWith(app, CSRF_HEADERS);
       expect(await visibilityOf(((await session.json()) as UploadResponse).documentId)).toBe('org');
 
+      const viaMcp = async (args: Record<string, unknown>): Promise<string> => {
+        const res = await app.request('/mcp', {
+          method: 'POST',
+          headers: { ...sharing, accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'primer_create_document', arguments: { title: 'M', content: '<p>x</p>', format: 'html', ...args } },
+          }),
+        });
+        const data = (await res.text()).split('\n').filter((l) => l.startsWith('data: ')).pop()!;
+        const result = JSON.parse(data.slice('data: '.length)) as { result: { content: { text: string }[] } };
+        return (JSON.parse(result.result.content[0].text) as { documentId: string }).documentId;
+      };
+      expect(await visibilityOf(await viaMcp({}))).toBe('private');
+      expect(await visibilityOf(await viaMcp({ visibility: 'org' }))).toBe('org');
+
       const patch = (headers: Record<string, string>, visibility: string) =>
         app.request(`/api/documents/${privateId}`, { method: 'PATCH', headers, body: JSON.stringify({ visibility }) });
       expect((await patch(noShare, 'org')).status).toBe(403);
