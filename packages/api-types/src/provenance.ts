@@ -14,12 +14,11 @@ export interface Provenance {
   authId: string | null;
   /** The authorization's label at write time. */
   label: string | null;
-  /** The agent named by the `Primer-Agent` header; display only. */
+  /** The agent named by the `Primer-Agent` header, as asserted; display only. */
   agent: { id: string; label: string } | null;
-  /** A session write, or one through an authorization holding `decide`. */
-  ownAct: boolean;
 }
 
-/** Provenance on the wire. `null` where a DTO carries it means the row was
- *  written before provenance was recorded. */
+/** Provenance on the wire (`via`). The principal is the row's author or
+ *  resolver, returned beside it. `null` means the row was written before
+ *  provenance was recorded. */
 export type ProvenanceDTO = Omit<Provenance, 'principal'>;

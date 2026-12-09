@@ -15,7 +15,8 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { AnchorData, Provenance } from '@polygonlabs/primer-api-types';
 
-// Write provenance (lib/provenance.ts). NULL = written before it was recorded.
+// Write provenance (lib/provenance.ts), on the rows readers get it from;
+// every other change records it in a `primer` event. NULL = written before it was recorded.
 const via = (name: string) => jsonb(name).$type<Provenance>();
 
 export const users = pgTable('users', {
@@ -39,9 +40,6 @@ export const documents = pgTable('documents', {
   visibility: text('visibility', { enum: ['org', 'private'] }).notNull().default('org'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
-  createdVia: via('created_via'),
-  updatedVia: via('updated_via'),
-  deletedVia: via('deleted_via'),
 });
 
 export const versions = pgTable(
@@ -56,7 +54,6 @@ export const versions = pgTable(
     sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
     versionNote: text('version_note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    createdVia: via('created_via'),
   },
   (t) => ({
     uniqDocVersion: uniqueIndex('versions_doc_version_unique').on(
@@ -92,7 +89,6 @@ export const comments = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     via: via('via'),
-    updatedVia: via('updated_via'),
   },
   (t) => ({
     byThreadAlive: index('comments_thread_id_alive_idx')
@@ -172,7 +168,6 @@ export const documentCollaborators = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     role: text('role', { enum: ['commenter', 'responder', 'editor'] }).notNull(),
     grantedBy: text('granted_by').notNull().references(() => users.id),
-    grantedVia: via('granted_via'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
@@ -432,7 +427,6 @@ export const externalShares = pgTable(
     // Nullable: nothing is externally visible until the first explicit publish.
     publishedVersionId: uuid('published_version_id').references(() => versions.id),
     createdBy: text('created_by').notNull().references(() => users.id),
-    createdVia: via('created_via'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
   },

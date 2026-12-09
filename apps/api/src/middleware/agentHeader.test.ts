@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import type { CommentDTO, EventRowDTO } from '@polygonlabs/primer-api-types';
+import type { CommentDTO, EventRowDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
 import { comments, documents, threads, users, versions } from '../db/schema.ts';
 import { MailgunNotifier } from '../notifications/mailgun.ts';
@@ -57,7 +57,26 @@ describe('Primer-Agent header', () => {
       const res = await reply(app, threadId, headers);
       expect(res.status).toBe(201);
       const { comment } = (await res.json()) as { comment: CommentDTO };
-      expect(comment.authorDisplayName).toBe('Researcher (via Mock User, padd)');
+      expect(comment.authorDisplayName).toBe('Mock User');
+      expect(comment.via).toEqual({ kind: 'api_key', authId: key.id, label: 'padd', agent: { id: 'researcher', label: 'Researcher' } });
+    });
+  });
+
+  it('a 64-character agent label leaves the principal as the author (D9)', async () => {
+    await withCredentialApp(async (app) => {
+      const { versionId, threadId } = await seedDoc();
+      const key = await seedKey(OWNER, 'padd', ['documents:read', 'comments:write']);
+      const label = 'R'.repeat(64);
+      const res = await reply(app, threadId, bearer(key.token, { 'primer-agent': `researcher; label="${label}"` }));
+      expect(res.status).toBe(201);
+
+      const listed = await app.request(`/api/versions/${versionId}/threads`, { headers: bearer(key.token) });
+      const { threads: [thread] } = (await listed.json()) as ThreadsListResponse;
+      const mine = thread.comments.find((c) => c.via?.agent !== null && c.via?.agent !== undefined)!;
+      // What master returns: the principal's display name, nothing added.
+      expect(mine.authorDisplayName).toBe('Mock User');
+      expect(mine.via?.agent?.label).toBe(label);
+      expect(mine.via?.label).toBe('padd');
     });
   });
 
@@ -84,7 +103,7 @@ describe('Primer-Agent header', () => {
     });
   });
 
-  it('stores a hostile label normalised and emails it escaped', async () => {
+  it('stores a hostile label normalised; the email names only the principal', async () => {
     const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const notifier = new MailgunNotifier({
@@ -109,8 +128,8 @@ describe('Primer-Agent header', () => {
         await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
         const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
         const html = new URLSearchParams(String(calls[0][1].body)).get('html') ?? '';
-        expect(html).toContain('Researcher&lt;script&gt; (via Mock User, padd)');
-        expect(html).not.toContain('<script>');
+        expect(html).toContain('Mock User');
+        expect(html).not.toContain('Researcher');
       },
       { notifier },
     );

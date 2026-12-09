@@ -16,7 +16,8 @@ import {
   loadCollaboratorRole,
   mayEditComment,
 } from '../lib/permissions.ts';
-import { actorLabel, viaDTO } from '../lib/provenance.ts';
+import { viaDTO } from '../lib/provenance.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 async function loadDocContextForThread(
   threadId: string,
@@ -100,7 +101,7 @@ function commentToDTO(row: CommentRow): CommentDTO {
     id: row.id,
     threadId: row.threadId,
     authorId: row.authorId,
-    authorDisplayName: actorLabel(row.authorDisplayName, row.via),
+    authorDisplayName: row.authorDisplayName,
     body: isTombstoned ? '' : row.body,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
@@ -173,8 +174,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
     anchor: row.anchor as ThreadDTO['anchor'],
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
-    resolvedByDisplayName:
-      row.resolvedByDisplayName === null ? null : actorLabel(row.resolvedByDisplayName, row.resolvedVia),
+    resolvedByDisplayName: row.resolvedByDisplayName,
     resolvedVia: viaDTO(row.resolvedVia),
     createdAt: row.createdAt.toISOString(),
     comments: commentRows.map(commentToDTO),
@@ -339,10 +339,13 @@ export function registerCommentRoutes(
     const newlyAdded = cleanedMentions.filter((id) => !previous.has(id));
 
     const updatedAt = new Date();
-    await db
-      .update(comments)
-      .set({ body: validation.body, mentions: cleanedMentions, updatedAt, updatedVia: user.via })
-      .where(eq(comments.id, commentId));
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx
+        .update(comments)
+        .set({ body: validation.body, mentions: cleanedMentions, updatedAt })
+        .where(eq(comments.id, commentId));
+      record({ documentId: ctx.docId, type: 'comment-edited', payload: { threadId: existing.threadId, commentId } });
+    });
 
     if (newlyAdded.length > 0) {
       const [editCtx] = (await db.execute(sql`
@@ -394,7 +397,10 @@ export function registerCommentRoutes(
     if (!existing) return c.json({ error: 'not_found' }, 404);
     if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
     if (existing.deletedAt === null) {
-      await db.update(comments).set({ deletedAt: new Date(), updatedVia: user.via }).where(eq(comments.id, commentId));
+      await transactionWithRecord(user, async (tx, record) => {
+        await tx.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, commentId));
+        record({ documentId: ctx.docId, type: 'comment-deleted', payload: { threadId: existing.threadId, commentId } });
+      });
     }
     const dto = await loadCommentDTO(commentId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
@@ -437,7 +443,10 @@ export function registerCommentRoutes(
           409,
         );
       }
-      await db.update(comments).set({ deletedAt: null, updatedVia: user.via }).where(eq(comments.id, commentId));
+      await transactionWithRecord(user, async (tx, record) => {
+        await tx.update(comments).set({ deletedAt: null }).where(eq(comments.id, commentId));
+        record({ documentId: ctx.docId, type: 'comment-restored', payload: { threadId: existing.threadId, commentId } });
+      });
       logger.info({ commentId, userId: user.id }, 'comment delete undone');
     }
 

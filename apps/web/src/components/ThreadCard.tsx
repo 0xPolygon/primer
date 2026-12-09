@@ -9,6 +9,7 @@ import {
   useRestoreComment,
 } from '../queries/mutations.ts';
 import { MentionTextarea } from './MentionTextarea.tsx';
+import { AuthorName } from './AuthorName.tsx';
 import { renderMentions } from './renderMentions.tsx';
 import { useMentionableUsers } from '../queries/users.ts';
 import { commentRowModels } from '../lib/commentRows.ts';
@@ -135,9 +136,11 @@ function DeletedCommentRow({
   return (
     <div className={isReply ? 'mt-1.5 ml-3 border-t border-dashed border-neutral-200 dark:border-neutral-800 pt-1.5' : ''}>
       <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500">
-        <span className="truncate font-semibold text-neutral-500 dark:text-neutral-500">
-          {comment.authorDisplayName}
-        </span>
+        <AuthorName
+          name={comment.authorDisplayName}
+          via={comment.via}
+          className="text-neutral-500 dark:text-neutral-500"
+        />
         <span className="shrink-0 whitespace-nowrap">{relativeTime(comment.createdAt)}</span>
       </div>
       <div className="mt-0.5 flex items-center gap-2 leading-snug">
@@ -192,7 +195,11 @@ function CommentRow({
   return (
     <div className={isReply ? 'mt-1.5 ml-3 border-t border-dashed border-neutral-200 dark:border-neutral-800 pt-1.5' : ''}>
       <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500">
-        <span className="truncate font-semibold text-neutral-800 dark:text-neutral-200">{comment.authorDisplayName}</span>
+        <AuthorName
+          name={comment.authorDisplayName}
+          via={comment.via}
+          className="text-neutral-800 dark:text-neutral-200"
+        />
         <div className="flex shrink-0 items-center gap-1">
           {canShowAuthorActions && (
             <>
