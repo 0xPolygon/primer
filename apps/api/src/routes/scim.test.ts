@@ -323,5 +323,16 @@ describe('SCIM: deactivation ends access', () => {
     const theirs = await signIn(other);
     expect(((await (await me(other, { cookie: theirs.cookie! })).json()) as { id: string }).id).toBe('00u-other');
   });
+
+  it('signs in to the row bound to the subject even when another provisional row shares the email', async () => {
+    const created = await scimJson(
+      await (await makeApp()).request('/scim/v2/Users', { method: 'POST', headers: SCIM, body: JSON.stringify({ userName: ALICE.email }) }),
+    );
+    await signIn(await makeApp());
+    await db.insert(users).values({ id: 'scim:later', email: ALICE.email, displayName: 'Alice' });
+    const app = await makeApp();
+    const { cookie } = await signIn(app);
+    expect(((await (await me(app, { cookie: cookie! })).json()) as { id: string }).id).toBe(created.id);
+  });
 });
 

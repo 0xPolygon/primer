@@ -114,7 +114,7 @@ export function registerAuthRoutes(
     const [known] = (await db.execute(sql`
       SELECT id, oidc_subject, bool_or(disabled_at IS NOT NULL) OVER () AS disabled FROM users
       WHERE id = ${claims.sub} OR oidc_subject = ${claims.sub} OR lower(email) = lower(${claims.email})
-      ORDER BY (id = ${claims.sub} OR oidc_subject = ${claims.sub}) DESC,
+      ORDER BY (id = ${claims.sub} OR coalesce(oidc_subject = ${claims.sub}, false)) DESC,
                (id LIKE ${SCIM_ID_PREFIX + '%'} AND oidc_subject IS NULL) DESC, created_at
       LIMIT 1
     `)) as unknown as { id: string; oidc_subject: string | null; disabled: boolean }[];

@@ -109,7 +109,9 @@ async function readJson(c: Context): Promise<Record<string, unknown> | null> {
 
 /** Applies `active` (when given) and answers with the person as they now are. */
 async function respondAfter(c: Context, row: Row, active: boolean | undefined, status: 200 | 201): Promise<Response> {
-  if (active !== undefined && active !== (row.disabled_at === null)) await setPrincipalActive(row.id, active);
+  // Always applied: a repeat deactivation also catches a same-email row
+  // still active; activating someone already active changes nothing.
+  if (active !== undefined) await setPrincipalActive(row.id, active);
   const now = await byId(row.id);
   return now ? scim(c, resource(now), status) : scimError(c, 404, 'User not found');
 }
