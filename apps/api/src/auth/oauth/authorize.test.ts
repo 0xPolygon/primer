@@ -6,7 +6,7 @@ import { db } from '../../db/client.ts';
 import {
   oauthAuthorizationCodes,
   oauthClients,
-  oauthConsents,
+  oauthGrants,
   sessions,
   users,
 } from '../../db/schema.ts';
@@ -31,13 +31,13 @@ async function seedUserAndSession(): Promise<{ userId: string; sid: string }> {
 function makeApp(): Hono {
   const app = new Hono();
   app.use('*', csrfMiddleware);
-  registerOAuthAuthorizationRoutes(app, { sessionCookieName: 'primer_sid' });
+  registerOAuthAuthorizationRoutes(app, { issuer: 'http://localhost:5173', sessionCookieName: 'primer_sid' });
   return app;
 }
 
 beforeEach(async () => {
   await db.delete(oauthAuthorizationCodes);
-  await db.delete(oauthConsents);
+  await db.delete(oauthGrants);
   await db.delete(oauthClients);
   await db.delete(sessions);
   await db.execute(sql`DELETE FROM users WHERE id LIKE 'u-%' OR id LIKE 'mcp-%'`);
@@ -97,7 +97,7 @@ describe('GET /oauth/authorize', () => {
       redirectUris: [REDIRECT_URI],
       grantTypes: ['authorization_code', 'refresh_token'],
     });
-    await db.insert(oauthConsents).values({
+    await db.insert(oauthGrants).values({
       id: uuidv7(),
       userId,
       clientId: client.clientId,
@@ -157,72 +157,97 @@ describe('GET /oauth/authorize', () => {
   });
 });
 
+async function openConsent(clientId: string, sid: string, extra: Record<string, string> = {}): Promise<string> {
+  const res = await makeApp().request(authorizeUrl(clientId, extra), { headers: { cookie: `primer_sid=${sid}` } });
+  expect(res.status).toBe(200);
+  const csrf = /name="csrf" value="([^"]+)"/.exec(await res.text())?.[1];
+  expect(csrf).toBeTruthy();
+  return csrf!;
+}
+
+function submit(sid: string, fields: [string, string][]) {
+  return makeApp().request('/oauth/consent', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `primer_sid=${sid}` },
+    body: new URLSearchParams(fields).toString(),
+  });
+}
+
+const claudeClient = () =>
+  createClient({ clientName: 'Claude', redirectUris: [REDIRECT_URI], grantTypes: ['authorization_code', 'refresh_token'] });
+
 describe('POST /oauth/consent', () => {
-  it('records consent and 302s with a code on Allow', async () => {
+  it('records the grant with the ticked scopes and label, and 302s with a code', async () => {
     const { userId, sid } = await seedUserAndSession();
-    const client = await createClient({
-      clientName: 'Claude',
-      redirectUris: [REDIRECT_URI],
-      grantTypes: ['authorization_code', 'refresh_token'],
-    });
-    const body = new URLSearchParams({
-      client_id: client.clientId,
-      redirect_uri: REDIRECT_URI,
-      response_type: 'code',
-      code_challenge: 'a'.repeat(43),
-      code_challenge_method: 'S256',
-      state: 'xyz',
-      scope: 'primer',
-      decision: 'allow',
-    });
-    const res = await makeApp().request('/oauth/consent', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/x-www-form-urlencoded',
-        cookie: `primer_sid=${sid}`,
-        'x-primer-csrf': '1',
-      },
-      body: body.toString(),
-    });
+    const client = await claudeClient();
+    const csrf = await openConsent(client.clientId, sid);
+    const res = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read'], ['label', 'My <laptop>']]);
     expect(res.status).toBe(302);
     const loc = new URL(res.headers.get('location') ?? '', 'http://x');
     expect(loc.searchParams.get('code')).toBeTruthy();
+    expect(loc.searchParams.get('state')).toBe('xyz');
 
-    const consents = await db.execute(sql`SELECT user_id AS "userId" FROM oauth_consents`);
-    expect((consents as unknown as { userId: string }[])[0].userId).toBe(userId);
+    const grants = (await db.execute(sql`SELECT user_id AS "userId", label, scopes FROM oauth_consents`)) as unknown as {
+      userId: string;
+      label: string;
+      scopes: string[];
+    }[];
+    expect(grants).toEqual([{ userId, label: 'My <laptop>', scopes: ['documents:read', 'users:read'] }]);
   });
 
-  it('302s with error=access_denied on Deny (and no consent row is created)', async () => {
+  it('302s with error=access_denied on Deny (and no grant is created)', async () => {
     const { sid } = await seedUserAndSession();
-    const client = await createClient({
-      clientName: 'C',
-      redirectUris: [REDIRECT_URI],
-      grantTypes: ['authorization_code', 'refresh_token'],
-    });
-    const body = new URLSearchParams({
-      client_id: client.clientId,
-      redirect_uri: REDIRECT_URI,
-      response_type: 'code',
-      code_challenge: 'a'.repeat(43),
-      code_challenge_method: 'S256',
-      state: 'xyz',
-      scope: 'primer',
-      decision: 'deny',
-    });
-    const res = await makeApp().request('/oauth/consent', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/x-www-form-urlencoded',
-        cookie: `primer_sid=${sid}`,
-        'x-primer-csrf': '1',
-      },
-      body: body.toString(),
-    });
+    const client = await claudeClient();
+    const csrf = await openConsent(client.clientId, sid);
+    const res = await submit(sid, [['csrf', csrf], ['decision', 'deny']]);
     expect(res.status).toBe(302);
-    const loc = new URL(res.headers.get('location') ?? '', 'http://x');
-    expect(loc.searchParams.get('error')).toBe('access_denied');
+    expect(new URL(res.headers.get('location') ?? '', 'http://x').searchParams.get('error')).toBe('access_denied');
+    const n = (await db.execute(sql`SELECT COUNT(*)::int AS n FROM oauth_consents`)) as unknown as { n: number }[];
+    expect(n[0].n).toBe(0);
+  });
 
-    const consents = await db.execute(sql`SELECT COUNT(*)::int AS n FROM oauth_consents`);
-    expect((consents as unknown as { n: number }[])[0].n).toBe(0);
+  it('consent transaction is single-use and session-bound', async () => {
+    const { sid } = await seedUserAndSession();
+    const other = await seedUserAndSession();
+    const client = await claudeClient();
+    const allow: [string, string][] = [['decision', 'allow'], ['scope', 'read']];
+
+    // Another session's cookie cannot use the form, and does not burn it.
+    const csrf = await openConsent(client.clientId, sid);
+    expect((await submit(other.sid, [['csrf', csrf], ...allow])).status).toBe(400);
+    // Forged or missing token.
+    expect((await submit(sid, [['csrf', 'forged'], ...allow])).status).toBe(400);
+    expect((await submit(sid, allow)).status).toBe(400);
+    // The real submit works once.
+    expect((await submit(sid, [['csrf', csrf], ...allow])).status).toBe(302);
+    expect((await submit(sid, [['csrf', csrf], ...allow])).status).toBe(400);
+
+    // A scope the client never requested is refused, and no grant widens.
+    const narrow = await openConsent(client.clientId, sid, { scope: 'read write' });
+    const added = await submit(sid, [['csrf', narrow], ['decision', 'allow'], ['scope', 'read'], ['scope', 'delete']]);
+    expect(added.status).toBe(400);
+    const grants = (await db.execute(sql`SELECT scopes FROM oauth_consents`)) as unknown as { scopes: string[] }[];
+    expect(grants.map((g) => g.scopes)).toEqual([['documents:read', 'users:read']]);
+  });
+
+  it('an existing grant skips the prompt only within its ceiling', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await claudeClient();
+    const csrf = await openConsent(client.clientId, sid, { scope: 'read' });
+    expect((await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read']])).status).toBe(302);
+
+    const within = await makeApp().request(authorizeUrl(client.clientId, { scope: 'read' }), {
+      headers: { cookie: `primer_sid=${sid}` },
+    });
+    expect(within.status).toBe(302);
+    const wider = await makeApp().request(authorizeUrl(client.clientId, { scope: 'read write' }), {
+      headers: { cookie: `primer_sid=${sid}` },
+    });
+    expect(wider.status).toBe(200);
+    const otherAudience = await makeApp().request(
+      authorizeUrl(client.clientId, { scope: 'read', resource: 'http://localhost:5173' }),
+      { headers: { cookie: `primer_sid=${sid}` } },
+    );
+    expect(otherAudience.status).toBe(200);
   });
 });

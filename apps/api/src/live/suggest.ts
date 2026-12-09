@@ -14,8 +14,8 @@ import { editLiveDoc } from './transform.ts';
 // the two and accepts a suggestion by applying it to main from the accepter's
 // editor, so main only ever changes by an editor's own hand.
 
-/** The "who" behind the branch's copy of main: not a person, never shown. */
-const FORK_ACTOR = { source: 'human', actorId: 'primer' } as const;
+/** The "who" behind the branch's copy of main: Primer itself, never shown. */
+const FORK_ACTOR = { source: 'human', actorId: 'primer', auth: 'system' } as const;
 
 /**
  * Brings what main gained since the branch last looked into the branch, so

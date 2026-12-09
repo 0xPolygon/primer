@@ -14,6 +14,7 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { CSRF_HEADERS } from '../test/harness.ts';
 import { PAGE_TEXT, writePageText } from './pageText.ts';
 import { readLivePage, setLivePageText } from './service.ts';
+import { keyProvenance } from '../lib/provenance.ts';
 
 // A fake y/hub: one in-memory Y.Doc per document, recording every patch.
 const hub = vi.hoisted(() => ({
@@ -47,7 +48,13 @@ const PAGE = `<!doctype html><html><head><title>Page</title></head><body>
 <button onclick="this.textContent='Clicked'">Click me</button>
 </body></html>`;
 
-const AGENT = { id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock', kind: 'person' as const, viaUserId: null };
+// An agent working through the owner's API key.
+const AGENT = {
+  id: 'mock-user-1',
+  email: 'mock@polygon.technology',
+  displayName: 'Mock',
+  via: keyProvenance('mock-user-1', { id: '0193a000-0000-7000-8000-00000000a6e3', name: 'Page agent', scopes: ['documents:read', 'documents:write'] }),
+};
 
 async function uploadPage(app: ReturnType<typeof createApp>, html: string): Promise<string> {
   const fd = new FormData();
@@ -132,6 +139,9 @@ describe('live HTML pages', () => {
     const at = { type: { client: 1, clock: 0 } };
     expect((await post({ type: 'page-text', pid: 'p2', quote: 'Revenue', anchor: at, head: at })).status).toBe(201);
     expect((await post({ type: 'live-range', quote: 'Revenue', anchor: at, head: at })).status).toBe(400);
+    // Positions must be what Y.relativePositionToJSON writes, or no browser could place them.
+    expect((await post({ type: 'page-text', pid: 'p2', quote: 'Revenue', anchor: { item: { client: 'x', clock: 0 } }, head: at })).status).toBe(400);
+    expect((await post({ type: 'page-text', pid: 'p2', quote: 'Revenue', anchor: { blob: 'x'.repeat(1000) }, head: at })).status).toBe(400);
   });
 
   it('a share renders the edited text, escaped, and only at the page’s own pids', async () => {

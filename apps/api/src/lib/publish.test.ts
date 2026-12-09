@@ -1,3 +1,4 @@
+import { sessionUser } from '../test/harness.ts';
 import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -31,7 +32,7 @@ async function bytesAt(storage: Storage, key: string): Promise<Uint8Array> {
 const enc = (s: string) => new TextEncoder().encode(s);
 
 function md(content: string, extra: Partial<PublishInput> = {}): PublishInput {
-  return { actor: MOCK_USER, title: 'Doc', content: enc(content), filename: 'doc.md', format: 'markdown', ...extra };
+  return { actor: sessionUser(MOCK_USER), title: 'Doc', content: enc(content), filename: 'doc.md', format: 'markdown', ...extra };
 }
 
 async function publishOk(storage: Storage, input: PublishInput) {
@@ -100,7 +101,7 @@ describe('publishDocument', () => {
       const rest = (await res.json()) as UploadResponse;
 
       const handlers = buildMcpToolHandlers({ storage, notifier: new NoopNotifier(), apiBaseUrl: 'https://primer.example.com' });
-      const out = await handlers.primer_create_document({ title: 'Same', content: source, format: 'markdown' }, MOCK_USER);
+      const out = await handlers.primer_create_document({ title: 'Same', content: source, format: 'markdown' }, sessionUser(MOCK_USER));
       expect(out.isError).toBeUndefined();
       const mcp = JSON.parse(out.content[0].text) as { versionId: string };
 

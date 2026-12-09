@@ -27,9 +27,10 @@ import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissi
 import { carryOpenThreads, loadCarryOrigins, type Tx } from './threadCarry.ts';
 import { parseDocumentMode } from './documentMode.ts';
 import { deleteDoc, hubConfigured } from '../live/hub-client.ts';
-import { seedLiveDoc } from '../live/service.ts';
+import { attributionFor, seedLiveDoc } from '../live/service.ts';
 import { loadPageSource, pageTextPids, writePageBase } from '../page/service.ts';
 import { stampOrRefuse, type PidInfo } from '../page/stamp.ts';
+import { indexLiveText } from '../live/search.ts';
 import { logger } from '../logger.ts';
 
 export const MAX_VERSION_NOTE = 500;
@@ -38,6 +39,9 @@ export interface PublishInput {
   actor: AuthUser;
   /** Absent: create a new document (needs `title`). Present: add a version. */
   documentId?: string;
+  /** A new document's visibility, already resolved by the caller
+   *  (resolveCreateVisibility). Defaults to private. */
+  visibility?: Visibility;
   title?: string;
   description?: string | null;
   content: Uint8Array;
@@ -367,6 +371,7 @@ async function publishDocumentUnlocked(
       await deleteDoc(documentId).catch((e) => logger.warn({ err: e, documentId }, 'publish: live room cleanup failed'));
     }
   };
+  let seeded: Awaited<ReturnType<typeof seedLiveDoc>> = null;
   try {
     // A new live document starts with the upload's body as its content,
     // written into its (empty) y/hub room as its creator before Primer
@@ -378,9 +383,8 @@ async function publishDocumentUnlocked(
       if (session) await session.tx.execute(sql`SELECT 1`);
     };
     await stillLocked();
-    const by = { source: actor.kind === 'agent' ? 'ai' : 'human', actorId: actor.id } as const;
-    if (pagePrevious !== null) await writePageBase(documentId, rendered.html, pagePrevious, by);
-    else if (mode === 'live') await seedLiveDoc(documentId, actor, markdownBody(text));
+    if (pagePrevious !== null) await writePageBase(documentId, rendered.html, pagePrevious, attributionFor(actor));
+    else if (mode === 'live') seeded = await seedLiveDoc(documentId, actor, markdownBody(text));
     await stillLocked();
     await storage.put(storageKey, htmlBytes);
     await storage.put(originalKey, content);
@@ -393,9 +397,6 @@ async function publishDocumentUnlocked(
   const writeVersion = async (tx: Tx, emit: EmitLifecycle): Promise<number> => {
       let next = 1;
       if (existingId === undefined) {
-        // An agent's new document starts private (the PATCH guard in routes/documents.ts
-        // likewise stops agents widening to org). The person behind the agent owns it
-        // (loadEffectiveRole) and chooses who else sees it.
         await tx.insert(documents).values({
           id: documentId,
           title: title!,
@@ -403,7 +404,8 @@ async function publishDocumentUnlocked(
           uploaderId: actor.id,
           mode,
           format: input.format,
-          ...(actor.kind === 'agent' ? { visibility: 'private' as const } : {}),
+          visibility: input.visibility ?? 'private',
+          createdVia: actor.via,
         });
       } else {
         // NO KEY UPDATE still serialises version allocation but does not conflict with the KEY SHARE
@@ -432,6 +434,7 @@ async function publishDocumentUnlocked(
         originalKey,
         sourceFormat: input.format,
         liveExport: input.liveExport === true,
+        createdVia: actor.via,
       });
       // A live document's threads stay on version 1.
       if (existingId !== undefined && !input.liveExport && pagePrevious === null) {
@@ -440,7 +443,7 @@ async function publishDocumentUnlocked(
       emit({
         documentId,
         versionId,
-        actorId: actor.id,
+        actor,
         type: 'version.published',
         payload: { document_id: documentId, version_id: versionId, number: next, author_id: actor.id },
       });
@@ -462,5 +465,7 @@ async function publishDocumentUnlocked(
     throw err;
   }
 
+  // The index poller may have passed the seed before the row existed: index it now.
+  if (seeded) await indexLiveText(documentId, seeded, { ifAbsent: true }).catch((err) => logger.warn({ err, documentId }, 'publish: live search index failed'));
   return { ok: true, documentId, versionId, versionNumber };
 }

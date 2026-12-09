@@ -4,6 +4,8 @@ import type { UploadResponse } from '@polygonlabs/primer-api-types';
 import { validateUpload } from '../upload/validate.ts';
 import { publishDocument, type PublishResult } from '../lib/publish.ts';
 import { logger } from '../logger.ts';
+import { resolveCreateVisibility } from '../lib/permissions.ts';
+import { insufficientScope, tokenScopes } from '../auth/scopes.ts';
 
 /** A publish refusal as a REST response: the legacy `error` code clients
  *  branch on, plus the structured `refusal` with its fix. */
@@ -22,11 +24,18 @@ export function registerUploadRoute(
   deps: AppDeps
 ): void {
   app.post('/api/upload', async (c) => {
+    const user = c.get('user');
     const form = await c.req.parseBody();
     const file = form['file'];
     const title = typeof form['title'] === 'string' ? form['title'] : '';
     const description =
       typeof form['description'] === 'string' ? form['description'] : undefined;
+    const requested = form['visibility'];
+    if (requested !== undefined && requested !== 'org' && requested !== 'private') {
+      return c.json({ error: 'invalid_body', message: "visibility must be 'org' or 'private'" }, 400);
+    }
+    const visibility = resolveCreateVisibility(user, tokenScopes(c), requested);
+    if (typeof visibility !== 'string') return insufficientScope(c, visibility.missing);
 
     let bytes: Uint8Array | undefined;
     let filename = '';
@@ -49,7 +58,8 @@ export function registerUploadRoute(
     let result: PublishResult;
     try {
       result = await publishDocument(deps.storage, {
-        actor: c.get('user'),
+        actor: user,
+        visibility,
         title: validated.title,
         description: validated.description,
         content: validated.file.bytes,

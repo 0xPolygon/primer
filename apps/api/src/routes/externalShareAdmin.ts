@@ -143,7 +143,7 @@ export function registerExternalShareAdminRoutes(
       shareToken: generateShareToken(),
       createdBy: user.id,
     };
-    await db.insert(externalShares).values(share);
+    await db.insert(externalShares).values({ ...share, createdVia: user.via });
     logger.info({ docId, shareId: share.id, userId: user.id }, 'external share created');
     return c.json({ share: { id: share.id, shareToken: share.shareToken } }, 201);
   });

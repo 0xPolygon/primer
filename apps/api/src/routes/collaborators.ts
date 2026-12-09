@@ -13,7 +13,6 @@ import {
 } from '@polygonlabs/primer-api-types';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
-import { actorName } from '../lib/actors.ts';
 import { logger } from '../logger.ts';
 import { recheckAccess } from '../auth/revocation.ts';
 import type { Notifier } from '../notifications/notifier.ts';
@@ -57,23 +56,6 @@ const OWNER_NOT_COLLABORATOR = fail(
   'Owner cannot be added as their own collaborator.',
 );
 
-// The highest collaborator role each effective role may hand out. An owner
-// is capped at editor, the top collaborator role. Nobody grants above their
-// own role, which is what keeps an agent from exceeding itself.
-const GRANT_CEILING: Record<EffectiveRole, number> = {
-  stranger: 0,
-  commenter: 1,
-  responder: 2,
-  editor: 3,
-  owner: 3,
-};
-const COLLABORATOR_RANK: Record<CollaboratorRole, number> = { commenter: 1, responder: 2, editor: 3 };
-
-/** True when an actor with effective role `eff` may grant `role`. */
-export function canGrantRole(eff: EffectiveRole, role: CollaboratorRole): boolean {
-  return COLLABORATOR_RANK[role] <= GRANT_CEILING[eff];
-}
-
 async function loadDocForManage(
   docId: string,
   actor: AuthUser,
@@ -113,7 +95,7 @@ export async function lookupUserByEmail(
   email: string,
 ): Promise<{ id: string; email: string; displayName: string } | null> {
   const [row] = await db
-    .select({ id: users.id, email: users.email, displayName: actorName })
+    .select({ id: users.id, email: users.email, displayName: users.displayName })
     .from(users)
     .where(sql`lower(${users.email}) = ${email.trim().toLowerCase()}`)
     .limit(1);
@@ -134,7 +116,7 @@ export async function listCollaborators(
       role: documentCollaborators.role,
       grantedBy: documentCollaborators.grantedBy,
       createdAt: documentCollaborators.createdAt,
-      displayName: actorName,
+      displayName: users.displayName,
     })
     .from(documentCollaborators)
     .innerJoin(users, eq(users.id, documentCollaborators.userId))
@@ -161,7 +143,7 @@ export async function listCollaborators(
 export async function listPeople(actor: AuthUser, docId: string): Promise<CollaboratorResult<DocumentPeopleResponse>> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(docId)) return NOT_FOUND;
   const [doc] = await db
-    .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt, ownerName: actorName, ownerKind: users.kind })
+    .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt, ownerName: users.displayName })
     .from(documents)
     .innerJoin(users, eq(users.id, documents.uploaderId))
     .where(eq(documents.id, docId));
@@ -171,7 +153,7 @@ export async function listPeople(actor: AuthUser, docId: string): Promise<Collab
   if (!canRead(visibility, eff)) return NOT_FOUND;
 
   const rows = await db
-    .select({ id: users.id, name: actorName, kind: users.kind, role: documentCollaborators.role })
+    .select({ id: users.id, name: users.displayName, role: documentCollaborators.role })
     .from(documentCollaborators)
     .innerJoin(users, eq(users.id, documentCollaborators.userId))
     .where(eq(documentCollaborators.documentId, docId))
@@ -181,8 +163,8 @@ export async function listPeople(actor: AuthUser, docId: string): Promise<Collab
     value: {
       visibility,
       people: [
-        { id: doc.uploaderId, name: doc.ownerName, kind: doc.ownerKind, role: 'owner' as const },
-        ...rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, role: r.role as CollaboratorRole })),
+        { id: doc.uploaderId, name: doc.ownerName, role: 'owner' as const },
+        ...rows.map((r) => ({ id: r.id, name: r.name, role: r.role as CollaboratorRole })),
       ],
     },
   };
@@ -192,9 +174,7 @@ export async function listPeople(actor: AuthUser, docId: string): Promise<Collab
  * Adds a collaborator, as `actor`. The one implementation behind
  * `POST /api/documents/:docId/collaborators` and `primer_add_collaborator`.
  *
- * - Owner only. An agent is the owner of documents it uploaded, and its
- *   person is also an owner (so can revoke); an agent never grants above
- *   its own role.
+ * - Owner only.
  * - The target is a user id or an email; an unknown one is `user_not_found`
  *   (this never creates users).
  * - The owner cannot be added, and `commenter` is refused on org documents.
@@ -208,17 +188,13 @@ export async function addCollaborator(
 ): Promise<CollaboratorResult<Collaborator>> {
   const gate = await loadDocForManage(docId, actor);
   if (!gate.ok) return gate;
-  const { doc, eff } = gate;
+  const { doc } = gate;
   const { role } = input;
-
-  if (!canGrantRole(eff, role)) {
-    return fail(403, 'role_exceeds_own', 'Grant a role no higher than your own.', `You cannot grant ${role}.`);
-  }
 
   let target: { id: string; displayName: string } | undefined;
   if (input.userId !== undefined) {
     [target] = await db
-      .select({ id: users.id, displayName: actorName })
+      .select({ id: users.id, displayName: users.displayName })
       .from(users)
       .where(eq(users.id, input.userId));
   } else if (input.email !== undefined) {
@@ -232,12 +208,7 @@ export async function addCollaborator(
       'target user does not exist',
     );
   }
-  // Both the uploader and, for an agent's upload, the person it acts for own the document.
-  const [uploader] = await db
-    .select({ viaUserId: users.viaUserId })
-    .from(users)
-    .where(and(eq(users.id, doc.uploaderId), eq(users.kind, 'agent')));
-  if (target.id === doc.uploaderId || target.id === uploader?.viaUserId) return OWNER_NOT_COLLABORATOR;
+  if (target.id === doc.uploaderId) return OWNER_NOT_COLLABORATOR;
 
   // Responder is allowed on org documents because it grants what org visibility
   // does not (event-write); commenter is not because it grants nothing there.
@@ -258,6 +229,7 @@ export async function addCollaborator(
       userId: target.id,
       role,
       grantedBy: actor.id,
+      grantedVia: actor.via,
       createdAt,
     });
   } catch (err) {
@@ -348,9 +320,6 @@ export function registerCollaboratorRoutes(
       return c.json({ error: 'invalid_body', message: 'role (commenter|responder|editor) is required' }, 400);
     }
     const { role } = payload;
-    if (!canGrantRole(gate.eff, role)) {
-      return c.json({ error: 'role_exceeds_own', message: `You cannot grant ${role}.` }, 403);
-    }
     if (gate.doc.visibility === 'org' && role === 'commenter') {
       return c.json(
         { error: 'invalid_role_for_visibility', message: 'Commenter role is only meaningful under private visibility.' },
@@ -376,7 +345,7 @@ export function registerCollaboratorRoutes(
         role: documentCollaborators.role,
         grantedBy: documentCollaborators.grantedBy,
         createdAt: documentCollaborators.createdAt,
-        displayName: actorName,
+        displayName: users.displayName,
       })
       .from(documentCollaborators)
       .innerJoin(users, eq(users.id, documentCollaborators.userId))

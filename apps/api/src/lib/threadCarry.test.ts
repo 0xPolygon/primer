@@ -1,3 +1,4 @@
+import { sessionUser } from '../test/harness.ts';
 // End to end: threads started on one version show on the next, by their
 // quoted text, and agents can answer them over MCP.
 import { describe, it, expect } from 'vitest';
@@ -12,7 +13,7 @@ import { buildMcpToolHandlers } from '../mcp/tools.ts';
 import { asUserJson } from '../test/harness.ts';
 import { bodyText, placeTextRange } from './threadCarry.ts';
 
-const user = { id: 'mock-user-1', email: 'mock@example.com', displayName: 'Mock User', kind: 'person' as const, viaUserId: null };
+const user = sessionUser({ id: 'mock-user-1', email: 'mock@example.com', displayName: 'Mock User' });
 
 async function withPrimer<T>(
   fn: (p: {

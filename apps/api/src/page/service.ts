@@ -6,6 +6,7 @@ import { versions } from '../db/schema.ts';
 import type { AuthUser } from '../app.ts';
 import { liveDocAccess } from '../live/access.ts';
 import { patchDoc, type HubAttribution } from '../live/hub-client.ts';
+import { checkEditBytes } from '../live/limits.ts';
 import { attributionFor, failure, type Outcome } from '../live/service.ts';
 import { withLiveDoc } from '../live/transform.ts';
 import { indexLiveText, pageSearchText } from '../live/search.ts';
@@ -70,7 +71,7 @@ export async function pageTextPids(documentId: string): Promise<string[]> {
  */
 export async function writePageBase(documentId: string, html: string, previous: PidInfo[], by: HubAttribution): Promise<void> {
   const before = new Map(previous.map((p) => [p.pid, p.text]));
-  await withLiveDoc(documentId, async ({ ydoc }) => {
+  await withLiveDoc(documentId, async ({ ydoc, bytes }) => {
     const sv = Y.encodeStateVector(ydoc);
     const pids = readPids(html);
     const kept = new Set(pids.map((p) => p.pid));
@@ -85,7 +86,10 @@ export async function writePageBase(documentId: string, html: string, previous: 
     });
     const update = Y.encodeStateAsUpdate(ydoc, sv);
     // An update with no structs and no deletes is two bytes: nothing to send.
-    if (update.length > 2) await patchDoc(documentId, update, by);
+    if (update.length > 2) {
+      checkEditBytes(bytes, update);
+      await patchDoc(documentId, update, by);
+    }
   });
 }
 
@@ -167,14 +171,16 @@ export async function setLivePageText(
   }
   const runId = randomUUID();
   try {
-    const changed = await withLiveDoc(documentId, async ({ ydoc }) => {
+    const changed = await withLiveDoc(documentId, async ({ ydoc, bytes }) => {
       const before = Y.encodeStateVector(ydoc);
       const done: string[] = [];
       ydoc.transact(() => {
         for (const [pid, text] of entries) if (writePageText(ydoc, pid, text as string, base.get(pid)!)) done.push(pid);
       });
       if (done.length > 0) {
-        await patchDoc(documentId, Y.encodeStateAsUpdate(ydoc, before), attributionFor(user, runId));
+        const update = Y.encodeStateAsUpdate(ydoc, before);
+        checkEditBytes(bytes, update);
+        await patchDoc(documentId, update, attributionFor(user, runId));
         // Search failing never fails an edit that already landed.
         await indexLiveText(documentId, pageSearchText(ydoc)).catch((err) => logger.warn({ err, documentId }, 'live search index failed'));
       }

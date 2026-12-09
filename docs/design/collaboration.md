@@ -72,11 +72,11 @@ This is the proposed direction for Primer's collaboration surface, for the maint
   - later, whiteboard shape.
 - **Anchor gone:** the thread stays open, is flagged "Text removed" with its quote, can be listed, and can be re-anchored by agents and people.
 - **Deleting commented text** shows a reviewable warning with an explicit override. It is not a hard refusal.
-- **Agents never resolve a person's thread.** Fix `routes/threads.ts` so a service or agent token can't resolve threads people wrote in.
+- **Resolving is `write`.** The document owner or the thread's starter may resolve through any session or authorization holding `comments:write`; the write records which authorization made it.
 - BlockNote's comments UI (thread sidebar with open/resolved filter, reactions) uses a custom thread store backed by Primer's API.
 
 ## Agents
-- **Agent identity:** each agent has its own identity (principal, display name, via). Replace the shared `service-claude` for attribution and ownership.
+- **Agent identity:** agents are not principals. Each acts through an authorization (an OAuth grant or a scoped API key) its person approved, optionally naming itself per request; every write records the authorization (see `docs/superpowers/specs/2026-12-09-identity-authorizations-design.md`).
 - **Semantic operations:** agents send operations such as "replace these blocks", "insert after", "set a widget label" or "edit a range as Markdown". The server validates them and applies them to the Y.Doc with BlockNote server-util, merging as small changes. Raw peer updates from agents are not accepted.
 - **Preconditions:** every op names the target and the revision or block hash it read. If that target changed since, the op returns a conflict (or becomes a suggestion), with a refusal code and a ready fix. Edits to unrelated blocks still go through.
 - **Suggestions are stored proposals:** target blocks, new content and base revision, shown as diff cards. Accepting runs the normal op path.
@@ -134,7 +134,7 @@ This is the proposed direction for Primer's collaboration surface, for the maint
   - Yjs 13.6.x.
   - Hocuspocus 4.x (`server`, `provider`, and its database extension if suitable).
 - **Licences:** MIT, Apache or MPL only. BlockNote's MPL needs the maintainer's sign-off, so ask in the first PR's description.
-- **Repo process:** follow Primer's CLAUDE.md and changesets, and work from the open PRs (#141 proxy-auth; #142 merged into #143's `live-events`).
+- **Repo process:** follow Primer's CLAUDE.md and changesets, and work from the open PRs (#142 merged into #143's `live-events`).
 - **Security:**
   - The page sandbox stays `allow-scripts` without same-origin, and `connect-src 'none'` stays.
   - Trusted editing controls live in the host only.

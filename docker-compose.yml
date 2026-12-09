@@ -54,8 +54,6 @@ services:
       PRIMER_INTERNAL_URL: ${PRIMER_INTERNAL_URL:-http://host.docker.internal:3000}
       PRIMER_INTERNAL_SECRET: ${PRIMER_INTERNAL_SECRET:-primer_local_internal_secret}
       HUB_ORG: ${HUB_ORG:-primer}
-      # Under AUTH_MODE=proxy: the header carrying the identity JWT, forwarded to Primer.
-      PROXY_AUTH_HEADER: ${PROXY_AUTH_HEADER:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

@@ -34,6 +34,7 @@ Two branches, in order:
 **B. Otherwise, check for `.primer/document.json` in `process.cwd()`** (only meaningful when the environment has filesystem access — Claude Code, Codex; skip in Claude Web/Desktop where there is no `cwd`):
 - **No file / no filesystem** → call `primer_create_document`.
   - Pick `format` from the source: `.md` or `.markdown` extension → `"markdown"`; everything else → `"html"`.
+  - Pick `visibility`: new documents are private to the user by default. Pass `"org"` only when the user asks for it or the document is clearly for the team; the connector's grant needs the `share` scope for that, and a `forbidden`/`insufficient_scope` error means the user must widen the grant in Primer settings.
   - On success in a filesystem-capable environment, `mkdir -p .primer` in `process.cwd()`, then write `.primer/document.json` with the shape from `reference.md`.
 - **File present** → call `primer_add_version` with the recorded `documentId`. After success, update `lastVersionId`, `url`, and `savedAt` in the file.
 

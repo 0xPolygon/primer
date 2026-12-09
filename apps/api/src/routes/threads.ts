@@ -6,14 +6,14 @@ import { v7 as uuidv7 } from 'uuid';
 import { isAnchorData, type Refusal } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AppDeps, AuthUser } from '../app.ts';
 import { logger } from '../logger.ts';
-import type { CommentDTO, CreateThreadRequest, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { CommentDTO, CreateThreadRequest, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
 import { threads, threadPlacements, versions, comments, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
-import { actorName, authorColumns } from '../lib/actors.ts';
 import { transactionWithEvents } from '../lib/events.ts';
 import { validateAndCleanMentions } from '../notifications/mentions.ts';
 import type { Visibility } from '../lib/permissions.ts';
-import { loadEffectiveRole, canRead, canComment, ownerPersonOf } from '../lib/permissions.ts';
+import { loadEffectiveRole, canRead, canComment } from '../lib/permissions.ts';
+import { actorLabel, viaDTO } from '../lib/provenance.ts';
 
 async function loadDocContextForVersion(
   versionId: string,
@@ -78,6 +78,7 @@ interface ThreadRow {
   resolvedAt: Date | null;
   resolvedBy: string | null;
   resolvedByDisplayName: string | null;
+  resolvedVia: Provenance | null;
   createdAt: Date;
 }
 
@@ -86,13 +87,12 @@ interface CommentRow {
   threadId: string;
   authorId: string;
   authorDisplayName: string;
-  authorKind: 'person' | 'agent';
-  authorVia: string | null;
   body: string;
   mentions: string[];
   createdAt: Date;
   updatedAt: Date | null;
   deletedAt: Date | null;
+  via: Provenance | null;
 }
 
 function commentToDTO(row: CommentRow): CommentDTO {
@@ -101,14 +101,13 @@ function commentToDTO(row: CommentRow): CommentDTO {
     id: row.id,
     threadId: row.threadId,
     authorId: row.authorId,
-    authorDisplayName: row.authorDisplayName,
-    authorKind: row.authorKind,
-    authorVia: row.authorVia,
+    authorDisplayName: actorLabel(row.authorDisplayName, row.via),
     body: isTombstoned ? '' : row.body,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     mentions: row.mentions,
+    via: viaDTO(row.via),
   };
 }
 
@@ -122,7 +121,9 @@ function threadToDTO(row: ThreadRow, threadComments: CommentRow[]): ThreadDTO {
     contextChanged: placed === null,
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
-    resolvedByDisplayName: row.resolvedByDisplayName,
+    resolvedByDisplayName:
+      row.resolvedByDisplayName === null ? null : actorLabel(row.resolvedByDisplayName, row.resolvedVia),
+    resolvedVia: viaDTO(row.resolvedVia),
     createdAt: row.createdAt.toISOString(),
     comments: threadComments.map(commentToDTO),
   };
@@ -175,7 +176,8 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       anchor: threads.anchor,
       resolvedAt: threads.resolvedAt,
       resolvedBy: threads.resolvedBy,
-      resolvedByDisplayName: actorName,
+      resolvedByDisplayName: users.displayName,
+      resolvedVia: threads.resolvedVia,
       createdAt: threads.createdAt,
     })
     .from(threads)
@@ -189,12 +191,13 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       id: comments.id,
       threadId: comments.threadId,
       authorId: comments.authorId,
-      ...authorColumns,
+      authorDisplayName: users.displayName,
       body: comments.body,
       mentions: comments.mentions,
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
       deletedAt: comments.deletedAt,
+      via: comments.via,
     })
     .from(comments)
     .innerJoin(users, eq(users.id, comments.authorId))
@@ -215,21 +218,19 @@ export async function resolveThread(user: AuthUser, threadId: string): Promise<R
   if (!authz.ok) return authz;
   const { ctx } = authz;
 
-  const refused = await transactionWithEvents(async (tx, emit) => {
-    if (!(await lockThreadForMutation(tx, threadId, ctx.docId, user))) return true;
+  await transactionWithEvents(async (tx, emit) => {
+    await lockThreadForMutation(tx, threadId, ctx.docId);
     await tx
       .update(threads)
-      .set({ resolvedAt: new Date(), resolvedBy: user.id })
+      .set({ resolvedAt: new Date(), resolvedBy: user.id, resolvedVia: user.via })
       .where(eq(threads.id, threadId));
     emit({
       documentId: ctx.docId,
-      actorId: user.id,
+      actor: user,
       type: 'thread.resolved',
       payload: { document_id: ctx.docId, thread_id: threadId, by: user.id },
     });
-    return false;
   });
-  if (refused) return { ok: false, status: 403, error: 'forbidden', refusal: AGENT_BLOCKED };
   const dto = await loadThreadDTO(threadId);
   if (!dto) return { ok: false, status: 404, error: 'not_found', refusal: THREAD_NOT_FOUND };
   return { ok: true, thread: dto };
@@ -265,7 +266,8 @@ export function registerThreadRoutes(
         anchor: threads.anchor,
         resolvedAt: threads.resolvedAt,
         resolvedBy: threads.resolvedBy,
-        resolvedByDisplayName: actorName,
+        resolvedByDisplayName: users.displayName,
+        resolvedVia: threads.resolvedVia,
         createdAt: threads.createdAt,
         placementAnchor: threadPlacements.anchor,
       })
@@ -284,12 +286,13 @@ export function registerThreadRoutes(
               id: comments.id,
               threadId: comments.threadId,
               authorId: comments.authorId,
-              ...authorColumns,
+              authorDisplayName: users.displayName,
               body: comments.body,
               mentions: comments.mentions,
               createdAt: comments.createdAt,
               updatedAt: comments.updatedAt,
               deletedAt: comments.deletedAt,
+              via: comments.via,
             })
             .from(comments)
             .innerJoin(users, eq(users.id, comments.authorId))
@@ -362,7 +365,7 @@ export function registerThreadRoutes(
              d.title AS doc_title,
              d.mode AS mode,
              d.format AS format,
-             ${ownerPersonOf(sql`d.uploader_id`)} AS uploader_id
+             d.uploader_id AS uploader_id
       FROM versions v
       INNER JOIN documents d ON d.id = v.document_id
       INNER JOIN versions v2 ON v2.document_id = d.id
@@ -444,11 +447,12 @@ export function registerThreadRoutes(
         authorId: user.id,
         body: bodyValidation.body,
         mentions: cleanedMentions,
+        via: user.via,
       });
       emit({
         documentId: latestRow.doc_id,
         versionId,
-        actorId: user.id,
+        actor: user,
         type: 'comment.created',
         payload: {
           document_id: latestRow.doc_id,
@@ -495,47 +499,31 @@ export function registerThreadRoutes(
     if (!authz.ok) return c.json({ error: authz.error, refusal: authz.refusal }, authz.status);
     const { ctx } = authz;
 
-    const refused = await transactionWithEvents(async (tx, emit) => {
-      if (!(await lockThreadForMutation(tx, threadId, ctx.docId, user))) return true;
+    await transactionWithEvents(async (tx, emit) => {
+      await lockThreadForMutation(tx, threadId, ctx.docId);
       await tx
         .update(threads)
-        .set({ resolvedAt: null, resolvedBy: null })
+        .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
         .where(eq(threads.id, threadId));
       await placeReopened(tx, threadId);
       emit({
         documentId: ctx.docId,
-        actorId: user.id,
+        actor: user,
         type: 'thread.updated',
         payload: { document_id: ctx.docId, thread_id: threadId, by: user.id },
       });
-      return false;
     });
-    if (refused) return c.json({ error: 'forbidden', refusal: AGENT_BLOCKED }, 403);
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);
   });
 }
 
-const AGENT_BLOCKED: Refusal = {
-  code: 'forbidden',
-  message: 'A person wrote in this thread, so an agent cannot resolve or reopen it.',
-  fix: 'Reply in the thread and ask a person to resolve it.',
-};
-
-/** Locks what a resolve or reopen changes, then decides whether this caller may.
- *  The document lock orders it against a publish; the thread lock conflicts with
- *  the key-share a new comment's insert takes, so "a person wrote here" is judged
- *  on the thread as it is when the change is made. False when an agent is barred. */
-async function lockThreadForMutation(tx: Tx, threadId: string, docId: string, user: AuthUser): Promise<boolean> {
+/** Locks what a resolve or reopen changes. The document lock orders it
+ *  against a publish; the thread lock against a concurrent resolve or reopen. */
+async function lockThreadForMutation(tx: Tx, threadId: string, docId: string): Promise<void> {
   await lockDocumentForThreads(tx, docId);
   await tx.execute(sql`SELECT id FROM threads WHERE id = ${threadId} FOR UPDATE`);
-  if (user.kind !== 'agent') return true;
-  const [row] = (await tx.execute(sql`
-    SELECT EXISTS (SELECT 1 FROM comments c INNER JOIN users u ON u.id = c.author_id
-                    WHERE c.thread_id = ${threadId} AND u.kind = 'person') AS "personWrote"
-  `)) as unknown as { personWrote: boolean }[];
-  return !row.personWrote;
 }
 
 const THREAD_NOT_FOUND: Refusal = {
@@ -546,9 +534,8 @@ const THREAD_NOT_FOUND: Refusal = {
 
 /**
  * Who may resolve or reopen a thread: the document owner or the thread's
- * starter (its first comment's author). An agent additionally may only when
- * no person has written in the thread (deleted comments included): a
- * person's feedback is closed by a person.
+ * starter (its first comment's author), through any session or
+ * authorization holding `comments:write`.
  */
 async function authorizeThreadMutation(
   threadId: string,
@@ -568,20 +555,9 @@ async function authorizeThreadMutation(
       (SELECT c.author_id FROM comments c
         WHERE c.thread_id = ${threadId}
         ORDER BY c.created_at ASC
-        LIMIT 1) AS "firstAuthorId",
-      EXISTS (SELECT 1 FROM comments c
-                INNER JOIN users u ON u.id = c.author_id
-               WHERE c.thread_id = ${threadId} AND u.kind = 'person') AS "personWrote"
-  `)) as unknown as { firstAuthorId: string | null; personWrote: boolean }[];
+        LIMIT 1) AS "firstAuthorId"
+  `)) as unknown as { firstAuthorId: string | null }[];
 
-  if (user.kind === 'agent' && row.personWrote) {
-    return {
-      ok: false,
-      status: 403,
-      error: 'forbidden',
-      refusal: AGENT_BLOCKED,
-    };
-  }
   if (eff === 'owner' || row.firstAuthorId === user.id) return { ok: true, ctx };
   return {
     ok: false,

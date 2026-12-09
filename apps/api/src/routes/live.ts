@@ -4,8 +4,10 @@ import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import { tokenScopes } from '../auth/scopes.ts';
 import { hubPermissions, liveAccess, LIVE_BRANCHES, type LiveBranch } from '../live/access.ts';
-import { hashBearer, noteLiveConnection, presentOn } from '../live/connections.ts';
+import { noteLiveConnection, presentOn } from '../live/connections.ts';
 import type { PresenceResponse } from '@polygonlabs/primer-api-types';
+import { credentialHashOf } from '../auth/revocation.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 import { bodyLimit } from 'hono/body-limit';
 import { decodeAny } from 'lib0/buffer';
 import { hubRoom, INTERNAL_HEADER, restoreToVersion, type RestoreRequest } from '../live/hub-client.ts';
@@ -56,8 +58,9 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
   app.get(INTERNAL_PERMISSIONS_PATH, async (c) => {
     if (!isInternal(c.req.header(INTERNAL_HEADER))) return c.json({ error: 'unauthenticated' }, 401);
 
-    const user = await deps.resolver(c);
-    if (!user) return c.json({ userid: null, permissions: null }, 200);
+    const resolved = await deps.resolver(c);
+    if (!resolved) return c.json({ userid: null, permissions: null }, 200);
+    const user = { ...resolved, via: resolved.via ?? sessionProvenance(resolved.id) };
 
     const documentId = c.req.query('documentId');
     if (documentId === undefined) return c.json({ userid: user.id }, 200);
@@ -74,11 +77,13 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
       // have y/hub recheck (and close) it. A failed write must not refuse the
       // socket, but then a revocation would miss it: fail the check instead
       // (y/hub answers a retryable 503 and the client reconnects).
-      const bearer = c.req.header('authorization');
-      const credentialHash = authMethod === 'bearer' && bearer?.startsWith('Bearer ') ? hashBearer(bearer.slice('Bearer '.length)) : '';
-      await noteLiveConnection(user.id, documentId, credentialHash);
+      // An OAuth grant's id too, so revoking the grant (every token it holds) finds the socket.
+      const credentialHash = authMethod === 'bearer' ? (credentialHashOf(c.req.header('authorization')) ?? '') : '';
+      const authorization = c.get('authorization');
+      const grantId = authorization?.kind === 'oauth_grant' ? authorization.id : null;
+      await noteLiveConnection(user.id, documentId, credentialHash, grantId, authMethod === 'bearer' ? user.via : null);
     }
-    return c.json({ userid: user.id, permissions: hubPermissions(access, branch as LiveBranch) }, 200);
+    return c.json({ userid: user.id, permissions: hubPermissions(access, branch as LiveBranch, authMethod === 'bearer') }, 200);
   });
 
   /** Where the browser's live editor connects for this document. */
@@ -113,7 +118,7 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
     const user = c.get('user');
     const access = await liveAccess(user, c.get('authMethod'), tokenScopes(c), documentId);
     if (access === 'none') return c.json({ error: 'not_found' }, 404);
-    await noteLiveConnection(user.id, documentId, '');
+    await noteLiveConnection(user.id, documentId, '', null, null);
     const body: PresenceResponse = { present: (await presentOn([documentId], user.id)).get(documentId) ?? [] };
     return c.json(body, 200);
   });

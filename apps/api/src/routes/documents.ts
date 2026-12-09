@@ -4,17 +4,16 @@ import type { AppVariables, AppDeps } from '../app.ts';
 import type { DocumentDetailResponse, DocumentDetail, AddVersionResponse, DocumentSummary } from '@polygonlabs/primer-api-types';
 import { documents, versions, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
-import { actorName } from '../lib/actors.ts';
 import { logger } from '../logger.ts';
 import { validateUpload } from '../upload/validate.ts';
 import {
   canRead, canEdit, canManage, loadEffectiveRole,
   type Visibility,
 } from '../lib/permissions.ts';
-import { tokenScopes } from '../auth/scopes.ts';
 import { publishDocument } from '../lib/publish.ts';
 import { recheckAccess } from '../auth/revocation.ts';
 import { refusalResponse } from './upload.ts';
+import { hasScope, insufficientScope } from '../auth/scopes.ts';
 
 export function registerDocumentRoutes(
   app: Hono<{ Variables: AppVariables }>,
@@ -34,7 +33,7 @@ export function registerDocumentRoutes(
         format: documents.format,
         createdAt: documents.createdAt,
         deletedAt: documents.deletedAt,
-        uploaderDisplayName: actorName,
+        uploaderDisplayName: users.displayName,
       })
       .from(documents)
       .innerJoin(users, eq(users.id, documents.uploaderId))
@@ -161,20 +160,17 @@ export function registerDocumentRoutes(
         );
       }
       updates.visibility = payload.visibility;
-      // A scoped token or any agent (an OAuth client has no scopes) may narrow
-      // a doc to private (so a client can create then restrict it) but never
-      // widen one to org: no scope grants re-sharing (see auth/scopes.ts).
-      // canManage below still applies.
-      if ((tokenScopes(c) !== null || user.kind === 'agent') && payload.visibility !== 'private') {
-        return c.json(
-          { error: 'insufficient_scope', message: 'API tokens with scopes and agents can only make documents private.' },
-          403,
-        );
-      }
     }
 
     if (!hasTitle && !hasDescription && !hasVisibility) {
       return c.json({ error: 'invalid_body', message: 'Provide title, description, or visibility.' }, 400);
+    }
+    // The route itself needs no scope: each field names its own. canManage below still applies.
+    if ((hasTitle || hasDescription || updates.visibility === 'private') && !hasScope(c, 'documents:write')) {
+      return insufficientScope(c, 'documents:write');
+    }
+    if (updates.visibility === 'org' && !hasScope(c, 'documents:publish')) {
+      return insufficientScope(c, 'documents:publish');
     }
 
     const [existing] = await db
@@ -197,8 +193,12 @@ export function registerDocumentRoutes(
       if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
     }
 
-    await db.update(documents).set(updates).where(eq(documents.id, docId));
+    await db.update(documents).set({ ...updates, updatedVia: user.via }).where(eq(documents.id, docId));
     if (updates.visibility !== undefined) await recheckAccess({ documentId: docId });
+    // A publish-only credential learns the outcome, never the document's metadata.
+    if (!hasScope(c, 'documents:read') && !hasScope(c, 'documents:write')) {
+      return c.json({ id: docId, visibility: updates.visibility! }, 200);
+    }
 
     const [updated] = await db
       .select({
@@ -215,7 +215,7 @@ export function registerDocumentRoutes(
       .where(eq(documents.id, docId));
 
     const [uploader] = await db
-      .select({ displayName: actorName })
+      .select({ displayName: users.displayName })
       .from(users)
       .where(eq(users.id, updated.uploaderId));
 
@@ -256,7 +256,7 @@ export function registerDocumentRoutes(
       deletedAt = existing.deletedAt;
     } else {
       deletedAt = new Date();
-      await db.update(documents).set({ deletedAt }).where(eq(documents.id, docId));
+      await db.update(documents).set({ deletedAt, deletedVia: user.via }).where(eq(documents.id, docId));
       await recheckAccess({ documentId: docId });
     }
 
@@ -289,17 +289,29 @@ export function registerDocumentRoutes(
     }
     if (!canManage(eff)) return c.json({ error: 'forbidden' }, 403);
 
-    if (existing.deletedAt !== null) {
-      const ageMs = Date.now() - existing.deletedAt.getTime();
+    // Restoring brings back any unrevoked external share, so that needs
+    // documents:share_external too. Checked under the row lock, so the share
+    // state read is the one the restore acts on.
+    const outcome = await db.transaction(async (tx) => {
+      const [locked] = (await tx.execute(sql`
+        SELECT deleted_at AS "deletedAt",
+               EXISTS(SELECT 1 FROM external_shares WHERE document_id = ${docId} AND revoked_at IS NULL) AS "shared"
+        FROM documents WHERE id = ${docId} FOR UPDATE
+      `)) as unknown as { deletedAt: Date | string | null; shared: boolean }[];
+      if (!locked || locked.deletedAt === null) return 'ok' as const;
       const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-      if (ageMs > THIRTY_DAYS_MS) {
-        return c.json({ error: 'restore_window_expired', message: 'Restore window has expired.' }, 409);
-      }
-      await db.update(documents).set({ deletedAt: null }).where(eq(documents.id, docId));
+      if (Date.now() - new Date(locked.deletedAt).getTime() > THIRTY_DAYS_MS) return 'expired' as const;
+      if (locked.shared && !hasScope(c, 'documents:share_external')) return 'needs_share_external' as const;
+      await tx.update(documents).set({ deletedAt: null, deletedVia: user.via }).where(eq(documents.id, docId));
+      return 'ok' as const;
+    });
+    if (outcome === 'expired') {
+      return c.json({ error: 'restore_window_expired', message: 'Restore window has expired.' }, 409);
     }
+    if (outcome === 'needs_share_external') return insufficientScope(c, 'documents:share_external');
 
     const [uploader] = await db
-      .select({ displayName: actorName })
+      .select({ displayName: users.displayName })
       .from(users)
       .where(eq(users.id, existing.uploaderId));
 

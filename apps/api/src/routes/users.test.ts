@@ -13,6 +13,7 @@ import type { MentionableUsersResponse } from '@polygonlabs/primer-api-types';
 import type { UserSearchResponse } from '@polygonlabs/primer-api-types';
 import { asUser } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
+import { SERVICE_USER_ID } from '../auth/admin.ts';
 
 async function withApp<T>(
   fn: (app: ReturnType<typeof createApp>) => Promise<T>,
@@ -97,10 +98,9 @@ describe('GET /api/users/mentionable', () => {
         .values([
           { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
           {
-            id: 'agent_users-test',
-            email: 'agent@agents.primer.invalid',
+            id: SERVICE_USER_ID,
+            email: 'claude-service@polygon.technology',
             displayName: 'Claude',
-            kind: 'agent',
           },
         ])
         .onConflictDoNothing();
@@ -108,7 +108,7 @@ describe('GET /api/users/mentionable', () => {
       const body = (await res.json()) as MentionableUsersResponse;
       const ids = body.users.map((u) => u.id);
       expect(ids).toContain('mock-user-2');
-      expect(ids).not.toContain('agent_users-test');
+      expect(ids).not.toContain(SERVICE_USER_ID);
     });
   });
 
@@ -179,16 +179,15 @@ describe('GET /api/users (typeahead)', () => {
       await db
         .insert(users)
         .values({
-          id: 'agent_users-test',
-          email: 'agent@agents.primer.invalid',
+          id: SERVICE_USER_ID,
+          email: 'claude-service@polygon.technology',
           displayName: 'Claude',
-          kind: 'agent',
         })
         .onConflictDoNothing();
       const res = await app.request('/api/users?q=Cla', { headers: asUser('mock-user-1') });
       expect(res.status).toBe(200);
       const body = (await res.json()) as UserSearchResponse;
-      expect(body.users.map((u) => u.id)).not.toContain('agent_users-test');
+      expect(body.users.map((u) => u.id)).not.toContain(SERVICE_USER_ID);
     });
   });
 
@@ -222,18 +221,12 @@ describe('GET /api/users (typeahead)', () => {
 });
 
 describe('GET /api/users/names', () => {
-  it('names people and agents the way Primer shows actors, and leaves out unknown ids', async () => {
+  it('names people by display name, and leaves out unknown ids', async () => {
     await withApp(async (app) => {
-      await db
-        .insert(users)
-        .values([
-          { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-          { id: 'agent-x', email: 'x@agents.p.t', displayName: 'Drafter', kind: 'agent', viaUserId: 'mock-user-2' },
-        ])
-        .onConflictDoNothing();
-      const res = await app.request('/api/users/names?ids=mock-user-2,agent-x,nobody');
+      await db.insert(users).values([{ id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' }]).onConflictDoNothing();
+      const res = await app.request('/api/users/names?ids=mock-user-2,nobody');
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ names: { 'mock-user-2': 'User Two', 'agent-x': 'Drafter (via User Two)' } });
+      expect(await res.json()).toEqual({ names: { 'mock-user-2': 'User Two' } });
     });
   });
 });

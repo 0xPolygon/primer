@@ -15,17 +15,18 @@ function avatarColour(id: string): string {
 }
 
 function initials(name: string): string {
-  // "Helper (via Ada)" is named for the agent, not its person.
-  const words = name.replace(/\s*\(.*\)\s*$/, '').trim().split(/\s+/).filter(Boolean);
+  // "Helper (via Ada, AidenHQ)" is named for the agent; "Ada via AidenHQ" for Ada.
+  const words = name.replace(/\s*\(.*\)\s*$/, '').replace(/\s+via\s.*$/, '').trim().split(/\s+/).filter(Boolean);
   return ((words[0]?.[0] ?? '?') + (words.length > 1 ? (words[words.length - 1]?.[0] ?? '') : '')).toUpperCase();
 }
 
 /**
- * One person (round) or agent (square). An agent in the document is working
- * on it: a green dot says so, in its label too.
+ * One person (round) or authorization, an agent's key or grant (square).
+ * An authorization in the document is working on it: a green dot says so, in
+ * its label too.
  */
 export function Avatar({ actor, size = 'md' }: { actor: PresentActor; size?: 'sm' | 'md' }) {
-  const agent = actor.kind === 'agent';
+  const agent = actor.via !== null;
   const box = size === 'sm' ? 'h-5 w-5 text-[9px]' : 'h-7 w-7 text-[11px]';
   return (
     <span className="relative inline-flex shrink-0" title={agent ? `${actor.name}, working` : actor.name}>
@@ -56,7 +57,7 @@ export function AvatarStack({ actors, max, size }: { actors: PresentActor[]; max
 
 /** How a list of present people and agents reads aloud. */
 export function presenceLabel(actors: PresentActor[]): string {
-  return actors.map((a) => (a.kind === 'agent' ? `${a.name}, working` : a.name)).join('; ');
+  return actors.map((a) => (a.via !== null ? `${a.name}, working` : a.name)).join('; ');
 }
 
 /**
@@ -122,8 +123,8 @@ export function usePresence(documentId: string, provider: WebsocketProvider | nu
     return () => awareness.off('change', onChange);
   }, [provider, viewerId]);
 
-  // Agents hold no socket; people count while their editor is open.
-  return open ? present.filter((a) => a.kind === 'agent' || open.has(a.id)) : present;
+  // Authorizations hold no editor; people count while their editor is open.
+  return open ? present.filter((a) => a.via !== null || open.has(a.id)) : present;
 }
 
 const ROLE: Record<DocumentPeopleResponse['people'][number]['role'], string> = {
@@ -197,7 +198,7 @@ export function PresenceRow({ documentId, provider, viewerId }: { documentId: st
                   <li key={a.id} className="flex items-center gap-2">
                     <Avatar actor={a} size="sm" />
                     <span className="min-w-0 flex-1 truncate text-neutral-900 dark:text-neutral-100">{a.name}</span>
-                    {a.kind === 'agent' && <span className="text-xs text-emerald-700 dark:text-emerald-400">Working</span>}
+                    {a.via !== null && <span className="text-xs text-emerald-700 dark:text-emerald-400">Working</span>}
                   </li>
                 ))}
               </ul>

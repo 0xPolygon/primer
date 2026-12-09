@@ -20,6 +20,7 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { CSRF_HEADERS } from '../test/harness.ts';
 import { WIDGET_TOOL_HANDLERS } from '../mcp/widgetTools.ts';
 import { draftWidget, getWidget, publishWidget } from './store.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 
 // A fake y/hub: one in-memory Y.Doc per document. The "connected client" is a
 // second Y.Doc that receives every update the hub applies, as a socket would.
@@ -40,7 +41,7 @@ vi.mock('../live/hub-client.ts', async () => {
   };
 });
 
-const user = { id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock', kind: 'person' as const, viaUserId: null };
+const user = { id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock', via: sessionProvenance('mock-user-1') };
 const BAR_CHART = `export default function render({ rows, tokens }) {
   return (
     <svg viewBox="0 0 760 120" role="img" aria-label="Sales">

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Transform } from '@tiptap/pm/transform';
 import { blocksToYDoc, docDiffToDelta } from '@blocknote/core/y';
 import * as Y from '@y/y';
@@ -21,6 +21,8 @@ import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
 import { createClient } from '../auth/oauth/clients.ts';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
 import { oauthAccessTokens } from '../db/schema.ts';
+import { grantProvenance } from '../lib/provenance.ts';
+import { bearer, seedGrant, seedKey, withCredentialApp } from '../test/credentials.ts';
 
 // A fake y/hub: one in-memory Y.Doc per document, recording every patch.
 const hub = vi.hoisted(() => ({
@@ -48,7 +50,13 @@ vi.mock('./hub-client.ts', async () => {
   };
 });
 
-const owner = { id: 'mock-user-1', email: 'mock@example.com', displayName: 'Mock', kind: 'person', viaUserId: null } as const;
+// The owner acting through an OAuth grant without `decide`: an agent's edit.
+const owner = {
+  id: 'mock-user-1',
+  email: 'mock@example.com',
+  displayName: 'Mock',
+  via: grantProvenance('mock-user-1', { id: uuidv7(), label: 'AidenHQ', scopes: ['documents:write'] }),
+};
 
 const block = (id: string, text: string) => ({ id, type: 'paragraph', content: text }) as never;
 
@@ -116,6 +124,14 @@ describe('live documents: agent edits, limits and sharing', () => {
     expect(hub.patches).toHaveLength(0);
   });
 
+  it('an edit that would take the document over the byte cap is refused, with no PATCH', async () => {
+    const { id, ydoc } = await liveDoc([block('a', 'x')]);
+    process.env.LIVE_MAX_DOC_BYTES = String(Y.encodeStateAsUpdate(ydoc).byteLength + 200);
+    const out = await editLive(id, owner, [{ op: 'add', position: 'end', blocks: ['y'.repeat(1000)] }]);
+    expect(out).toMatchObject({ ok: false, code: 'rate_limited' });
+    expect(hub.patches).toHaveLength(0);
+  });
+
   it('sharing a live document stores an immutable version matching the live text at share time', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-live-test-'));
     const storage = new FilesystemStorage(root);
@@ -170,5 +186,40 @@ describe('live documents: agent edits, limits and sharing', () => {
     expect(body).not.toContain('"isError":true');
     expect(body).toContain('runId');
     expect(texts(ydoc)).toEqual(['first', 'second', 'last']);
+  });
+
+  it('primer_apply_ops records the authorization and agent an edit came through', async () => {
+    const applyOps = (headers: Record<string, string>, documentId: string) =>
+      withCredentialApp(async (app) =>
+        app.request('/mcp', {
+          method: 'POST',
+          headers: { ...headers, accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'primer_apply_ops', arguments: { documentId, ops: [{ op: 'add', position: 'end', blocks: ['x'] }] } },
+          }),
+        }),
+      );
+
+    // Through an OAuth grant, named by the Primer-Agent header: the agent's edit.
+    const { id: viaGrant } = await liveDoc([block('a', 'first')]);
+    const token = await seedGrant('mock-user-1', 'AidenHQ', ['read', 'write']);
+    const res = await applyOps(bearer(token, { 'primer-agent': 'researcher; label="Researcher"' }), viaGrant);
+    expect(await res.text()).not.toContain('"isError":true');
+    const [grant] = (await db.execute(sql`SELECT id FROM oauth_consents WHERE label = 'AidenHQ' ORDER BY created_at DESC LIMIT 1`)) as unknown as { id: string }[];
+    expect(hub.patches.at(-1)!.by).toMatchObject({
+      source: 'ai',
+      actorId: 'mock-user-1',
+      auth: grant!.id,
+      label: 'Researcher (via Mock User, AidenHQ)',
+    });
+
+    // Through a key holding `decide`: the person's own act.
+    const { id: viaKey } = await liveDoc([block('a', 'first')]);
+    const key = await seedKey('mock-user-1', 'My laptop', ['documents:read', 'documents:write', 'decide']);
+    expect(await (await applyOps(bearer(key.token), viaKey)).text()).not.toContain('"isError":true');
+    expect(hub.patches.at(-1)!.by).toMatchObject({ source: 'human', actorId: 'mock-user-1', auth: key.id, label: 'Mock User via My laptop' });
   });
 });

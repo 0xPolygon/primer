@@ -17,12 +17,14 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { docToPm, LIVE_FRAGMENT, serverEditor } from './editor.ts';
 import { getDocState, hubRoom, patchDoc, SUGGESTION_BRANCH } from './hub-client.ts';
 import { suggestLive } from './suggest.ts';
+import { keyProvenance } from '../lib/provenance.ts';
 
 // Against a real y/hub (see vitest.live.config.ts), like hub.live.test.ts.
 
 const OWNER = 'mock-user-1';
 const COMMENTER = 'mock-user-2';
-const AGENT = 'agent-suggester';
+// An agent suggesting through the commenter's API key.
+const AGENT_KEY = '0193a000-0000-7000-8000-00000000a6e1';
 
 let server: ServerType;
 let storageRoot: string;
@@ -43,7 +45,6 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await db.insert(users).values({ id: COMMENTER, email: 'mock-reviewer@polygon.technology', displayName: 'Mock Reviewer' }).onConflictDoNothing();
-  await db.insert(users).values({ id: AGENT, email: 'suggester@agents.polygon.technology', displayName: 'Suggesting agent', kind: 'agent' }).onConflictDoNothing();
 });
 
 afterEach(() => {
@@ -54,7 +55,7 @@ afterEach(() => {
 async function createDoc(): Promise<string> {
   const id = uuidv7();
   await db.insert(documents).values({ id, title: 'suggest test', uploaderId: OWNER, visibility: 'private', mode: 'live' });
-  for (const userId of [COMMENTER, AGENT]) {
+  for (const userId of [COMMENTER]) {
     await db.insert(documentCollaborators).values({ id: uuidv7(), documentId: id, userId, role: 'commenter', grantedBy: OWNER });
   }
   const seed = blocksToYDoc(serverEditor(), [{ id: 'p1', type: 'paragraph', content: 'ship on friday' }] as never);
@@ -119,7 +120,13 @@ describe('suggestions on y/hub', () => {
   it('an agent’s suggestion lands on the branch, attributed to the agent, and leaves main alone', async () => {
     const documentId = await createDoc();
 
-    const out = await suggestLive(documentId, { id: AGENT, email: 'suggester@agents.polygon.technology', displayName: 'Suggesting agent', kind: 'agent', viaUserId: OWNER }, [{ op: 'update', target: 'p1', block: 'ship on monday' }]);
+    const agent = {
+      id: COMMENTER,
+      email: 'mock-reviewer@polygon.technology',
+      displayName: 'Mock Reviewer',
+      via: keyProvenance(COMMENTER, { id: AGENT_KEY, name: 'Suggesting agent', scopes: ['documents:read', 'comments:write'] }),
+    };
+    const out = await suggestLive(documentId, agent, [{ op: 'update', target: 'p1', block: 'ship on monday' }]);
     expect(out).toMatchObject({ ok: true, value: { changed: true } });
 
     // Main is as the owner left it; the branch holds the proposal.
@@ -128,10 +135,11 @@ describe('suggestions on y/hub', () => {
 
     // y/hub recorded the agent, as an agent, on what the proposal inserted.
     const { inserts, deletes } = await branchAttributions(documentId);
-    expect(attributesOf(inserts).get('insert')).toContain(AGENT);
+    expect(attributesOf(inserts).get('insert')).toContain(COMMENTER);
     expect(attributesOf(inserts).get('insert:source')).toContain('ai');
-    expect(attributesOf(inserts).get('insert:actor')).toContain(AGENT);
-    expect(attributesOf(deletes).get('delete')).toContain(AGENT);
+    expect(attributesOf(inserts).get('insert:actor')).toContain(COMMENTER);
+    expect(attributesOf(inserts).get('insert:auth')).toContain(AGENT_KEY);
+    expect(attributesOf(deletes).get('delete')).toContain(COMMENTER);
   });
 
   it('a commenter writes the suggestion branch and never main', async () => {

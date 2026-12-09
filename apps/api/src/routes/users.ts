@@ -3,12 +3,12 @@ import { and, eq, ilike, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import type { AppVariables } from '../app.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
-import { actorName } from '../lib/actors.ts';
 import type {
   MentionableUsersResponse,
   UserLookupResponse,
   UserSearchResponse,
 } from '@polygonlabs/primer-api-types';
+import { SERVICE_USER_ID } from '../auth/admin.ts';
 
 const TYPEAHEAD_LIMIT = 20;
 const MAX_NAME_IDS = 100;
@@ -19,8 +19,8 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>): void
     const rows = await db
       .select({ id: users.id, displayName: users.displayName, email: users.email })
       .from(users)
-      // Agents can't be mentioned — they act only through tokens.
-      .where(and(ne(users.id, me.id), eq(users.kind, 'person')));
+      // Service accounts (Claude) can't be mentioned — they only act via API tokens.
+      .where(and(ne(users.id, me.id), ne(users.id, SERVICE_USER_ID)));
     const body: MentionableUsersResponse = { users: rows };
     return c.json(body, 200);
   });
@@ -47,13 +47,12 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>): void
     return c.json(body, 200);
   });
 
-  // Display names for user ids, as Primer names actors everywhere (an agent
-  // as "<name> (via <person>)"): the live editor names comment and
+  // Display names for user ids: the live editor names comment and
   // suggestion authors with them. Unknown ids are left out.
   app.get('/api/users/names', async (c) => {
     const ids = [...new Set((c.req.query('ids') ?? '').split(',').filter((id) => id.length > 0 && id.length <= 200))].slice(0, MAX_NAME_IDS);
     if (ids.length === 0) return c.json({ names: {} }, 200);
-    const rows = await db.select({ id: users.id, name: actorName }).from(users).where(inArray(users.id, ids));
+    const rows = await db.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, ids));
     return c.json({ names: Object.fromEntries(rows.map((r) => [r.id, r.name])) }, 200);
   });
 
@@ -66,9 +65,8 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>): void
 
     const docId = c.req.query('docId') ?? null;
 
-    // Excluded ids: caller + (optionally) owner + existing collaborators.
-    // Agents are never offered (people only, below).
-    const excluded = new Set<string>([c.get('user').id]);
+    // Excluded ids: caller + service account + (optionally) owner + existing collaborators.
+    const excluded = new Set<string>([c.get('user').id, SERVICE_USER_ID]);
     if (docId) {
       const [doc] = await db
         .select({ uploaderId: documents.uploaderId })
@@ -90,7 +88,6 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>): void
       .where(
         and(
           ilike(users.displayName, `${q}%`),
-          eq(users.kind, 'person'),
           notInArray(users.id, Array.from(excluded)),
         ),
       )

@@ -11,7 +11,6 @@ import { blocksToYDoc } from '@blocknote/core/y';
 import { createApp } from '../app.ts';
 import { mockResolver, MOCK_USER_COOKIE } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
-import { documents } from '../db/schema.ts';
 import { docToPm, serverEditor } from '../live/editor.ts';
 import { RECORDS_REV_MAP, WIDGET_LABELS_MAP } from '../live/mapPatch.ts';
 import { getDocState, hubRoom, patchDoc } from '../live/hub-client.ts';
@@ -19,13 +18,24 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { writeRecords } from '../records/store.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { draftWidget, getWidget, publishWidget } from './store.ts';
+import { keyProvenance } from '../lib/provenance.ts';
+import { attributionFor } from '../live/service.ts';
+import { eq } from 'drizzle-orm';
+import { docRecords, documents, widgets } from '../db/schema.ts';
 
 // Against a real y/hub (see vitest.live.config.ts): a connected browser-like
 // client sees an agent's record writes and chart redraws, and a person's label
 // edit reaches the agent's read.
 
 const OWNER = 'mock-user-1';
-const user = { id: OWNER, email: 'mock@polygon.technology', displayName: 'Mock', kind: 'person' as const, viaUserId: null };
+// An agent working through the owner's API key.
+const KEY_ID = '0193a000-0000-7000-8000-00000000a6e2';
+const user = {
+  id: OWNER,
+  email: 'mock@polygon.technology',
+  displayName: 'Mock',
+  via: keyProvenance(OWNER, { id: KEY_ID, name: 'Charts agent', scopes: ['documents:read', 'documents:write'] }),
+};
 let server: ServerType;
 let storageRoot: string;
 const providers: WebsocketProvider[] = [];
@@ -104,11 +114,17 @@ describe('records and widgets on y/hub', () => {
     if (!draft.ok) throw new Error(JSON.stringify(draft));
     await publishWidget(user, draft.value.widgetId, draft.value.previewHash);
     await waitFor(() => widgetHash(client.doc) === draft.value.previewHash);
+    const [widget] = await db.select({ via: widgets.updatedVia }).from(widgets).where(eq(widgets.id, draft.value.widgetId));
+    expect(widget.via).toMatchObject({ kind: 'api_key', authId: KEY_ID, label: 'Charts agent' });
 
     const signals: string[] = [];
     client.doc.get(RECORDS_REV_MAP).observe(((e: { keysChanged: Set<string> }) => signals.push(...e.keysChanged)) as never);
-    const write = await writeRecords(id, user, [{ verb: 'set', collection: 'sales', recordId: 'q1', data: { n: 4 } }], { source: 'ai', actorId: OWNER, runId: 'run-1' });
+    const by = attributionFor(user, 'run-1');
+    expect(by).toMatchObject({ source: 'ai', auth: KEY_ID, label: 'Mock via Charts agent' });
+    const write = await writeRecords(id, user, [{ verb: 'set', collection: 'sales', recordId: 'q1', data: { n: 4 } }], by);
     expect(write.ok).toBe(true);
+    const [record] = await db.select({ via: docRecords.updatedVia }).from(docRecords).where(eq(docRecords.documentId, id));
+    expect(record.via).toMatchObject({ kind: 'api_key', authId: KEY_ID });
 
     await waitFor(() => signals.includes('sales'));
     await waitFor(() => widgetHash(client.doc) !== draft.value.previewHash && widgetHash(client.doc) !== '');

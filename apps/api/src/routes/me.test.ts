@@ -27,8 +27,6 @@ describe('GET /api/me', () => {
         email: 'mock@polygon.technology',
         displayName: 'Mock User',
         isAdmin: false,
-        kind: 'person',
-        viaUserId: null,
         liveDocuments: false,
       });
     } finally {

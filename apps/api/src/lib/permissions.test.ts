@@ -93,7 +93,7 @@ async function seedDoc(ownerId: string): Promise<string> {
   return docId;
 }
 
-const person = (id: string) => ({ id, email: `${id}@x.test`, displayName: id, kind: 'person' as const, viaUserId: null });
+const person = (id: string) => ({ id });
 
 describe('loadEffectiveRole', () => {
   it('owner, collaborator roles, stranger', async () => {

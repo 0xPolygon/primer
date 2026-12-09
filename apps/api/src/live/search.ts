@@ -9,13 +9,17 @@ import { docTabs, withLiveDoc } from './transform.ts';
 // A live document's text is indexed up to this many characters.
 const MAX_INDEXED_CHARS = 1_000_000;
 
-/** Stores `text` as the document's search body (a no-op when unchanged). */
-export async function indexLiveText(documentId: string, text: string): Promise<void> {
+/** Stores `text` as the document's search body (a no-op when unchanged).
+ *  `ifAbsent`: only when the document has none yet (a seed never overwrites a later edit's text). */
+export async function indexLiveText(documentId: string, text: string, opts: { ifAbsent?: boolean } = {}): Promise<void> {
   // Postgres text can't hold NUL, which Yjs text can.
   const body = text.replaceAll('\u0000', '').slice(0, MAX_INDEXED_CHARS);
-  await db
-    .insert(documentSearchText)
-    .values({ documentId, body })
+  const insert = db.insert(documentSearchText).values({ documentId, body });
+  if (opts.ifAbsent) {
+    await insert.onConflictDoNothing();
+    return;
+  }
+  await insert
     .onConflictDoUpdate({
       target: documentSearchText.documentId,
       set: { body, indexedAt: sql`now()` },

@@ -5,6 +5,7 @@ CREATE TABLE "doc_records" (
 	"data" jsonb NOT NULL,
 	"version" integer DEFAULT 1 NOT NULL,
 	"updated_by" text NOT NULL,
+	"updated_via" jsonb,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "doc_records_document_id_collection_record_id_pk" PRIMARY KEY("document_id","collection","record_id")
 );
@@ -24,10 +25,12 @@ CREATE TABLE "widgets" (
 	"rows" jsonb,
 	"collection" text,
 	"updated_by" text NOT NULL,
+	"updated_via" jsonb,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 ALTER TABLE "documents" ADD COLUMN "format" text;--> statement-breakpoint
+ALTER TABLE "live_connections" ADD COLUMN "via" jsonb;--> statement-breakpoint
 ALTER TABLE "versions" ADD COLUMN "live_export" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 -- Until now a live document gained later versions only as frozen exports.
 UPDATE "versions" SET "live_export" = true FROM "documents" WHERE "versions"."document_id" = "documents"."id" AND "documents"."mode" = 'live' AND "versions"."version_number" > 1;--> statement-breakpoint

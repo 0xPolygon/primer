@@ -42,8 +42,10 @@ under MIT or Apache-2.0, and you can run your own instance.
   organization. A published version can also be shared with people outside the
   organization, who sign in with a code sent to their email.
 - **Agent access.** A remote MCP endpoint (`/mcp`, OAuth 2.1), a stdio MCP
-  server published to npm, and a REST API with scoped personal and service
-  tokens.
+  server published to npm, and a REST API. Everything acting for you is a
+  named, scoped, revocable authorization (an OAuth grant or an API key), listed
+  at `/settings/tokens`, and what it writes is attributed to it ("Mudit via
+  AidenHQ").
 - **Document events.** Interactive documents can submit structured events
   (for example, a form answer), which the owner's tooling reads back over the
   API or a live stream. See [the events loop guide](docs/development/events-loop.md).
@@ -109,10 +111,22 @@ Vite) are two processes, and Vite forwards `/api`, `/auth` and `/companion`
 to the API. Point API clients and MCP clients at port 3000. In production, one
 process serves both.
 
-To reach the API from other tools such as curl or an MCP client, create a
-token at <http://localhost:5173/settings/tokens> and send it as
-`Authorization: Bearer <token>`. Requests with a token don't need the
+To reach the API from other tools such as curl or an MCP client, create an API
+key at <http://localhost:5173/settings/tokens> and send it as
+`Authorization: Bearer <token>`. Requests with a key don't need the
 `x-primer-csrf` header.
+
+A key holds the scope bundles you tick: `read`, `write`, `share` (collaborators
+and making documents visible to the organization), `share_external`, `delete`
+and `decide` (its writes count as your own word). The "Full access" switch
+ticks all of them. New keys expire after 90 days unless you pick another
+expiry. OAuth clients (the remote MCP connector, the CLI's device login) ask for
+the same bundles on a consent page and show up in the same list, where you can
+rename or revoke them. Documents created through an authorization are private
+unless the request sends `visibility: "org"` (and the authorization holds
+`share`). A bearer caller may name the agent acting through it with a
+`Primer-Agent: <id>; label="Researcher"` header, which is recorded and shown
+with the write but never used for access.
 
 ### Useful scripts
 
@@ -149,7 +163,7 @@ them from `.env`. [`.env.example`](.env.example) lists every option with notes.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `AUTH_MODE` | none, required | `mock` for local development (every request is a mock user; refused when `NODE_ENV=production`), `okta` for OIDC sign-in, or `proxy` to trust a signed identity JWT from a reverse proxy (see [docs/self-host.md](docs/self-host.md)) |
+| `AUTH_MODE` | none, required | `mock` for local development (every request is a mock user; refused when `NODE_ENV=production`), or `okta` for OIDC sign-in with any OpenID Connect issuer |
 | `DATABASE_URL` | none, required | Postgres connection string |
 | `DATABASE_URL_TEST` | none | Test database, used by `pnpm db:migrate:test` and the API tests |
 | `PORT` | `3000` | Port the API listens on |
@@ -158,9 +172,8 @@ them from `.env`. [`.env.example`](.env.example) lists every option with notes.
 | `GCS_BUCKET` | none | Bucket for the `gcs` backend, which authenticates with the environment's Google credentials |
 | `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | none | OpenID Connect client, required when `AUTH_MODE=okta` |
 | `AUTH_BASE_URL` | none | The public URL of your instance. Required when `AUTH_MODE=okta`; also used for sign-in redirects, links in emails, and secure cookies |
-| `PROXY_AUTH_HEADER`, `PROXY_AUTH_PUBLIC_KEY` or `PROXY_AUTH_JWKS_URL`, `PROXY_AUTH_ISSUER`, `PROXY_AUTH_AUDIENCE` | none | Required when `AUTH_MODE=proxy` |
 | `OAUTH_ISSUER` | `AUTH_BASE_URL` | Issuer advertised to remote MCP clients |
-| `ADMIN_EMAILS` | none | Comma-separated admin emails. Admins can read usage stats |
+| `ADMIN_EMAILS` | none | Comma-separated admin emails. Admins can create service tokens, which act as a shared service account |
 | `SESSION_TTL_DAYS` | `14` | How long a browser session lasts |
 | `SESSION_COOKIE_NAME` | `primer_sid` | Session cookie name |
 | `COOKIE_SECURE` | from `AUTH_BASE_URL` | Force the cookie `Secure` flag |
@@ -191,11 +204,13 @@ To run it, you need:
   against Okta; other OIDC providers aren't tested.
 - `NODE_ENV=production`, set in the image, which rejects `AUTH_MODE=mock`.
 
-Optionally, set `ADMIN_EMAILS` to let admins read usage stats, and the
+Optionally, set `ADMIN_EMAILS` to let admins create service tokens (see
+[provisioning](docs/operations/provision.md) to create principals and keys from
+a file), and the
 Mailgun variables to send notification emails. `/api/health` and `/api/ready` are the
 liveness and readiness checks.
 
-For a ready-made Docker Compose setup and proxy sign-in, see [docs/self-host.md](docs/self-host.md).
+For a ready-made Docker Compose setup, see [docs/self-host.md](docs/self-host.md).
 
 Primer was built for one organization. Everyone who can sign in through your
 identity provider can see documents that are shared with the organization and

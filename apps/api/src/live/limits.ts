@@ -37,6 +37,14 @@ export async function withTransformSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Refuses an edit that would take the document over the byte cap: the loaded state plus the edit's update. */
+export function checkEditBytes(stateBytes: number, update: Uint8Array): void {
+  const total = stateBytes + update.byteLength;
+  if (total > maxDocBytes()) {
+    throw new LiveLimitError(`This edit would make the document ${total} bytes, over the ${maxDocBytes()}-byte limit.`, false);
+  }
+}
+
 /** Refuses a document state over the byte cap, before anything decodes it. */
 export function checkDocBytes(update: Uint8Array): void {
   if (update.byteLength > maxDocBytes()) {

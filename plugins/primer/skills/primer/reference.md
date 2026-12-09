@@ -39,7 +39,7 @@ Parse a Primer document URL into ids the other tools can use.
 
 Create a new document and upload its first version.
 
-- **Input:** `{ title: string, description?: string, content?: string, contentPath?: string, format: "html" | "markdown" | "text" }`. Exactly one of `content` (inline) or `contentPath` (absolute path; local stdio server only — see Disk round-tripping above).
+- **Input:** `{ title: string, description?: string, content?: string, contentPath?: string, format: "html" | "markdown" | "text", visibility?: "private" | "org" }`. Exactly one of `content` (inline) or `contentPath` (absolute path; local stdio server only — see Disk round-tripping above). `visibility` defaults to `"private"`; `"org"` needs the `share` scope.
 - **Output:** `{ documentId, versionId, url }`.
 
 ### `primer_add_version`
@@ -140,7 +140,7 @@ Reply in a thread as the signed-in user. Replying to a resolved thread reopens i
 
 ### `primer_resolve_thread`
 
-Resolve a thread. Only the document owner or the person who started the thread may, and an agent never resolves a thread a person wrote in: it is refused (`forbidden`) with the fix "Reply in the thread and ask a person to resolve it."
+Resolve a thread. Only the document owner or the person who started the thread may; otherwise it is refused (`forbidden`).
 
 - **Input:** `{ thread_id: string }`.
 - **Output:** `{ thread_id, resolved: true }`. Errors: `not_found`, `forbidden`.
@@ -173,10 +173,9 @@ Write structured document events as ONE atomic batch (a single event is a batch 
 Share a document you created with the person who asked for it, over MCP. These mirror `GET /api/users/lookup`, `POST` and `GET /api/documents/:docId/collaborators` and run the same code.
 
 - **`primer_lookup_user`:** `{ email }` returns `{ id, email, displayName }`, or `not_found`. It never creates users.
-- **`primer_add_collaborator`:** `{ documentId | url, email | userId, role }` (the stdio server takes `documentId` only: resolve a URL with `primer_resolve_url` first; adding by `email` over a scoped token needs `users:read`) with `role` one of `commenter` (private documents only), `responder` or `editor`. Returns the collaborator row; the person is notified. Errors: `forbidden`, `user_not_found`, `collaborator_exists`, `owner_not_collaborator`, `invalid_role_for_visibility`, `role_exceeds_own`.
+- **`primer_add_collaborator`:** `{ documentId | url, email | userId, role }` (the stdio server takes `documentId` only: resolve a URL with `primer_resolve_url` first; adding by `email` over a scoped token needs `users:read`) with `role` one of `commenter` (private documents only), `responder` or `editor`. Returns the collaborator row; the person is notified. Errors: `forbidden`, `insufficient_scope`, `user_not_found`, `collaborator_exists`, `owner_not_collaborator`, `invalid_role_for_visibility`.
 - **`primer_list_collaborators`:** `{ documentId | url }` returns `{ collaborators }` (stdio: `documentId` only).
-- **Who:** only the document's owner. An agent owns the documents it created, and never grants a role above its own. The person it acts for is also an owner, so they can revoke from the UI.
-- **Add only:** there is no tool to change a role, remove anyone, change visibility or transfer ownership.
+- **Who:** only the document's owner (the person whose grant or key the call uses). Adding by email also needs the `users:read` scope.
 - **Add only:** there is no tool to change a role, remove anyone, change visibility or transfer ownership.
 
 ### `primer_set_status`
@@ -191,6 +190,8 @@ Tell readers you are working on a document.
 ## Auth model
 
 Auth is OAuth 2.1 handled by the Claude client at connector-install time. The user goes through a one-time browser handshake (Okta login → consent screen → token issued to the client). Tokens rotate automatically via refresh grant; the skill never sees them. There is no in-agent login flow.
+
+The connector holds the scopes the user approved on the consent page (`read`, `write` and `share` by default; `share_external`, `delete` and `decide` are opt-in). A call outside them fails with `insufficient_scope`, naming what is missing; tell the user to widen or reconnect the grant in Primer settings. Everything the connector writes is attributed to the user through that grant ("<user> via <grant label>"). An agent calling the REST API with its own key can name itself per request with `Primer-Agent: <stable id>; label="<name>"`. The label is display only, shown beside the user and grant, and never affects access.
 
 If `primer_whoami` returns `code: 'not_authenticated'`, the token was revoked (user disconnected the connector, an admin action, or refresh-token reuse detection tripped). Tell the user to reconnect the Primer connector in their Claude client's Settings; that reruns OAuth cleanly.
 

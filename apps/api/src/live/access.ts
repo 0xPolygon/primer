@@ -5,7 +5,7 @@ import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import { canEdit, canRead, loadEffectiveRole, type EffectiveRole, type Visibility } from '../lib/permissions.ts';
 import { logger } from '../logger.ts';
-import { noteLiveConnection } from './connections.ts';
+import { noteLiveConnection, presenceKey } from './connections.ts';
 
 // Lowercase only (one y/hub room per document; see routes/live.ts).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -73,14 +73,14 @@ export async function liveAccess(
  * who accept a suggestion by applying it to main from their own editor; it
  * has no named versions, but its changeset (who wrote what) is readable.
  */
-export function hubPermissions(access: LiveAccess, branch: LiveBranch = 'main'): object | null {
+export function hubPermissions(access: LiveAccess, branch: LiveBranch = 'main', bearer = false): object | null {
   if (access === 'none') return null;
   if (branch === 'suggestions') {
     const write = access === 'write' || access === 'suggest';
     return {
       type: 'permissions:document:v1',
       ydoc: write ? '-ru-' : '-r--',
-      awareness: '-ru-',
+      awareness: bearer ? '-r--' : '-ru-',
       history: { from: 0 },
       endpoint: { ws: write ? '-ru-' : '-r--', ydoc: '-r--', changeset: '-r--' },
     };
@@ -89,8 +89,9 @@ export function hubPermissions(access: LiveAccess, branch: LiveBranch = 'main'):
   return {
     type: 'permissions:document:v1',
     ydoc: write ? '-ru-' : '-r--',
-    // Everyone who can read may show a cursor.
-    awareness: '-ru-',
+    // Every person who can read may show a cursor; a bearer credential
+    // (software) only reads, its presence included.
+    awareness: bearer ? '-r--' : '-ru-',
     // Named versions are metadata: editors name and rename them.
     history: { from: 0, version: write ? 'crud' : '-r--' },
     endpoint: {
@@ -121,8 +122,12 @@ export async function liveDocAccess(documentId: string, user: AuthUser, write: b
   if (write && !canEdit(doc.role)) {
     return { ok: false, code: 'forbidden', message: 'only the document owner or editor collaborators can edit it' };
   }
-  // Reading or writing it through these tools is being in it: an agent shows as
-  // working on it (connections.ts). A failed note never fails the call.
-  if (user.kind === 'agent') await noteLiveConnection(user.id, documentId, '').catch((err) => logger.warn({ err, documentId }, 'live: presence note failed'));
+  // Reading or writing it through these tools is being in it: an
+  // authorization shows as working on it (connections.ts). A failed note
+  // never fails the call.
+  if (user.via.kind === 'api_key' || user.via.kind === 'oauth_grant') {
+    const grantId = user.via.kind === 'oauth_grant' ? user.via.authId : null;
+    await noteLiveConnection(user.id, documentId, presenceKey(user.via), grantId, user.via).catch((err) => logger.warn({ err, documentId }, 'live: presence note failed'));
+  }
   return { ok: true, title: doc.title, format: doc.format };
 }

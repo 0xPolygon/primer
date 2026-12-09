@@ -273,7 +273,26 @@ describe('DELETE /api/tokens/:id', () => {
 });
 
 describe('POST /api/tokens', () => {
-  it('mints a never-expiring token, returning the plaintext exactly once', async () => {
+  it('requires scopes; Full access holds every scope; expiresAt null means never', async () => {
+    const userId = await seedUser();
+    await withApp(async (app) => {
+      const post = (body: unknown) =>
+        app.request('/api/tokens', { method: 'POST', headers: asUserJson(userId), body: JSON.stringify(body) });
+      const none = await post({ name: 'a' });
+      expect(none.status).toBe(400);
+      expect(((await none.json()) as { error: string }).error).toBe('scopes_required');
+
+      const full = await post({ name: 'b', scopes: 'full', expiresAt: null });
+      expect(full.status).toBe(201);
+      const summary = ((await full.json()) as CreateTokenResponse).summary;
+      expect(summary.scopes).toEqual(expect.arrayContaining(['decide', 'documents:delete', 'documents:share_external']));
+      expect(summary.expiresAt).toBeNull();
+
+      expect((await post({ name: 'c', scopes: ['read'], expiresAt: '2001-01-01T00:00:00Z' })).status).toBe(400);
+    });
+  });
+
+  it('mints a 90-day token, returning the plaintext exactly once', async () => {
     const userId = await seedUser();
     let plaintext = '';
 
@@ -281,7 +300,7 @@ describe('POST /api/tokens', () => {
       const res = await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(userId),
-        body: JSON.stringify({ name: '  claude-slack  ' }),
+        body: JSON.stringify({ name: '  claude-slack  ', scopes: ['read', 'write'] }),
       });
       expect(res.status).toBe(201);
       const body = (await res.json()) as CreateTokenResponse;
@@ -289,9 +308,13 @@ describe('POST /api/tokens', () => {
       expect(body.token.startsWith('primer_pat_')).toBe(true);
       plaintext = body.token;
 
-      // Name is trimmed; token never expires.
+      // Name is trimmed; expiry defaults to 90 days; bundles expand to fine scopes.
       expect(body.summary.name).toBe('claude-slack');
-      expect(body.summary.expiresAt).toBeNull();
+      const days = (Date.parse(body.summary.expiresAt!) - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(89.9);
+      expect(days).toBeLessThanOrEqual(90);
+      expect(body.summary.scopes).toContain('documents:write');
+      expect(body.summary.scopes).not.toContain('documents:delete');
       expect(body.summary.revokedAt).toBeNull();
       expect(body.summary.lastUsedAt).toBeNull();
       expect(body.token.includes(body.summary.tokenPrefix)).toBe(true);
@@ -355,7 +378,7 @@ describe('POST /api/tokens', () => {
       const atCap = await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(userId),
-        body: JSON.stringify({ name: 'one-too-many' }),
+        body: JSON.stringify({ name: 'one-too-many', scopes: ['read'] }),
       });
       expect(atCap.status).toBe(400);
       const err = (await atCap.json()) as { error: string };
@@ -373,7 +396,7 @@ describe('POST /api/tokens', () => {
       const afterRevoke = await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(userId),
-        body: JSON.stringify({ name: 'fits-now' }),
+        body: JSON.stringify({ name: 'fits-now', scopes: ['read'] }),
       });
       expect(afterRevoke.status).toBe(201);
     });

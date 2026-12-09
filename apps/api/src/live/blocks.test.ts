@@ -9,6 +9,7 @@ import { docToPm, serverEditor } from './editor.ts';
 import { exportMarkdown } from './export.ts';
 import { editLive, editLiveTabsFor, readLiveDoc } from './service.ts';
 import { docTabs } from './transform.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 
 // A fake y/hub: one in-memory Y.Doc per document.
 const hub = vi.hoisted(() => ({ docs: new Map<string, unknown>() }));
@@ -25,7 +26,7 @@ vi.mock('./hub-client.ts', async () => {
   };
 });
 
-const me = { id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock', kind: 'person' as const, viaUserId: null };
+const me = { id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock', via: sessionProvenance('mock-user-1') };
 
 async function liveDoc(): Promise<{ id: string; ydoc: Y.Doc }> {
   const id = uuidv7();

@@ -1,5 +1,6 @@
 import * as Y from '@y/y';
 import { patchDoc, type HubAttribution } from './hub-client.ts';
+import { checkEditBytes } from './limits.ts';
 import { withLiveDoc } from './transform.ts';
 
 /** The document's root nodes (attribute maps) outside the BlockNote fragment: a record-change signal per collection, and widget label text. */
@@ -13,10 +14,11 @@ export const WIDGET_LABELS_MAP = 'widgetLabels';
  * whatever people did since the state was fetched.
  */
 export async function patchLiveDoc(documentId: string, by: HubAttribution, edit: (ydoc: Y.Doc) => void): Promise<void> {
-  await withLiveDoc(documentId, async ({ ydoc }) => {
+  await withLiveDoc(documentId, async ({ ydoc, bytes }) => {
     const before = Y.encodeStateVector(ydoc);
     ydoc.transact(() => edit(ydoc));
     const update = Y.encodeStateAsUpdate(ydoc, before);
+    checkEditBytes(bytes, update);
     await patchDoc(documentId, update, by);
   });
 }

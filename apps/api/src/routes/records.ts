@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AppVariables } from '../app.ts';
 import { MAX_RECORDS_BATCH, MAX_RECORD_BYTES, readRecords, writeRecords } from '../records/store.ts';
+import { attributionFor } from '../live/service.ts';
 import { widgetImage } from '../widgets/store.ts';
 
 type Ctx = Context<{ Variables: AppVariables }>;
@@ -39,7 +40,7 @@ export function registerRecordRoutes(app: Hono<{ Variables: AppVariables }>): vo
         return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
       }
       const user = c.get('user');
-      const out = await writeRecords(c.req.param('docId'), user, body.ops, { source: 'human', actorId: user.id });
+      const out = await writeRecords(c.req.param('docId'), user, body.ops, attributionFor(user));
       return out.ok ? c.json(out.value) : refused(c, out);
     },
   );

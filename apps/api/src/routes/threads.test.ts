@@ -15,6 +15,7 @@ import { documents, versions, threads, comments, users, documentCollaborators } 
 import type { ThreadsListResponse } from '@polygonlabs/primer-api-types';
 import type { ThreadDTO, CreateThreadRequest } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
+import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 
 async function seedDocument({ uploaderId = 'mock-user-1' }: { uploaderId?: string } = {}) {
   const documentId = uuidv7();
@@ -564,67 +565,20 @@ describe('threads under visibility + collab', () => {
   });
 });
 
-describe('agents never resolve a thread a person wrote in', () => {
-  const AGENT = {
-    id: 'agent_threads-test',
-    email: 'agent@agents.primer.invalid',
-    displayName: 'Claude',
-    kind: 'agent' as const,
-    viaUserId: 'mock-user-1',
-  };
-
-  async function withAgentApp<T>(fn: (app: ReturnType<typeof createApp>, storage: FilesystemStorage) => Promise<T>): Promise<T> {
-    const root = await mkdtemp(join(tmpdir(), 'primer-threads-agent-'));
-    try {
-      const storage = new FilesystemStorage(root);
-      const app = createApp({ storage, notifier: new NoopNotifier(), userResolver: async () => AGENT });
-      return await fn(app, storage);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }
-
-  /** A thread on a document the agent owns, with one comment per author. */
-  async function seedThread(authors: string[]): Promise<string> {
-    await db.insert(users).values({ ...AGENT }).onConflictDoNothing();
-    const { versionId } = await seedDocument({ uploaderId: AGENT.id });
+describe('resolve needs write, not a person', () => {
+  it('a key with comments:write resolves a thread its person wrote in', async () => {
+    await db.insert(users).values({ id: 'mock-user-1', email: 'mock-user-1@x.test', displayName: 'One' }).onConflictDoNothing();
+    const { versionId } = await seedDocument();
     const threadId = uuidv7();
     await insertThread({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
-    for (const authorId of authors) {
-      await db.insert(comments).values({ id: uuidv7(), threadId, authorId, body: 'note', mentions: [] });
-    }
-    return threadId;
-  }
-
-  it('agent cannot resolve a thread a person wrote in', async () => {
-    const threadId = await seedThread([AGENT.id, 'mock-user-1']);
-    await withAgentApp(async (app) => {
-      const res = await app.request(`/api/threads/${threadId}/resolve`, { method: 'POST', headers: CSRF_HEADERS });
-      expect(res.status).toBe(403);
-      const body = (await res.json()) as { refusal: { code: string; fix: string } };
-      expect(body.refusal).toMatchObject({ code: 'forbidden', fix: 'Reply in the thread and ask a person to resolve it.' });
-    });
-  });
-
-  it('agent can resolve a thread only agents wrote in', async () => {
-    const threadId = await seedThread([AGENT.id]);
-    await withAgentApp(async (app) => {
-      const res = await app.request(`/api/threads/${threadId}/resolve`, { method: 'POST', headers: CSRF_HEADERS });
+    await db.insert(comments).values({ id: uuidv7(), threadId, authorId: 'mock-user-1', body: 'note', mentions: [] });
+    const key = await seedKey('mock-user-1', 'AidenHQ', ['comments:write']);
+    await withCredentialApp(async (app) => {
+      const res = await app.request(`/api/threads/${threadId}/resolve`, { method: 'POST', headers: bearer(key.token) });
       expect(res.status).toBe(200);
-      expect(((await res.json()) as ThreadDTO).resolvedBy).toBe(AGENT.id);
-    });
-  });
-
-  it('MCP primer_resolve_thread returns the refusal fix', async () => {
-    const threadId = await seedThread(['mock-user-1']);
-    await withAgentApp(async (_app, storage) => {
-      const handlers = buildMcpToolHandlers({ storage, notifier: new NoopNotifier(), apiBaseUrl: 'https://primer.example.com' });
-      const out = await handlers.primer_resolve_thread({ thread_id: threadId }, AGENT);
-      expect(out.isError).toBe(true);
-      expect(JSON.parse(out.content[0].text)).toMatchObject({
-        code: 'forbidden',
-        fix: 'Reply in the thread and ask a person to resolve it.',
-      });
+      const [row] = await db.select({ resolvedVia: threads.resolvedVia }).from(threads).where(eq(threads.id, threadId));
+      expect(row.resolvedVia?.kind).toBe('api_key');
+      expect(row.resolvedVia?.authId).toBe(key.id);
     });
   });
 });

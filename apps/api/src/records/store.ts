@@ -84,7 +84,7 @@ function checkOp(op: unknown, index: number): RecordOp {
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-async function writeInTx(tx: Tx, documentId: string, actorId: string, ops: RecordOp[]): Promise<{ changed: Set<string>; applied: number }> {
+async function writeInTx(tx: Tx, documentId: string, user: Caller, ops: RecordOp[]): Promise<{ changed: Set<string>; applied: number }> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${RECORDS_LOCK_KEY}, hashtext(${documentId}))`);
   const changed = new Set<string>();
   for (const [index, op] of ops.entries()) {
@@ -105,10 +105,11 @@ async function writeInTx(tx: Tx, documentId: string, actorId: string, ops: Recor
       const data = op.verb === 'update' ? { ...row!.data, ...op.data } : op.data;
       if (Buffer.byteLength(JSON.stringify(data)) > MAX_RECORD_BYTES) throw new Refused(bad(`${at}the merged record is over ${MAX_RECORD_BYTES} bytes`, 'Keep each record under 64 KB.'));
       await tx.execute(sql`
-        INSERT INTO doc_records (document_id, collection, record_id, data, version, updated_by, updated_at)
-        VALUES (${documentId}, ${op.collection}, ${op.recordId}, ${JSON.stringify(data)}::jsonb, 1, ${actorId}, now())
+        INSERT INTO doc_records (document_id, collection, record_id, data, version, updated_by, updated_via, updated_at)
+        VALUES (${documentId}, ${op.collection}, ${op.recordId}, ${JSON.stringify(data)}::jsonb, 1, ${user.id}, ${JSON.stringify(user.via)}::jsonb, now())
         ON CONFLICT (document_id, collection, record_id)
-        DO UPDATE SET data = EXCLUDED.data, version = doc_records.version + 1, updated_by = EXCLUDED.updated_by, updated_at = now()
+        DO UPDATE SET data = EXCLUDED.data, version = doc_records.version + 1, updated_by = EXCLUDED.updated_by,
+                      updated_via = EXCLUDED.updated_via, updated_at = now()
       `);
     }
     changed.add(op.collection);
@@ -122,8 +123,7 @@ async function writeInTx(tx: Tx, documentId: string, actorId: string, ops: Recor
 
 /**
  * Applies a batch of record writes, all or nothing. `by` is who the change is
- * attributed to in the document's history (an agent through the MCP tools, a
- * person through REST). Returns the collections the batch touched.
+ * attributed to in the document's history (live/service.ts attributionFor). Returns the collections the batch touched.
  */
 export async function writeRecords(
   documentId: string,
@@ -139,7 +139,7 @@ export async function writeRecords(
   let outcome: { changed: Set<string>; applied: number };
   try {
     const checked = ops.map(checkOp);
-    outcome = await db.transaction((tx) => writeInTx(tx, documentId, user.id, checked));
+    outcome = await db.transaction((tx) => writeInTx(tx, documentId, user, checked));
   } catch (err) {
     if (err instanceof Refused) return err.failure;
     throw err;

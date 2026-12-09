@@ -5,7 +5,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { db } from '../db/client.ts';
 import { widgets } from '../db/schema.ts';
 import { liveDocAccess } from '../live/access.ts';
-import type { HubAttribution } from '../live/hub-client.ts';
+import { attributionFor } from '../live/service.ts';
 import { patchLiveDoc, WIDGET_LABELS_MAP } from '../live/mapPatch.ts';
 import { checkRateLimit } from '../lib/rateLimiter.ts';
 import { withLiveDoc } from '../live/transform.ts';
@@ -47,8 +47,6 @@ async function guarded<T>(run: () => Promise<WidgetResult<T>>): Promise<WidgetRe
     throw err;
   }
 }
-
-const aiBy = (user: Caller): HubAttribution => ({ source: 'ai', actorId: user.id, runId: randomUUID() });
 
 const notFound: WidgetFailure = { ok: false, code: 'not_found', message: 'No such widget or document.', fix: 'Check the id; you may not have access.' };
 
@@ -185,7 +183,7 @@ async function draftWidgetInner(
     if (existing) {
       await db
         .update(widgets)
-        .set({ draftSource: source, draftRows, draftCollection: collection, draftErrors: rendered.errors, updatedBy: user.id, updatedAt: new Date() })
+        .set({ draftSource: source, draftRows, draftCollection: collection, draftErrors: rendered.errors, updatedBy: user.id, updatedVia: user.via, updatedAt: new Date() })
         .where(eq(widgets.id, widgetId));
     }
     return invalid(`The draft has ${rendered.errors.length} error${rendered.errors.length === 1 ? '' : 's'}; the live widget is unchanged.`, rendered.errors);
@@ -207,15 +205,15 @@ async function draftWidgetInner(
     blockId = existing.blockId;
     await db
       .update(widgets)
-      .set({ draftSource: source, draftRows, draftCollection: collection, draftErrors: null, updatedBy: user.id, updatedAt: new Date() })
+      .set({ draftSource: source, draftRows, draftCollection: collection, draftErrors: null, updatedBy: user.id, updatedVia: user.via, updatedAt: new Date() })
       .where(eq(widgets.id, widgetId));
   } else {
     try {
-      blockId = await placeWidgetBlock(documentId, aiBy(user), { widgetId, hash: '', textIds: '' }, typeof req.afterBlockId === 'string' ? req.afterBlockId : undefined);
+      blockId = await placeWidgetBlock(documentId, attributionFor(user, randomUUID()), { widgetId, hash: '', textIds: '' }, typeof req.afterBlockId === 'string' ? req.afterBlockId : undefined);
     } catch (err) {
       return { ok: false, code: 'bad_request', message: `Could not place the widget: ${(err as Error).message}`, fix: 'Read the document and pass a current afterBlockId, or leave it out.' };
     }
-    await db.insert(widgets).values({ id: widgetId, documentId, blockId, draftSource: source, draftRows, draftCollection: collection, updatedBy: user.id });
+    await db.insert(widgets).values({ id: widgetId, documentId, blockId, draftSource: source, draftRows, draftCollection: collection, updatedBy: user.id, updatedVia: user.via });
   }
   return {
     ok: true,
@@ -248,7 +246,7 @@ async function publishWidgetInner(
   if (row.draftSource === null && row.publishedHash !== null && row.publishedHash === previewHash && row.publishedSvgLight) {
     // A publish that committed but could not reach y/hub: retrying it finishes the block update.
     editedCache.delete(row.documentId);
-    await setWidgetBlockProps(row.documentId, aiBy(user), row.blockId, { widgetId, hash: row.publishedHash, textIds: Object.keys(labelsOf(row.publishedSvgLight)).join(' ') });
+    await setWidgetBlockProps(row.documentId, attributionFor(user, randomUUID()), row.blockId, { widgetId, hash: row.publishedHash, textIds: Object.keys(labelsOf(row.publishedSvgLight)).join(' ') });
     return { ok: true, value: { widgetId, blockId: row.blockId, publishedHash: row.publishedHash, labels: [] } };
   }
   if (row.draftSource === null || row.draftErrors !== null) {
@@ -279,6 +277,7 @@ async function publishWidgetInner(
       draftCollection: null,
       draftErrors: null,
       updatedBy: user.id,
+      updatedVia: user.via,
       updatedAt: new Date(),
     })
     .where(
@@ -294,7 +293,7 @@ async function publishWidgetInner(
     return { ok: false, code: 'conflict', message: 'The widget changed while publishing.', fix: 'Read the widget, draft again and publish the new preview.' };
   }
 
-  const by = aiBy(user);
+  const by = attributionFor(user, randomUUID());
   const base = row.publishedSvgLight ? labelsOf(row.publishedSvgLight) : {};
   const edited = await withLiveDoc(row.documentId, async ({ ydoc }) => editedLabels(ydoc, widgetId));
   const carried = carryLabels(base, edited, rendered.light.labels);
@@ -370,7 +369,7 @@ async function setWidgetLabelInner(user: Caller, widgetId: string, textId: strin
   }
   const clean = cleanLabel(text);
   editedCache.delete(row.documentId);
-  await patchLiveDoc(row.documentId, aiBy(user), (ydoc) => {
+  await patchLiveDoc(row.documentId, attributionFor(user, randomUUID()), (ydoc) => {
     ydoc.get(WIDGET_LABELS_MAP).setAttr(labelKey(widgetId, textId), clean);
   });
   return { ok: true, value: { widgetId, textId, text: clean } };

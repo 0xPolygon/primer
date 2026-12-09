@@ -99,14 +99,15 @@ export default function LiveEditor(props: LiveEditorProps) {
         created = createLiveConnection(info);
         created.provider.on('sync', (state: boolean) => state && setSynced(true));
         // y/hub closes with 4401 whenever this person's access changes (a role
-        // change too). Still allowed: reload the role and reconnect at the new level.
+        // change too). Still allowed: reload the role and reconnect at the new
+        // level. Lost: show the error, so nothing is typed into a dead editor.
         created.provider.on('closed', (event: { code: number }) => {
           if (event.code !== 4401 || cancelled) return;
           // The role comes back before the editor does, so it never opens at the old level.
           fetchLiveInfo(props.documentId)
             .then(() => qc.refetchQueries({ queryKey: ['document', props.documentId] }))
             .then(() => !cancelled && setAttempt((n) => n + 1))
-            .catch(() => undefined);
+            .catch((e: Error) => !cancelled && setError(e.message));
         });
         if (created.provider.synced) setSynced(true);
         setLive(created);
@@ -126,7 +127,11 @@ export default function LiveEditor(props: LiveEditorProps) {
     return (
       <div className="flex flex-1 flex-col items-start gap-2 p-6" role="alert">
         <p className="text-sm text-red-700 dark:text-red-400">Could not open this document for editing. {error}</p>
-        <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded border border-neutral-400 px-3 py-1 text-sm dark:border-neutral-600">
+        <button
+          type="button"
+          // The role may have changed since the editor opened: reload it before reconnecting.
+          onClick={() => void qc.refetchQueries({ queryKey: ['document', props.documentId] }).then(() => setAttempt((n) => n + 1))}
+          className="rounded border border-neutral-400 px-3 py-1 text-sm dark:border-neutral-600">
           Try again
         </button>
       </div>

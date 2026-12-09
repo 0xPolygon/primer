@@ -18,12 +18,13 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { docToPm, serverEditor } from './editor.ts';
 import { hubRoom } from './hub-client.ts';
 import { editLive, editLiveTabsFor } from './service.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 
 // Against a real y/hub (see vitest.live.config.ts): tabs and their fragments
 // travel through y/hub's sockets and patches like any other part of the document.
 
 const OWNER = 'mock-user-1';
-const OWNER_USER = { id: OWNER, email: 'mock@polygon.technology', displayName: 'Mock', kind: 'person' as const, viaUserId: null };
+const OWNER_USER = { id: OWNER, email: 'mock@polygon.technology', displayName: 'Mock', via: sessionProvenance(OWNER) };
 const READER = 'mock-user-2';
 
 let server: ServerType;

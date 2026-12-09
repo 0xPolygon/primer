@@ -1,8 +1,8 @@
-import { inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { CollaboratorRole } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
-import { actorName as actorNameColumn } from '../lib/actors.ts';
-import { users } from '../db/schema.ts';
+import { comments, documentCollaborators, users } from '../db/schema.ts';
+import { actorLabel } from '../lib/provenance.ts';
 import { logger } from '../logger.ts';
 import type {
   Notifier,
@@ -24,7 +24,6 @@ interface UserRow {
   id: string;
   displayName: string;
   email: string;
-  kind?: 'person' | 'agent';
 }
 
 const SUBJECT_TITLE_LIMIT = 50;
@@ -200,11 +199,16 @@ export class MailgunNotifier implements Notifier {
     if (recipientIds.size === 0) return;
 
     const rows = (await db
-      .select({ id: users.id, displayName: actorNameColumn, email: users.email, kind: users.kind })
+      .select({ id: users.id, displayName: users.displayName, email: users.email })
       .from(users)
       .where(inArray(users.id, [...recipientIds, args.actorUserId]))) as UserRow[];
     const actor = rows.find((u) => u.id === args.actorUserId);
-    const actorName = actor?.displayName ?? 'Someone';
+    // The write that triggered this email (an edit's provenance, else the post's).
+    const [written] = await db
+      .select({ via: comments.via, updatedVia: comments.updatedVia })
+      .from(comments)
+      .where(eq(comments.id, args.comment.id));
+    const actorName = actor ? actorLabel(actor.displayName, written?.updatedVia ?? written?.via ?? null) : 'Someone';
 
     const url = `${this.cfg.appBaseUrl.replace(/\/$/, '')}/d/${args.doc.id}/v/${args.version.versionNumber}#thread-${args.thread.id}`;
     const excerpt = truncate(args.comment.body, BODY_EXCERPT_LIMIT);
@@ -216,8 +220,6 @@ export class MailgunNotifier implements Notifier {
         logger.warn({ recipientId }, 'recipient not found in users table, skipping');
         continue;
       }
-      // Agents have no mailbox (auth/agents.ts).
-      if (recipient.kind === 'agent') continue;
       const mention = mentionSet.has(recipientId);
       const reply = participantSet.has(recipientId);
       const uploaded = args.uploaderUserId !== null && recipientId === args.uploaderUserId;
@@ -231,7 +233,7 @@ export class MailgunNotifier implements Notifier {
     if (args.addedUserId === args.addedByUserId) return;
 
     const rows = (await db
-      .select({ id: users.id, displayName: actorNameColumn, email: users.email, kind: users.kind })
+      .select({ id: users.id, displayName: users.displayName, email: users.email })
       .from(users)
       .where(inArray(users.id, [args.addedUserId, args.addedByUserId]))) as UserRow[];
     const recipient = rows.find((u) => u.id === args.addedUserId);
@@ -239,10 +241,12 @@ export class MailgunNotifier implements Notifier {
       logger.warn({ addedUserId: args.addedUserId }, 'collab: added user not in users table, skipping');
       return;
     }
-    // Agents have no mailbox (auth/agents.ts).
-    if (recipient.kind === 'agent') return;
     const actor = rows.find((u) => u.id === args.addedByUserId);
-    const actorName = actor?.displayName ?? 'Someone';
+    const [grant] = await db
+      .select({ via: documentCollaborators.grantedVia })
+      .from(documentCollaborators)
+      .where(and(eq(documentCollaborators.documentId, args.docId), eq(documentCollaborators.userId, args.addedUserId)));
+    const actorName = actor ? actorLabel(actor.displayName, grant?.via ?? null) : 'Someone';
 
     const url = `${this.cfg.appBaseUrl.replace(/\/$/, '')}/d/${args.docId}`;
     const subject = renderCollabSubject(args.docTitle);
@@ -279,7 +283,7 @@ export class MailgunNotifier implements Notifier {
 
   async notifyExternalFirstView(args: NotifyExternalFirstViewArgs): Promise<void> {
     const rows = (await db
-      .select({ id: users.id, displayName: actorNameColumn, email: users.email })
+      .select({ id: users.id, displayName: users.displayName, email: users.email })
       .from(users)
       .where(inArray(users.id, [args.sharerUserId]))) as UserRow[];
     const sharer = rows[0];

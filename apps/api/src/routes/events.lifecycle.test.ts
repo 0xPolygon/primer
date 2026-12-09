@@ -1,3 +1,7 @@
+import { sessionUser } from '../test/harness.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
+
+const sessionProvenanceUser = (id: string) => ({ id, via: sessionProvenance(id) });
 // Primer's own lifecycle events (namespace `primer`), the caller-scoped
 // stream, resume that cannot skip a row under concurrent commits, and the
 // working status with its expiry.
@@ -35,8 +39,8 @@ async function withApp<T>(fn: (app: App, storage: FilesystemStorage) => Promise<
     await db
       .insert(users)
       .values([
-        { id: OWNER, email: 'one@example.com', displayName: 'User One', kind: 'person' as const, viaUserId: null },
-        { id: READER, email: 'two@example.com', displayName: 'User Two', kind: 'person' as const, viaUserId: null },
+        { id: OWNER, email: 'one@example.com', displayName: 'User One' },
+        { id: READER, email: 'two@example.com', displayName: 'User Two' },
       ])
       .onConflictDoNothing();
     return await fn(app, storage);
@@ -140,7 +144,7 @@ describe('lifecycle events', () => {
 });
 
 describe('lifecycle events with threads across versions', () => {
-  const owner = { id: OWNER, email: 'one@example.com', displayName: 'User One', kind: 'person' as const, viaUserId: null };
+  const owner = sessionUser({ id: OWNER, email: 'one@example.com', displayName: 'User One' });
 
   it('MCP reply and resolve write the same rows as the REST routes', async () => {
     await withApp(async (app, storage) => {
@@ -242,7 +246,7 @@ describe('GET /api/events/stream?scope=me', () => {
         const writes = Array.from({ length: 40 }, (_, i) => {
           const doc = docs[i % 2];
           if (i % 4 === 0) return newThread(app, doc.versionId, OWNER);
-          if (i % 4 === 1) return setDocumentStatus(doc.documentId, OWNER, 'working');
+          if (i % 4 === 1) return setDocumentStatus(doc.documentId, sessionProvenanceUser(OWNER), 'working');
           return app.request(`/api/documents/${doc.documentId}/events`, {
             method: 'POST',
             headers: asUserJson(OWNER),
@@ -291,7 +295,7 @@ describe('working status', () => {
           .statuses;
 
       // Set eleven minutes ago: past the ten-minute TTL.
-      await setDocumentStatus(documentId, OWNER, 'working', new Date(Date.now() - 11 * 60 * 1000));
+      await setDocumentStatus(documentId, sessionProvenanceUser(OWNER), 'working', new Date(Date.now() - 11 * 60 * 1000));
       expect(await status()).toEqual([]);
 
       const set = await app.request(`/api/documents/${documentId}/status`, {

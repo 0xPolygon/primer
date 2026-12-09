@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../app.ts';
 import { logger } from '../logger.ts';
 import { addTab, deleteTab, MAIN_TAB, readTabs, renameTab, type Tab } from '@primer/blocks';
+import { actorLabel, isOwnAct } from '../lib/provenance.ts';
 import { liveDocAccess, type LiveFailure } from './access.ts';
 import { docToPm } from './editor.ts';
 import type { HubAttribution } from './hub-client.ts';
@@ -19,12 +20,20 @@ export type Outcome<T> = { ok: true; value: T } | Failure;
 type Caller = AuthUser;
 
 /**
- * The attribution an agent's edit carries. The only place that decides who an
- * edit is "by": every call through the MCP block tools is an agent's, and the
- * server (never the caller) assigns the run.
+ * The attribution a Primer-made edit carries, from the caller's provenance:
+ * the person's own act is `human`, anything else (an agent's key or grant) is
+ * `ai`. `auth` names the authorization (its id; `session` for a browser) and
+ * `label` is how the author is shown. The server (never the caller) assigns
+ * the run.
  */
-export function attributionFor(user: Caller, runId: string): HubAttribution {
-  return { source: 'ai', actorId: user.id, runId };
+export function attributionFor(user: Caller, runId?: string): HubAttribution {
+  return {
+    source: isOwnAct(user.via) ? 'human' : 'ai',
+    actorId: user.id,
+    ...(runId ? { runId } : {}),
+    auth: user.via.authId ?? user.via.kind,
+    label: actorLabel(user.displayName, user.via),
+  };
 }
 
 export function failure(err: unknown): Failure {
@@ -37,12 +46,13 @@ export function failure(err: unknown): Failure {
 
 /**
  * Writes a new live document's first content (its Markdown upload) into its
- * empty y/hub room, attributed to its creator. The document row does not exist
+ * empty y/hub room, attributed to its creator, and returns its text (for the
+ * search index, once the document row exists). The document row does not exist
  * yet, so there is no access check: the caller is the publish path.
  */
-export async function seedLiveDoc(documentId: string, creator: AuthUser, markdown: string): Promise<void> {
-  const by: HubAttribution = { source: creator.kind === 'agent' ? 'ai' : 'human', actorId: creator.id };
-  await editLiveDoc(documentId, by, async (before) => (await applyOps(before, [{ op: 'add', position: 'end', blocks: [markdown] }])).doc);
+export async function seedLiveDoc(documentId: string, creator: AuthUser, markdown: string): Promise<string | null> {
+  const seeded = await editLiveDoc(documentId, attributionFor(creator), async (before) => (await applyOps(before, [{ op: 'add', position: 'end', blocks: [markdown] }])).doc);
+  return seeded ? exportText(seeded.tabs) : null;
 }
 
 /** Block tools on a live HTML page: its text is edited per element instead. */
