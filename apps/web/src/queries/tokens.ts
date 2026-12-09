@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ApiTokensListResponse,
+  AuthorizationsListResponse,
+  AuthorizationSummary,
   CreateTokenRequest,
   CreateTokenResponse,
 } from '@polygonlabs/primer-api-types';
@@ -27,13 +29,14 @@ async function revokeToken(path: string): Promise<void> {
   }
 }
 
-export function useApiTokens() {
+/** API keys and OAuth grants for the signed-in person, as one list. */
+export function useAuthorizations() {
   return useQuery({
-    queryKey: ['tokens'],
-    queryFn: async (): Promise<ApiTokensListResponse> => {
-      const res = await api('/api/tokens');
-      if (!res.ok) throw new Error(`tokens fetch failed: ${res.status}`);
-      return (await res.json()) as ApiTokensListResponse;
+    queryKey: ['authorizations'],
+    queryFn: async (): Promise<AuthorizationsListResponse> => {
+      const res = await api('/api/authorizations');
+      if (!res.ok) throw new Error(`authorizations fetch failed: ${res.status}`);
+      return (await res.json()) as AuthorizationsListResponse;
     },
     refetchOnWindowFocus: false,
   });
@@ -44,17 +47,37 @@ export function useCreateToken() {
   return useMutation({
     mutationFn: (req: CreateTokenRequest) => createToken('/api/tokens', req),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tokens'] });
+      qc.invalidateQueries({ queryKey: ['authorizations'] });
     },
   });
 }
 
-export function useRevokeToken() {
+type AuthorizationRef = Pick<AuthorizationSummary, 'kind' | 'id'>;
+const authorizationPath = (a: AuthorizationRef) => `/api/authorizations/${a.kind}/${encodeURIComponent(a.id)}`;
+
+export function useRevokeAuthorization() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => revokeToken(`/api/tokens/${encodeURIComponent(id)}`),
+    mutationFn: (a: AuthorizationRef) => revokeToken(authorizationPath(a)),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tokens'] });
+      qc.invalidateQueries({ queryKey: ['authorizations'] });
+    },
+  });
+}
+
+export function useRenameAuthorization() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ label, ...a }: AuthorizationRef & { label: string }) => {
+      const res = await api(authorizationPath(a), {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label }),
+      });
+      if (!res.ok) throw new Error(`rename failed: ${res.status}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['authorizations'] });
     },
   });
 }

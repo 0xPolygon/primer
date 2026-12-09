@@ -30,24 +30,24 @@ service account instead (`service-claude`), add your persona's email to
 `ADMIN_EMAILS` in `.env` (for `mock-user-1` that's `mock@polygon.technology`)
 and mint a service token from the admin section of the same page.
 
-**Scoped tokens.** `POST /api/tokens` and `POST /api/service-tokens` accept
-an optional `scopes` array (see `API_TOKEN_SCOPES` in
-`@polygonlabs/primer-api-types`). A scoped token can call only the REST
-routes and MCP tools its scopes grant — `apps/api/src/auth/scopes.ts` is the
-single route→scope table — and gets 403 `insufficient_scope` everywhere else.
-A scope only narrows what the user's document role already allows; it never
-grants access the role doesn't have (a commenter's or an org reader's token with
-`events:write` still gets 403 `forbidden`: writing events needs the owner,
-editor or responder role). Deleting documents, making a
-document org-visible, external sharing, folders, and token management have no
-scope, so a scoped token can never reach them; with `documents:write` it may
-make a document its user owns private. `collaborators:manage` is the one
-scope that changes who can access a document, so grant it deliberately.
-Service tokens must be scoped; omitting `scopes` on a personal token mints
-an unrestricted one. OAuth access tokens (`primer_oat_`, used by remote MCP
-clients) carry no scopes yet and act with the user's full permissions.
-Minting and device approval always
-require a browser session, whatever the token.
+**Scoped keys.** `POST /api/tokens` takes `scopes` (required): consent bundles
+(`read`, `write`, `share`, `share_external`, `delete`, `decide`), or `"full"`
+for every scope, plus an optional `expiresAt` (default 90 days, `null` for
+never). `POST /api/service-tokens` takes fine scopes (see `API_TOKEN_SCOPES` in
+`@polygonlabs/primer-api-types`) and has no default expiry. A scoped key can
+call only the REST routes and MCP tools its scopes grant, since
+`apps/api/src/auth/scopes.ts` is the single route-to-scope table, and gets 403
+`insufficient_scope` everywhere else. A scope only narrows what the user's
+document role already allows; it never grants access the role doesn't have (a
+commenter's or an org reader's key with `events:write` still gets 403
+`forbidden`: writing events needs the owner, editor or responder role).
+`documents:publish` (in `share`) makes a document org-visible,
+`documents:share_external` and `documents:delete` guard external sharing and
+deletion, and `collaborators:manage` changes who can access a document, so grant
+`share` deliberately. OAuth access tokens (`primer_oat_`, used by remote MCP
+clients) carry the scopes approved on the consent page. Minting a key, renaming
+an authorization and device approval always require a browser session, whatever
+the token; a bearer may revoke only itself.
 
 **Collaborators and the write bar.** Only the document owner,
 editors and responders may write events; commenters can read and comment

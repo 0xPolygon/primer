@@ -58,12 +58,12 @@ async function mintServiceToken(app: App, scopes: ApiTokenScope[]): Promise<Crea
   return (await res.json()) as CreateTokenResponse;
 }
 
-/** Personal tokens may still be unrestricted (scopes omitted). */
+/** A personal key holding every bundle but `decide`: the legacy unrestricted set. */
 async function mintUnrestrictedToken(app: App): Promise<CreateTokenResponse> {
   const res = await app.request('/api/tokens', {
     method: 'POST',
     headers: asUserJson(ADMIN_ID),
-    body: JSON.stringify({ name: 'unrestricted' }),
+    body: JSON.stringify({ name: 'unrestricted', scopes: ['read', 'write', 'share', 'share_external', 'delete'] }),
   });
   expect(res.status).toBe(201);
   return (await res.json()) as CreateTokenResponse;
