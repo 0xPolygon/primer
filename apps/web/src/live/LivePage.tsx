@@ -587,13 +587,14 @@ function PageComments({
   onLinkedShown: () => void;
   onShow: (pid: string, range: [number, number] | null) => void;
 }) {
-  const [filter, setFilter] = useState<'open' | 'resolved'>(() =>
-    threads.all.find((t) => t.id === linked)?.resolvedAt ? 'resolved' : 'open',
-  );
+  const [filter, setFilter] = useState<'open' | 'resolved'>('open');
   const panel = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!linked) return;
-    const el = panel.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(linked)}"]`);
+    const thread = linked ? threads.all.find((t) => t.id === linked) : undefined;
+    if (!thread) return;
+    const want = thread.resolvedAt ? 'resolved' : 'open';
+    if (filter !== want) return setFilter(want);
+    const el = panel.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(thread.id)}"]`);
     if (!el) return;
     el.scrollIntoView({ block: 'center' });
     onLinkedShown();

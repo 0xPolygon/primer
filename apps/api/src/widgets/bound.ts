@@ -23,7 +23,7 @@ export async function refreshBoundWidgets(documentId: string, collections: strin
     // A lost compare-and-set means another refresh or a publish landed first:
     // draw again from the current records so the newest write is not dropped.
     let widget: typeof first | undefined = first;
-    for (let attempt = 0; widget?.publishedSource && attempt < 3; attempt++) {
+    for (let attempt = 0; widget?.publishedSource && collections.includes(widget.collection!) && attempt < 3; attempt++) {
       const rows = await collectionRows(documentId, widget.collection!);
       if ('errors' in rows) {
         logger.warn({ widgetId: widget.id, errors: rows.errors }, 'widget: bound collection is too large to draw');

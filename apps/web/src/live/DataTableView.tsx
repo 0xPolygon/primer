@@ -92,7 +92,7 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
   };
 
   const write = async (op: Parameters<typeof writeRecordOps>[1][number]) => {
-    const failure = await writeRecordOps(documentId, [op]);
+    const failure = await writeRecordOps(documentId, [op]).catch(() => 'The change could not be sent. Check your connection and try again.');
     setError(failure);
     if (failure) load();
     return failure;
