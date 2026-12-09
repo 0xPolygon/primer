@@ -23,7 +23,7 @@
   - Push with `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push`.
 - **Scope:** no `yjs`, `@blocknote/*`, `@hocuspocus/*` or `y-*` dependency, and no file under `apps/*/src/live/`, may enter this branch.
 - **Migrations:**
-  - Migrations stay `0015_threads_across_versions`, `0016_version_originals`, `0017_agent_identities`. Renumber only if master has gained a migration since.
+  - Migrations are `0016_threads_across_versions` and `0017_version_originals`, above the identity PR's `0015_identity_authorizations` (they were 0015-0017, with `0017_agent_identities`, before 2026-12-09).
   - Regenerate `drizzle/meta` with `pnpm --filter @primer/api db:generate`; never hand-edit it.
 - **Replicas:** the API must run with **2+ replicas and a rolling update**. No correctness may depend on being the only process.
 - **Tests:**

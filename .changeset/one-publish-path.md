@@ -1,5 +1,6 @@
 ---
 "@primer/api": minor
+"@primer/web": minor
 "@polygonlabs/primer-api-types": minor
 "@polygonlabs/primer-mcp": minor
 "@polygonlabs/plugin-primer": minor

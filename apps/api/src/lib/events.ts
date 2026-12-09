@@ -743,7 +743,7 @@ export function startEventWakePoller(
 /** Records `state` for `actor` on the document as a `primer.status` event.
  *  `working` lasts DOCUMENT_STATUS_TTL_MS unless refreshed; `idle` expires
  *  at once. Both fields are set here, never by the caller. Each
- *  authorization of a principal has its own status. */
+ *  authorization of a principal (and each agent it names) has its own status. */
 export async function setDocumentStatus(
   documentId: string,
   actor: { id: string; via: Provenance },
@@ -761,8 +761,8 @@ export async function setDocumentStatus(
   });
 }
 
-/** Every principal and authorization whose latest status on the document is
- *  an unexpired `working`. */
+/** Every principal, authorization and named agent whose latest status on the
+ *  document is an unexpired `working`. */
 export async function activeDocumentStatuses(
   documentId: string,
   now: Date = new Date(),
@@ -771,11 +771,11 @@ export async function activeDocumentStatuses(
     SELECT latest.author_id AS "by", u.display_name AS "displayName", latest.via,
            latest.payload->>'state' AS state, latest.payload->>'expires_at' AS "expiresAt"
     FROM (
-      SELECT DISTINCT ON (author_id, via->>'authId') author_id, via, payload
+      SELECT DISTINCT ON (author_id, via->>'authId', via->'agent'->>'id') author_id, via, payload
       FROM events
       WHERE document_id = ${documentId} AND namespace = ${PRIMER_EVENT_NAMESPACE} AND type = 'status'
         AND audience = 'readers'
-      ORDER BY author_id, via->>'authId', id DESC
+      ORDER BY author_id, via->>'authId', via->'agent'->>'id', id DESC
     ) latest
     JOIN users u ON u.id = latest.author_id
   `)) as unknown as { by: string; displayName: string; via: Provenance | null; state: string; expiresAt: string }[];

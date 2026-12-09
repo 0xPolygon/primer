@@ -1,6 +1,6 @@
 // The upgrade of a database that already holds data: master's last migration
 // (0014) with every kind of credential master minted and a document with a
-// thread across two versions, then every later migration. Runs on a scratch database, so the shared test database is
+// thread across two versions, then the identity migration, then the rest. Runs on a scratch database, so the shared test database is
 // untouched; app-level checks copy the migrated rows into the test database.
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -72,6 +72,19 @@ const access = generateAccessToken();
 const refresh = generateRefreshToken();
 const anchor = { type: 'text-range', selectorText: 'launch', prefix: 'The ', suffix: ' date', containerPath: 'body' };
 
+/** A copy of the migrations folder that stops at `tag`. */
+function truncatedFolder(tag: string): string {
+  const folder = join(tmp, `drizzle-${tag}`);
+  cpSync(drizzleDir, folder, { recursive: true });
+  const journalPath = join(folder, 'meta/_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+  const stop = journal.entries.findIndex((e) => e.tag === tag);
+  expect(stop).toBeGreaterThan(0);
+  journal.entries = journal.entries.slice(0, stop + 1);
+  writeFileSync(journalPath, JSON.stringify(journal));
+  return folder;
+}
+
 async function migrateTo(client: ReturnType<typeof postgres>, folder: string) {
   await migrate(drizzle(client), { migrationsFolder: folder });
 }
@@ -114,16 +127,7 @@ beforeAll(async () => {
   await testSql.unsafe(`CREATE DATABASE ${SCRATCH_DB}`);
   scratch = postgres(scratchUrl.toString(), { max: 1, onnotice: () => undefined });
 
-  // A copy of the migrations folder that stops at master's last migration.
-  const oldFolder = join(tmp, 'drizzle-0014');
-  cpSync(drizzleDir, oldFolder, { recursive: true });
-  const journalPath = join(oldFolder, 'meta/_journal.json');
-  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
-  const stop = journal.entries.findIndex((e) => e.tag === MASTER_LAST_MIGRATION);
-  expect(stop).toBeGreaterThan(0);
-  journal.entries = journal.entries.slice(0, stop + 1);
-  writeFileSync(journalPath, JSON.stringify(journal));
-  await migrateTo(scratch, oldFolder);
+  await migrateTo(scratch, truncatedFolder(MASTER_LAST_MIGRATION));
 
   // Credentials as master's binary leaves them.
   await scratch`INSERT INTO users (id, email, display_name) VALUES
@@ -161,7 +165,10 @@ beforeAll(async () => {
                 VALUES (${ids.comment}, ${ids.thread}, 'mock-user-1', 'Confirmed?'),
                        (${ids.reply}, ${ids.thread}, 'mock-user-1', 'Yes')`;
 
-  await migrateTo(scratch, drizzleDir); // the upgrade under test
+  // The upgrade under test, in the order the stack deploys: the identity
+  // migration first, then the later ones.
+  await migrateTo(scratch, truncatedFolder('0015_identity_authorizations'));
+  await migrateTo(scratch, drizzleDir);
 });
 
 afterAll(async () => {

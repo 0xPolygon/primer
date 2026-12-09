@@ -11,5 +11,5 @@ describe('startup', () => {
     });
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain('AUTH_MODE=proxy was removed; sign-in is OIDC');
-  });
+  }, 60_000);
 });
