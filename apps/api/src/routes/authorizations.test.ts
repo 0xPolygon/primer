@@ -111,41 +111,61 @@ describe('authorizations', () => {
     });
   });
 
-  it('a bearer lists only its own authorization', async () => {
+  it('a bearer can neither list, change nor revoke authorizations', async () => {
     const s = await seed();
     await withApp(async (app) => {
-      const listed = async (token: string) =>
-        ((await (await app.request('/api/authorizations', { headers: bearer(token) })).json()) as AuthorizationsListResponse)
-          .authorizations.map((a) => [a.kind, a.id]);
-      expect(await listed(s.key)).toEqual([['api_key', s.keyId]]);
-      expect(await listed(s.accessToken)).toEqual([['oauth_grant', s.grantId]]);
+      for (const token of [s.key, s.accessToken]) {
+        for (const [method, path] of [
+          ['GET', '/api/authorizations'],
+          ['PATCH', `/api/authorizations/oauth_grant/${s.grantId}`],
+          ['DELETE', `/api/authorizations/oauth_grant/${s.grantId}`],
+          ['DELETE', `/api/authorizations/api_key/${s.keyId}`],
+        ]) {
+          const res = await app.request(path, { method, headers: bearer(token), body: method === 'GET' ? undefined : '{}' });
+          expect({ method, path, status: res.status }).toEqual({ method, path, status: 403 });
+          expect(((await res.json()) as { error: string }).error).toBe('session_required');
+        }
+      }
+      // Both still work: nothing above revoked them.
+      expect((await app.request('/api/me', { headers: bearer(s.key) })).status).toBe(200);
+      expect((await app.request('/api/me', { headers: bearer(s.accessToken) })).status).toBe(200);
     });
   });
 
-  it('revoking a grant ends its access token; a bearer may revoke only itself', async () => {
+  it('revoking a grant in settings ends its access token', async () => {
     const s = await seed();
     await withApp(async (app) => {
-      const probe = () => app.request('/api/authorizations', { headers: bearer(s.accessToken) });
+      const probe = () => app.request('/api/me', { headers: bearer(s.accessToken) });
       expect((await probe()).status).toBe(200);
-
-      const other = await app.request(`/api/authorizations/api_key/${s.keyId}`, {
-        method: 'DELETE',
-        headers: bearer(s.accessToken),
-      });
-      expect(other.status).toBe(403);
-
       const revoked = await app.request(`/api/authorizations/oauth_grant/${s.grantId}`, {
         method: 'DELETE',
         headers: asUser(s.userId),
       });
       expect(revoked.status).toBe(200);
       expect((await probe()).status).toBe(401);
+    });
+  });
 
-      const self = await app.request(`/api/authorizations/api_key/${s.keyId}`, {
-        method: 'DELETE',
-        headers: bearer(s.key),
-      });
-      expect(self.status).toBe(200);
+  it('settings narrow a grant, which applies to its live tokens; never widen it', async () => {
+    const s = await seed();
+    await withApp(async (app) => {
+      const patch = (kind: string, id: string, body: unknown) =>
+        app.request(`/api/authorizations/${kind}/${id}`, { method: 'PATCH', headers: asUserJson(s.userId), body: JSON.stringify(body) });
+      const lookup = () => app.request(`/api/users/lookup?email=${s.userId}@polygon.technology`, { headers: bearer(s.accessToken) });
+      expect((await lookup()).status).toBe(200);
+
+      const wider = await patch('oauth_grant', s.grantId, { scopes: ['read', 'write'] });
+      expect(wider.status).toBe(400);
+      expect(((await wider.json()) as { error: string }).error).toBe('scopes_not_narrower');
+      expect((await patch('oauth_grant', s.grantId, { scopes: [] })).status).toBe(400);
+      expect((await patch('api_key', s.keyId, { scopes: ['documents:read'] })).status).toBe(400);
+
+      expect((await patch('oauth_grant', s.grantId, { scopes: ['documents:read'] })).status).toBe(200);
+      const listed = ((await (await app.request('/api/authorizations', { headers: asUser(s.userId) })).json()) as AuthorizationsListResponse)
+        .authorizations;
+      expect(listed.find((a) => a.id === s.grantId)!.scopes).toEqual(['documents:read']);
+      expect((await lookup()).status).toBe(403);
+      expect((await app.request('/api/library', { headers: bearer(s.accessToken) })).status).toBe(200);
     });
   });
 });
@@ -190,7 +210,7 @@ describe('provenance snapshot', () => {
       const listed = (await (await app.request(`/api/versions/${versionId}/threads`, { headers: asUser(owner) })).json()) as ThreadsListResponse;
       const comment = listed.threads[0].comments[0];
       expect(comment.via?.label).toBe('AidenHQ');
-      expect(comment.authorDisplayName).toBe('Mock User via AidenHQ');
+      expect(comment.authorDisplayName).toBe('Mock User');
     });
   });
 });

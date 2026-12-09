@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
+import { _resetRateLimiterForTests } from '../../lib/rateLimiter.ts';
 import { listGrants, revokeGrant } from './grants.ts';
 import { DEVICE_CODE_GRANT } from './token.ts';
 import { FORM, ISSUER, REDIRECT_URI, consent, register, seedSession, token, withApp, type App } from './testlib.ts';
@@ -41,6 +42,8 @@ const unthrottle = (deviceCode: string) =>
                  WHERE device_code_hash = encode(sha256(convert_to(${deviceCode}, 'UTF8')), 'hex')`);
 
 describe('OAuth device grant', () => {
+  beforeEach(() => _resetRateLimiterForTests());
+
   it('device grant end to end', async () => {
     const { userId, sid, email } = await seedSession();
     await withApp(async (app) => {
@@ -68,7 +71,9 @@ describe('OAuth device grant', () => {
       expect(html).toContain(email);
       expect(html).toContain('not verified');
       expect(html).toContain('my-host');
-      expect(html).not.toContain('full_access');
+      // The approval page is the consent page: every scope, the switch, a name.
+      expect(html).toMatch(/name="scope" value="delete">/);
+      expect(html).toContain('name="full_access"');
       const approved = await consent(app, page, sid, '/oauth/device/consent', [
         ['decision', 'allow'],
         ['scope', 'read'],
@@ -103,20 +108,19 @@ describe('OAuth device grant', () => {
     });
   });
 
-  it('user-code guessing is limited across replicas', async () => {
+  it('user-code attempts are rate-limited per person', async () => {
     const { sid } = await seedSession();
+    const other = await seedSession();
     const statuses: number[] = [];
-    await withApp(async (a) =>
-      withApp(async (b) => {
-        for (let i = 0; i < 11; i++) {
-          const app = i % 2 === 0 ? a : b;
-          const res = await app.request(`/oauth/device?user_code=ZZZZ-ZZZ${i % 10}`, { headers: { cookie: `primer_sid=${sid}` } });
-          statuses.push(res.status);
-        }
-      }),
-    );
-    expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
-    expect(statuses[10]).toBe(429);
+    await withApp(async (app) => {
+      for (let i = 0; i < 6; i++) {
+        const res = await app.request(`/oauth/device?user_code=ZZZZ-ZZZ${i}`, { headers: { cookie: `primer_sid=${sid}` } });
+        statuses.push(res.status);
+      }
+      const someoneElse = await app.request('/oauth/device?user_code=ZZZZ-ZZZZ', { headers: { cookie: `primer_sid=${other.sid}` } });
+      expect(someoneElse.status).toBe(404);
+    });
+    expect(statuses).toEqual([404, 404, 404, 404, 404, 429]);
   });
 
   it('Primer-Agent is refused on consent and device approval, and approves nothing', async () => {

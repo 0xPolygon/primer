@@ -31,10 +31,10 @@ service account instead (`service-claude`), add your persona's email to
 and mint a service token from the admin section of the same page.
 
 **Scoped keys.** `POST /api/tokens` takes `scopes` (required): consent bundles
-(`read`, `write`, `share`, `share_external`, `delete`, `decide`), or `"full"`
+(`read`, `write`, `share`, `share_external`, `delete`), or `"full"`
 for every scope, plus an optional `expiresAt` (default 90 days, `null` for
 never). `POST /api/service-tokens` takes fine scopes (see `API_TOKEN_SCOPES` in
-`@polygonlabs/primer-api-types`) and has no default expiry. A scoped key can
+`@polygonlabs/primer-api-types`) and the same 90-day default expiry. A scoped key can
 call only the REST routes and MCP tools its scopes grant, since
 `apps/api/src/auth/scopes.ts` is the single route-to-scope table, and gets 403
 `insufficient_scope` everywhere else. A scope only narrows what the user's

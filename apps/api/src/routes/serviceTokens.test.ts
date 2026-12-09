@@ -134,7 +134,8 @@ describe('POST /api/service-tokens', () => {
       expect(res.status).toBe(201);
       const body = (await res.json()) as CreateTokenResponse;
       expect(body.token.startsWith('primer_pat_')).toBe(true);
-      expect(body.summary.expiresAt).toBeNull();
+      // No expiry asked for: the 90-day default, like every new key.
+      expect(Date.parse(body.summary.expiresAt!)).toBeGreaterThan(Date.now() + 89 * 86_400_000);
       plaintext = body.token;
 
       // Row belongs to the service user in the DB.

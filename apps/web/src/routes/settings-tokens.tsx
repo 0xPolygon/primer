@@ -20,10 +20,10 @@ import {
   useAuthorizations,
   useCreateServiceToken,
   useCreateToken,
-  useRenameAuthorization,
   useRevokeAuthorization,
   useRevokeServiceToken,
   useServiceTokens,
+  useUpdateAuthorization,
 } from '../queries/tokens.ts';
 import { useMe } from '../queries/me.ts';
 
@@ -52,7 +52,7 @@ function ScopeList({ scopes }: { scopes: readonly ApiTokenScope[] }) {
     return (
       <span
         className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
-        title="Every permission, including acting as you"
+        title="Every permission, including deleting and sharing outside the organization"
       >
         Full access
       </span>
@@ -105,13 +105,64 @@ interface RowProps {
   onRevoke: () => void;
   /** Absent: the row cannot be renamed. */
   onRename?: (label: string) => void;
-  renaming?: boolean;
+  /** Absent: the row cannot be narrowed (OAuth grants only). */
+  onNarrow?: (bundles: ConsentScope[]) => void;
+  updating?: boolean;
+}
+
+/** Untick bundles to narrow a grant; widening needs the app to ask again. */
+function NarrowForm(p: { held: readonly ConsentScope[]; pending?: boolean; onSave: (b: ConsentScope[]) => void; onCancel: () => void }) {
+  const [kept, setKept] = useState<ReadonlySet<ConsentScope>>(new Set(p.held));
+  const valid = kept.size > 0 && kept.size < p.held.length;
+  return (
+    <fieldset className="mt-2 space-y-1 rounded-md border border-neutral-200 p-3 dark:border-neutral-800">
+      <legend className="px-1 text-xs text-neutral-600 dark:text-neutral-400">
+        Keep these permissions. To add one, reconnect the app.
+      </legend>
+      {p.held.map((b) => (
+        <label key={b} className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={kept.has(b)}
+            onChange={() =>
+              setKept((prev) => {
+                const next = new Set(prev);
+                if (next.has(b)) next.delete(b);
+                else next.add(b);
+                return next;
+              })
+            }
+          />
+          <span>
+            <span className="text-xs text-neutral-900 dark:text-neutral-100">{b}</span>
+            <span className="block text-xs text-neutral-600 dark:text-neutral-400">{CONSENT_SCOPE_DESCRIPTIONS[b]}</span>
+          </span>
+        </label>
+      ))}
+      <div className="flex gap-2 pt-1">
+        <button
+          type="button"
+          disabled={!valid || p.pending}
+          onClick={() => p.onSave(p.held.filter((b) => kept.has(b)))}
+          className={BTN_NEUTRAL}
+        >
+          Save
+        </button>
+        <button type="button" onClick={p.onCancel} className={BTN_NEUTRAL}>
+          Cancel
+        </button>
+      </div>
+    </fieldset>
+  );
 }
 
 function AuthorizationRow(p: RowProps) {
   const [editing, setEditing] = useState(false);
+  const [narrowing, setNarrowing] = useState(false);
   const [draft, setDraft] = useState(p.label);
   const expired = isExpired(p.expiresAt);
+  const held = describeScopes(p.scopes).bundles;
 
   function save() {
     const next = draft.trim();
@@ -151,6 +202,17 @@ function AuthorizationRow(p: RowProps) {
             <div className="font-mono text-xs text-neutral-600 dark:text-neutral-400">{p.detail}</div>
           )}
           <ScopeList scopes={p.scopes} />
+          {narrowing && p.onNarrow && (
+            <NarrowForm
+              held={held}
+              pending={p.updating}
+              onSave={(b) => {
+                p.onNarrow?.(b);
+                setNarrowing(false);
+              }}
+              onCancel={() => setNarrowing(false)}
+            />
+          )}
           <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-xs text-neutral-600 dark:text-neutral-400 sm:grid-cols-3">
             <Stat label="Created" value={formatDateTime(p.createdAt)} />
             <Stat label="Last used" value={formatLastUsed(p.lastUsedAt)} />
@@ -161,7 +223,7 @@ function AuthorizationRow(p: RowProps) {
           {p.onRename &&
             (editing ? (
               <>
-                <button type="button" onClick={save} disabled={p.renaming} className={BTN_NEUTRAL}>
+                <button type="button" onClick={save} disabled={p.updating} className={BTN_NEUTRAL}>
                   Save
                 </button>
                 <button type="button" onClick={() => setEditing(false)} className={BTN_NEUTRAL}>
@@ -180,6 +242,11 @@ function AuthorizationRow(p: RowProps) {
                 Rename
               </button>
             ))}
+          {p.onNarrow && held.length > 1 && !narrowing && (
+            <button type="button" onClick={() => setNarrowing(true)} className={BTN_NEUTRAL}>
+              Limit
+            </button>
+          )}
           <button type="button" disabled={p.revoking} onClick={p.onRevoke} className={BTN_DANGER}>
             {p.revoking ? 'Revoking…' : 'Revoke'}
           </button>
@@ -279,7 +346,7 @@ function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: Create
           <span>
             Full access
             <span className="block text-xs text-neutral-600 dark:text-neutral-400">
-              Every permission, including acting as you and deleting documents.
+              Every permission, including deleting documents and sharing them outside the organization.
             </span>
           </span>
         </label>
@@ -363,7 +430,7 @@ export function TokenSettingsPage() {
   const me = useMe();
   const q = useAuthorizations();
   const revoke = useRevokeAuthorization();
-  const rename = useRenameAuthorization();
+  const update = useUpdateAuthorization();
   const create = useCreateToken();
   const [createdSecret, setCreatedSecret] = useState<CreateTokenResponse | null>(null);
 
@@ -427,7 +494,7 @@ export function TokenSettingsPage() {
       )}
 
       {revoke.error && <div className={errorBox}>Revoke failed — {(revoke.error as Error).message}.</div>}
-      {rename.error && <div className={errorBox}>Rename failed — {(rename.error as Error).message}.</div>}
+      {update.error && <div className={errorBox}>Update failed — {(update.error as Error).message}.</div>}
 
       {q.data && q.data.authorizations.length === 0 && (
         <div className="rounded border border-dashed border-neutral-300 px-4 py-8 text-center text-sm text-neutral-600 dark:border-neutral-700">
@@ -455,8 +522,9 @@ export function TokenSettingsPage() {
               expiresAt={a.expiresAt}
               revoking={revoke.isPending && revoke.variables?.id === a.id}
               onRevoke={() => onRevoke(a)}
-              onRename={(label) => rename.mutate({ kind: a.kind, id: a.id, label })}
-              renaming={rename.isPending}
+              onRename={(label) => update.mutate({ kind: a.kind, id: a.id, label })}
+              onNarrow={a.kind === 'oauth_grant' ? (scopes) => update.mutate({ kind: a.kind, id: a.id, scopes }) : undefined}
+              updating={update.isPending}
             />
           ))}
         </div>

@@ -385,10 +385,10 @@ export interface ApiTokensListResponse {
 
 export interface CreateTokenRequest {
   name: string;
-  /** Personal keys: consent bundles, or 'full' for every scope; absent =
-   *  every scope except `decide`. Service tokens: fine scopes, required. */
-  scopes?: (ApiTokenScope | ConsentScope)[] | 'full';
-  /** ISO time; null or absent = never expires. */
+  /** Required. Consent bundles or fine scopes; personal keys may also send
+   *  'full' for every scope. */
+  scopes: (ApiTokenScope | ConsentScope)[] | 'full';
+  /** ISO time; absent = 90 days from now; null = never expires. */
   expiresAt?: string | null;
 }
 
@@ -412,9 +412,12 @@ export interface AuthorizationsListResponse {
   authorizations: AuthorizationSummary[];
 }
 
-/** PATCH /api/authorizations/:kind/:id */
-export interface RenameAuthorizationRequest {
-  label: string;
+/** PATCH /api/authorizations/:kind/:id (session only). `scopes` narrows an
+ *  OAuth grant: bundles or fine scopes, a non-empty subset of what it holds;
+ *  widening goes through consent again. */
+export interface UpdateAuthorizationRequest {
+  label?: string;
+  scopes?: (ApiTokenScope | ConsentScope)[];
 }
 
 /**

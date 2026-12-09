@@ -12,7 +12,6 @@ import { mockResolver, makeOktaResolver, type UserResolver } from './auth/resolv
 import { OpenIdClientAdapter, makeDisabledOktaAdapter, type OktaAdapter } from './auth/okta.ts';
 import { makeBearerResolver, composeResolvers } from './auth/bearer.ts';
 import { makeOAuthBearerResolver } from './auth/oauth/bearer.ts';
-import { startAccessListener } from './auth/revocation.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 const { storage, description: storageDescription } = storageFromEnv();
@@ -118,7 +117,6 @@ const purgeIntervalMs = process.env.PURGE_INTERVAL_MS
   ? Number(process.env.PURGE_INTERVAL_MS)
   : undefined;
 const stopPurge = startPurgeInterval({ storage, intervalMs: purgeIntervalMs });
-const stopAccessListener = startAccessListener();
 
 const server = serve({ fetch: app.fetch, port }, () => {
   logger.info({ port, storage: storageDescription, authMode }, 'primer api listening');
@@ -126,7 +124,6 @@ const server = serve({ fetch: app.fetch, port }, () => {
 
 const shutdown = async () => {
   await stopPurge();
-  stopAccessListener();
   if ('close' in server) {
     (server as { close: (cb?: () => void) => void }).close(() => process.exit(0));
   } else {
