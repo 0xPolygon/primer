@@ -61,10 +61,8 @@ export function UploadPage() {
       fd.append('file', file);
       fd.append('title', title);
       if (description) fd.append('description', description);
-      // Until /api/me says whether the server runs live documents, a Markdown
-      // upload takes the server's default unless Immutable was picked.
-      if (!markdown || (me.data && !serverRunsLive) || mode === 'immutable') fd.append('mode', 'immutable');
-      else if (serverRunsLive) fd.append('mode', 'live');
+      // Always explicit: the server treats an omitted mode as immutable.
+      fd.append('mode', liveAvailable && mode === 'live' ? 'live' : 'immutable');
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
       if (!res.ok) {
@@ -85,7 +83,8 @@ export function UploadPage() {
   const lowerName = file?.name.toLowerCase() ?? '';
   const markdown = !file || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
   const liveAvailable = serverRunsLive && markdown;
-  const canSubmit = file !== null && title.trim().length > 0 && !submitting;
+  // Wait for /api/me: it says whether this server runs live documents.
+  const canSubmit = file !== null && title.trim().length > 0 && !submitting && !me.isPending;
 
   return (
     <DesktopOnly>

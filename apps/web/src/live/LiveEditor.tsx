@@ -14,6 +14,7 @@ import { CommentsPanel } from './CommentsPanel.tsx';
 import { CommentHighlights } from './commentHighlights.ts';
 import { PrimerThreadStore, type StoreViewer } from './PrimerThreadStore.ts';
 import { LIVE_FRAGMENT, createLiveConnection, fetchLiveInfo, type LiveConnection } from './liveConnection.ts';
+import { useMentionableUsers } from '../queries/users.ts';
 
 export type LiveEditorProps = {
   documentId: string;
@@ -145,6 +146,10 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
     [live, store, highlights],
   );
   editorRef.current = editor;
+  const mentionable = useMentionableUsers().data;
+  useEffect(() => {
+    store.mentionable = mentionable ?? [];
+  }, [store, mentionable]);
   useEffect(() => {
     store.editor = editor;
     // A comment link (#thread-<id>, as notifications send) opens that thread.

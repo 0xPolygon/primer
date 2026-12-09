@@ -1,0 +1,45 @@
+# Optional: live documents (y/hub with Redis). Layer it over the base file:
+#   docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.live.yml up -d --build
+# Needs PRIMER_INTERNAL_SECRET in .env. See docs/self-host.md.
+services:
+  primer:
+    environment:
+      YHUB_URL: http://yhub:4400
+      PRIMER_INTERNAL_SECRET: ${PRIMER_INTERNAL_SECRET:?set PRIMER_INTERNAL_SECRET in .env}
+
+  # y/hub's write path: nothing may be evicted, and the log is persisted.
+  redis:
+    image: redis:7.4
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - primer-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Live documents. Your reverse proxy routes /hub/ here (see docs/self-host.md).
+  yhub:
+    build: ./packages/yhub-auth
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${YHUB_PORT:-4400}:4400"
+    environment:
+      REDIS: redis://redis:6379
+      # The password goes in on its own (postgres.js reads PGPASSWORD), as for
+      # the primer service, so any character is safe.
+      POSTGRES: postgres://primer@postgres:5432/yhub
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PRIMER_INTERNAL_URL: http://primer:3000
+      PRIMER_INTERNAL_SECRET: ${PRIMER_INTERNAL_SECRET}
+    stop_grace_period: 30s
+
+volumes:
+  primer-redis:

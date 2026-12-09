@@ -49,7 +49,8 @@ services:
     environment:
       REDIS: redis://redis:6379
       REDIS_PREFIX: yhub
-      POSTGRES: postgres://primer:${POSTGRES_PASSWORD:-primer_local_dev}@postgres:5432/yhub
+      POSTGRES: postgres://primer@postgres:5432/yhub
+      PGPASSWORD: ${POSTGRES_PASSWORD:-primer_local_dev}
       # Where y/hub asks Primer for permissions: the API on the host in dev.
       PRIMER_INTERNAL_URL: ${PRIMER_INTERNAL_URL:-http://host.docker.internal:3000}
       PRIMER_INTERNAL_SECRET: ${PRIMER_INTERNAL_SECRET:-primer_local_internal_secret}

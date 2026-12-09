@@ -10,6 +10,7 @@ import { addCollaborator, listCollaborators, lookupUserByEmail } from '../routes
 import { resolveThread } from '../routes/threads.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
 import { publishDocument } from '../lib/publish.ts';
+import { hubConfigured } from '../live/hub-client.ts';
 import { LIVE_TOOL_CONFIGS, LIVE_TOOL_HANDLERS, LIVE_TOOL_NAMES, LIVE_TOOL_SCOPES, liveToolsEnabled } from './liveTools.ts';
 import { logger } from '../logger.ts';
 import { isCollaboratorRole } from '@polygonlabs/primer-api-types';
@@ -543,7 +544,9 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         content: new TextEncoder().encode(content),
         filename: `content.${FORMAT_EXTENSION[format]}`,
         format,
-        mode: args.mode,
+        // Hosted agents have the live tools, so their Markdown is live unless
+        // they ask otherwise (an omitted mode elsewhere means immutable).
+        mode: args.mode ?? (format === 'markdown' && hubConfigured() ? 'live' : undefined),
       });
       if (!result.ok) return refusalErr(result.refusal);
       return ok({

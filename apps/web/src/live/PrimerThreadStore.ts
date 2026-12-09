@@ -5,10 +5,12 @@ import { ThreadStore, ThreadStoreAuth, type CommentData, type ThreadData } from 
 import type {
   CommentDTO,
   LiveRangeAnchor,
+  MentionableUser,
   ThreadDTO,
   ThreadsListResponse,
 } from '@polygonlabs/primer-api-types';
 import { api } from '../lib/fetch.ts';
+import { bodyToText, mentionsIn, textToBody } from './commentBody.ts';
 
 /** The viewer as the store needs it: who they are and what they may do. */
 export type StoreViewer = { id: string; isOwner: boolean; canComment: boolean };
@@ -31,6 +33,8 @@ export class PrimerThreadStore extends ThreadStore {
   private subscribers = new Set<(threads: Map<string, ThreadData>) => void>();
   /** Set once the editor exists: thread creation reads its selection. */
   editor: BlockNoteEditor<any, any, any> | null = null;
+  /** The people who can be mentioned: an `@<displayName>` in a comment notifies them. */
+  mentionable: ReadonlyArray<MentionableUser> = [];
 
   constructor(
     private readonly versionId: string,
@@ -101,7 +105,7 @@ export class PrimerThreadStore extends ThreadStore {
     };
     const res = await this.fetcher(
       `/api/versions/${this.versionId}/threads`,
-      json('POST', { anchor, body: bodyToText(options.initialComment.body) }),
+      json('POST', { anchor, ...this.commentBody(options.initialComment.body) }),
     );
     if (!res.ok) throw new Error(await refusalOf(res));
     const dto = (await res.json()) as ThreadDTO;
@@ -113,13 +117,13 @@ export class PrimerThreadStore extends ThreadStore {
   };
 
   addComment = async (options: { comment: { body: unknown }; threadId: string }): Promise<CommentData> => {
-    const res = await this.mutate(`/api/threads/${options.threadId}/comments`, json('POST', { body: bodyToText(options.comment.body) }));
+    const res = await this.mutate(`/api/threads/${options.threadId}/comments`, json('POST', this.commentBody(options.comment.body)));
     const out = (await res.json()) as { comment: CommentDTO };
     return toCommentData(out.comment);
   };
 
   updateComment = async (options: { comment: { body: unknown }; commentId: string }): Promise<void> => {
-    await this.mutate(`/api/comments/${options.commentId}`, json('PATCH', { body: bodyToText(options.comment.body) }));
+    await this.mutate(`/api/comments/${options.commentId}`, json('PATCH', this.commentBody(options.comment.body)));
   };
 
   deleteComment = async (options: { commentId: string }): Promise<void> => {
@@ -158,6 +162,12 @@ export class PrimerThreadStore extends ThreadStore {
     this.subscribers.add(cb);
     return () => this.subscribers.delete(cb);
   };
+
+  /** A comment write: its text and the people it mentions. */
+  private commentBody(body: unknown): { body: string; mentions: string[] } {
+    const text = bodyToText(body);
+    return { body: text, mentions: mentionsIn(text, this.mentionable) };
+  }
 
   private async mutate(path: string, init: RequestInit): Promise<Response> {
     const res = await this.fetcher(path, init);
@@ -203,25 +213,6 @@ function toCommentData(c: CommentDTO): CommentData {
   return c.deletedAt
     ? { ...base, deletedAt: new Date(c.deletedAt), body: undefined }
     : { ...base, body: textToBody(c.body) };
-}
-
-/** Primer stores comment text; BlockNote's comment editor holds blocks. */
-export function bodyToText(body: unknown): string {
-  const blocks = Array.isArray(body) ? (body as { content?: unknown }[]) : [];
-  return blocks
-    .map((block) =>
-      typeof block.content === 'string'
-        ? block.content
-        : Array.isArray(block.content)
-          ? (block.content as { type?: string; text?: string }[]).map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('')
-          : '',
-    )
-    .join('\n')
-    .trim();
-}
-
-export function textToBody(text: string): { type: 'paragraph'; content: string }[] {
-  return text.split('\n').map((line) => ({ type: 'paragraph', content: line }));
 }
 
 function json(method: string, body: unknown): RequestInit {

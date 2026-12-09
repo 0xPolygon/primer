@@ -9,7 +9,8 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer-api-types';
-import { CSRF_HEADERS } from '../test/harness.ts';
+import { CSRF_HEADERS, sessionUser } from '../test/harness.ts';
+import { buildMcpToolHandlers } from '../mcp/tools.ts';
 
 // y/hub is configured; a new live document's content is seeded into its room.
 const seeded = vi.hoisted(() => [] as { documentId: string; creatorId: string; markdown: string }[]);
@@ -44,9 +45,34 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
 describe('documents.mode', () => {
   beforeEach(() => void (seeded.length = 0));
 
-  it('creating a document defaults to live, seeded with its content as its creator', async () => {
+  it('an upload that omits mode is immutable, as before live documents', async () => {
     await withApp(async (app) => {
       const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });
+      expect(res.status).toBe(200);
+      const { documentId } = (await res.json()) as UploadResponse;
+      expect(seeded).toEqual([]);
+      const detail = await app.request(`/api/documents/${documentId}`);
+      expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
+    });
+  });
+
+  it('hosted MCP creates Markdown live when it omits mode', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'primer-mode-mcp-'));
+    try {
+      const handlers = buildMcpToolHandlers({ storage: new FilesystemStorage(root), notifier: new NoopNotifier(), apiBaseUrl: 'https://primer.example.com' });
+      const user = sessionUser({ id: 'mock-user-1', email: 'mock-user-1@x.test', displayName: 'mock-user-1' });
+      const created = await handlers.primer_create_document({ title: 'Agent doc', content: '# hi', format: 'markdown' }, user);
+      const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
+      const [row] = await db.select({ mode: documents.mode }).from(documents).where(eq(documents.id, documentId));
+      expect(row.mode).toBe('live');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('creating a live document seeds it with its content as its creator', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('live') });
       expect(res.status).toBe(200);
       const { documentId } = (await res.json()) as UploadResponse;
       expect(seeded).toEqual([{ documentId, creatorId: 'mock-user-1', markdown: '# Hello\n\nbody' }]);
