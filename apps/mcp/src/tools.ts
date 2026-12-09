@@ -147,12 +147,20 @@ const STATUS_WAIT_MS = 90_000;
 
 export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
   let pending: { login: Login; result: Promise<LoginOutcome> } | null = null;
+  // Bumped by every login and logout: a login still starting when a newer
+  // one or a logout begins is dropped.
+  let generation = 0;
   return {
     primer_login: async () => {
       try {
+        const gen = ++generation;
         pending?.login.cancel();
         pending = null;
         const login = await startLogin({ baseUrl: deps.baseUrl });
+        if (gen !== generation) {
+          login.cancel();
+          return err('bad_request', 'This login was replaced by a newer login or a logout.');
+        }
         // Saved when the browser comes back, whether or not anyone is asking,
         // unless a logout or a newer login replaced this one meanwhile.
         const current: { login: Login; result: Promise<LoginOutcome> } = {
@@ -195,6 +203,7 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
 
     primer_logout: async () => {
       try {
+        generation++;
         pending?.login.cancel();
         pending = null;
         const entry = await deps.store.loadToken(deps.baseUrl);

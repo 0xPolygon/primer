@@ -92,10 +92,11 @@ const URL_ = 'https://primer.example/oauth/authorize?client_id=primer-mcp&state=
 const TOKENS = { token: 'primer_at_secret', prefix: 'primer_at_AA', refreshToken: 'primer_rt_secret', accessExpiresAt: '2027-01-01T00:00:00.000Z', clientId: 'primer-mcp' };
 
 /** A started login whose outcome the test settles. */
-function fakeLogin() {
+function fakeLogin(opts: { exchanging?: boolean } = {}) {
   let settle!: (o: login.LoginOutcome) => void;
   const outcome = new Promise<login.LoginOutcome>((r) => (settle = r));
-  const cancel = vi.fn(() => settle({ status: 'expired' }));
+  // Once the code exchange has started, cancelling no longer settles.
+  const cancel = vi.fn(() => (opts.exchanging ? undefined : settle({ status: 'expired' })));
   vi.spyOn(login, 'startLogin').mockResolvedValue({ url: URL_, outcome, cancel });
   vi.spyOn(login, 'openBrowser').mockImplementation(() => {});
   return { settle, cancel };
@@ -169,8 +170,8 @@ describe('primer_login_status', () => {
     }
   });
 
-  it('a logout during sign-in keeps the late tokens out of the store', async () => {
-    const { settle } = fakeLogin();
+  it('a logout during the code exchange keeps the late tokens out of the store', async () => {
+    const { settle } = fakeLogin({ exchanging: true });
     const { deps, store } = buildDeps();
     const handlers = buildToolHandlers(deps);
     await handlers.primer_login({});
@@ -179,6 +180,22 @@ describe('primer_login_status', () => {
     settle({ status: 'approved', tokens: TOKENS });
     await new Promise((r) => setTimeout(r, 10));
     expect(store.saveToken).not.toHaveBeenCalled();
+  });
+
+  it('a logout while a login is still starting drops that login', async () => {
+    let finishStart!: () => void;
+    const cancel = vi.fn();
+    vi.spyOn(login, 'startLogin').mockImplementation(
+      () => new Promise((r) => (finishStart = () => r({ url: URL_, outcome: new Promise(() => {}), cancel }))),
+    );
+    vi.spyOn(login, 'openBrowser').mockImplementation(() => {});
+    const handlers = buildToolHandlers(buildDeps().deps);
+    const started = handlers.primer_login({});
+    await handlers.primer_logout({});
+    finishStart();
+    expect(parseErrorPayload(await started).code).toBe('bad_request');
+    expect(cancel).toHaveBeenCalled();
+    expect(login.openBrowser).not.toHaveBeenCalled();
   });
 
   it('a failed exchange is an error', async () => {
