@@ -188,6 +188,8 @@ describe('upgrading a database that already holds credentials', () => {
     expect(scopesOf(ids.reader)).toEqual(sorted(READER));
     const [{ n: unscoped }] = await scratch`SELECT count(*) AS n FROM api_tokens WHERE scopes IS NULL`;
     expect(Number(unscoped)).toBe(0);
+    const [cli] = await scratch`SELECT redirect_uris FROM oauth_clients WHERE client_id = 'primer-mcp'`;
+    expect(cli.redirect_uris).toEqual(['http://127.0.0.1/callback']);
 
     const [grant] = await scratch`SELECT scopes, label, resource_path FROM oauth_consents WHERE id = ${ids.consent}`;
     expect(sorted(grant.scopes)).toEqual(sorted(DEFAULT_BUNDLE));

@@ -16,7 +16,7 @@ import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
 /**
  * Credential-management routes refuse bearer auth: a token — even an admin's
  * own personal token, or a service account's token — can't mint a sibling
- * credential, approve a device login, or manage service accounts.
+ * credential or manage service accounts.
  */
 
 const SERVICE_ACCOUNT_ID = 'service-claude';
@@ -91,8 +91,6 @@ describe('session-only routes', () => {
         ['POST', '/api/service-accounts', { name: 'Sibling' }],
         ['POST', `/api/service-accounts/${SERVICE_ACCOUNT_ID}/tokens`, { name: 'sibling', scopes: ['documents:read'] }],
         ['DELETE', `/api/service-accounts/${SERVICE_ACCOUNT_ID}/tokens/${summary.id}`],
-        ['POST', '/api/device/approve', { userCode: 'ABCD-EFGH' }],
-        ['POST', '/api/device/deny', { userCode: 'ABCD-EFGH' }],
         ['GET', '/api/admin/stats'],
       ];
       for (const [method, path, body] of routes) {
@@ -110,33 +108,6 @@ describe('session-only routes', () => {
       expect(rows.map((r) => r.revokedAt)).toEqual([null]);
       const accounts = await db.select().from(users).where(eq(users.isServiceAccount, true));
       expect(accounts.map((a) => a.id)).toEqual([SERVICE_ACCOUNT_ID]);
-    });
-  });
-
-  it('a bearer cannot approve a device login started by someone else', async () => {
-    await withApp(async (app) => {
-      const { token } = await mint(app, 'service');
-      const start = await app.request('/api/device/authorize', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-      });
-      const { deviceCode, userCode } = (await start.json()) as { deviceCode: string; userCode: string };
-
-      const approve = await app.request('/api/device/approve', {
-        method: 'POST',
-        headers: bearerJson(token),
-        body: JSON.stringify({ userCode }),
-      });
-      expect(approve.status).toBe(403);
-
-      const poll = await app.request('/api/device/token', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ deviceCode }),
-      });
-      expect(poll.status).toBe(400);
-      expect(((await poll.json()) as { error: string }).error).toBe('authorization_pending');
     });
   });
 

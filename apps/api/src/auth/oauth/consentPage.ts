@@ -31,7 +31,6 @@ body{font-family:system-ui;max-width:38rem;margin:2rem auto;line-height:1.5;padd
 h1{font-size:1.5rem;line-height:1.3}
 .note{background:#f4f4f5;padding:.5rem .75rem;border-radius:.25rem;font-size:.9em;color:#27272a}
 .warn{background:#fef3c7;padding:.5rem .75rem;border-radius:.25rem;color:#78350f}
-button:disabled{opacity:.5;cursor:not-allowed}
 label{display:block;margin:.35rem 0}button{padding:.5rem 1rem;margin-right:.5rem;font:inherit;border-radius:.375rem}
 button.primary{background:#18181b;color:#fff;border:1px solid #18181b}
 input[type=text]{width:100%;padding:.4rem;box-sizing:border-box;font:inherit}
@@ -81,7 +80,6 @@ export interface ConsentRequestRow {
   state: string | null;
   requested: string[];
   resourcePath: string;
-  deviceAuthorizationId: string | null;
 }
 
 /** Stores a pending consent bound to this session, offering every bundle;
@@ -91,46 +89,36 @@ export async function createConsentRequest(input: {
   userId: string;
   clientId: string;
   resourcePath: ResourcePath;
-  redirectUri?: string;
-  codeChallenge?: string;
-  state?: string;
-  deviceAuthorizationId?: string;
-  expiresAt?: Date;
+  redirectUri: string;
+  codeChallenge: string;
+  state: string;
 }): Promise<string> {
   const csrf = randomBytes(32).toString('base64url');
-  const ttl = new Date(Date.now() + REQUEST_TTL_MS);
-  const expiresAt = input.expiresAt && input.expiresAt < ttl ? input.expiresAt : ttl;
+  const expiresAt = new Date(Date.now() + REQUEST_TTL_MS);
   await db.execute(sql`
     INSERT INTO oauth_consent_requests
       (id, csrf_hash, session_id, user_id, client_id, redirect_uri, code_challenge, state,
-       requested, resource_path, device_authorization_id, expires_at)
+       requested, resource_path, expires_at)
     VALUES (${uuidv7()}, ${hashHex(csrf)}, ${input.sid}, ${input.userId}, ${input.clientId},
-            ${input.redirectUri ?? null}, ${input.codeChallenge ?? null}, ${input.state ?? null},
+            ${input.redirectUri}, ${input.codeChallenge}, ${input.state},
             ${sql.raw(`ARRAY[${CONSENT_SCOPES.map((b) => `'${b}'`).join(',')}]::text[]`)},
-            ${input.resourcePath}, ${input.deviceAuthorizationId ?? null}, ${expiresAt.toISOString()})
+            ${input.resourcePath}, ${expiresAt.toISOString()})
   `);
   return csrf;
 }
 
 /**
- * Consumes a pending consent: single use, same session, unexpired, and of
- * the given kind (auth-code or device). A replayed, cross-session or forged
- * form gets null and consumes nothing.
+ * Consumes a pending consent: single use, same session, unexpired. A
+ * replayed, cross-session or forged form gets null and consumes nothing.
  */
-export async function consumeConsentRequest(
-  csrf: string,
-  sid: string,
-  kind: 'code' | 'device',
-): Promise<ConsentRequestRow | null> {
+export async function consumeConsentRequest(csrf: string, sid: string): Promise<ConsentRequestRow | null> {
   if (!csrf) return null;
   const rows = (await db.execute(sql`
     UPDATE oauth_consent_requests SET consumed_at = now()
     WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}
       AND consumed_at IS NULL AND expires_at > now()
-      AND device_authorization_id IS ${kind === 'device' ? sql`NOT NULL` : sql`NULL`}
     RETURNING id, user_id AS "userId", client_id AS "clientId", redirect_uri AS "redirectUri",
-              code_challenge AS "codeChallenge", state, requested, resource_path AS "resourcePath",
-              device_authorization_id AS "deviceAuthorizationId"
+              code_challenge AS "codeChallenge", state, requested, resource_path AS "resourcePath"
   `)) as unknown as ConsentRequestRow[];
   return rows[0] ?? null;
 }
@@ -156,27 +144,24 @@ export function approvedLabel(form: URLSearchParams, clientName: string): string
 
 const TICKED_BY_DEFAULT: readonly ConsentScope[] = DEFAULT_CONSENT;
 
-/** The consent page for both the auth-code and the device flow. It offers
- *  every bundle, whatever the client asked for: read, write and share ticked,
- *  share_external and delete not, plus a Full access switch. */
+/** The consent page. It offers every bundle, whatever the client asked
+ *  for: read, write and share ticked, share_external and delete not, plus a
+ *  Full access switch. Anyone can register a client under any name, so the
+ *  name is marked unverified unless it is a known client, and the callback
+ *  host, where the access goes, is shown first. */
 export function renderConsent(
   c: Context,
   opts: {
-    action: string;
     clientName: string;
+    verified: boolean;
+    redirectUri: string;
     account: { email: string; displayName: string };
     csrf: string;
-    /** Device flow: the client and its label are self-asserted by the device. */
-    unverifiedLabel: boolean;
-    clientLabel?: string | null;
-    userCode?: string;
-    /** Device flow: where the sign-in was started. Asking for it turns on the
-     *  "I started this sign-in myself" confirmation. */
-    requesterIp?: string;
   },
 ) {
   const name = sanitizeLabel(opts.clientName);
-  const clientLabel = opts.clientLabel ? sanitizeLabel(opts.clientLabel) : '';
+  const host = new URL(opts.redirectUri).host;
+  const loopback = /^(127\.0\.0\.1|\[::1\]|localhost)(:|$)/.test(host);
   const boxes = CONSENT_SCOPES
     .map(
       (b) =>
@@ -184,32 +169,27 @@ export function renderConsent(
     )
     .join('\n');
   const full = `<label><input type="checkbox" name="full_access" value="on"> <strong>Full access</strong>: everything above</label>`;
-  const device = opts.unverifiedLabel
-    ? `<p class="note">The device supplies the app name${clientLabel ? ` and its own label, &ldquo;${esc(clientLabel)}&rdquo;` : ''}; Primer has not verified them.${
-        opts.userCode ? ` Check that your device shows the code <strong>${esc(opts.userCode)}</strong>.` : ''
-      }</p>${opts.requesterIp ? `\n<p>Sign-in started from IP address <strong>${esc(opts.requesterIp)}</strong>.</p>` : ''}`
-    : '';
-  // Allow stays disabled until the person confirms; the server checks it too.
-  const confirm = opts.requesterIp !== undefined;
-  const started = confirm
-    ? `<label class="warn"><input type="checkbox" name="started_here" value="on" onchange="document.getElementById('allow').disabled=!this.checked"> I started this sign-in myself, on my own device</label>`
-    : '';
+  const who = opts.verified
+    ? `<strong>${esc(name)}</strong>`
+    : `An app calling itself &ldquo;${esc(name)}&rdquo; <span class="warn">unverified</span>`;
+  const where = loopback
+    ? `an app on this computer (<code>${esc(host)}</code>)`
+    : `<code>${esc(host)}</code>`;
   return htmlPage(
     c,
     'Authorize access to Primer',
-    `<h1>An app calling itself &ldquo;${esc(name)}&rdquo; wants access to your Primer documents.</h1>
+    `<h1>${who} wants access to your Primer documents.</h1>
+<p class="warn">Approving sends this access to <strong>${where}</strong>.${opts.verified ? '' : ' Primer has not checked who runs it.'}</p>
 <p>Signed in as <strong>${esc(opts.account.displayName)}</strong> (${esc(opts.account.email)}).</p>
-${device}
-<p class="note">If you weren&rsquo;t expecting this prompt, click <strong>Deny</strong>.</p>
-<form method="POST" action="${esc(opts.action)}">
+<p class="note">If you weren&rsquo;t expecting this prompt, or don&rsquo;t recognise that address, click <strong>Deny</strong>.</p>
+<form method="POST" action="/oauth/consent">
 <input type="hidden" name="csrf" value="${esc(opts.csrf)}">
 <fieldset><legend>Allow it to</legend>
 ${boxes}
 ${full}
 </fieldset>
 <label>Name this access <input type="text" name="label" maxlength="64" value="${esc(name)}"></label>
-${started}
-<button class="primary" id="allow" type="submit" name="decision" value="allow"${confirm ? ' disabled' : ''}>Allow</button>
+<button class="primary" type="submit" name="decision" value="allow">Allow</button>
 <button type="submit" name="decision" value="deny">Deny</button>
 </form>`,
   );

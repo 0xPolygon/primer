@@ -182,6 +182,44 @@ describe('OAuth end to end', () => {
     });
   });
 
+  it('stdio MCP server: fixed client, loopback callback on any port, consent every time', async () => {
+    const { sid } = await seedSession();
+    // Migration 0015 seeds it; other tests may have cleared the table.
+    await db.execute(sql`
+      INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types)
+      VALUES (gen_random_uuid(), 'primer-mcp', 'Primer MCP', '["http://127.0.0.1/callback"]', '["authorization_code","refresh_token"]')
+      ON CONFLICT (client_id) DO NOTHING`);
+    await withApp(async (app) => {
+      const redirect = 'http://127.0.0.1:49321/callback';
+      for (let i = 0; i < 2; i++) {
+        const verifier = randomBytes(32).toString('base64url');
+        const params = new URLSearchParams({
+          client_id: 'primer-mcp',
+          redirect_uri: redirect,
+          response_type: 'code',
+          code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+          code_challenge_method: 'S256',
+          state: 's',
+          scope: 'read write share',
+          resource: `${ISSUER}/mcp`,
+        });
+        const page = await app.request(`/oauth/authorize?${params}`, { headers: { cookie: `primer_sid=${sid}` } });
+        expect(page.status).toBe(200); // never skipped, even with a grant
+        const res = await consent(app, page, sid, '/oauth/consent', [['decision', 'allow'], ['scope', 'read']]);
+        const loc = new URL(res.headers.get('location')!);
+        expect(loc.origin + loc.pathname).toBe(redirect);
+        const issued = await token(app, {
+          grant_type: 'authorization_code',
+          code: loc.searchParams.get('code')!,
+          code_verifier: verifier,
+          redirect_uri: redirect,
+          client_id: 'primer-mcp',
+        });
+        expect(issued.status).toBe(200);
+      }
+    });
+  });
+
   it('resource outside Primer is refused', async () => {
     const { sid } = await seedSession();
     await withApp(async (app) => {
@@ -197,8 +235,8 @@ describe('OAuth end to end', () => {
         resource: 'https://evil.test',
       });
       const res = await app.request(`/oauth/authorize?${params}`, { headers: { cookie: `primer_sid=${sid}` } });
-      expect(res.status).toBe(302);
-      expect(new URL(res.headers.get('location')!).searchParams.get('error')).toBe('invalid_target');
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain('invalid_target');
     });
   });
 

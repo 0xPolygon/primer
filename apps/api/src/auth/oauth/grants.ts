@@ -138,8 +138,8 @@ export async function renameGrant(userId: string, id: string, label: string): Pr
 }
 
 /**
- * Deletes the grant inside `tx`, which cascades to its codes, tokens and
- * device rows. `userId` null = no owner check (internal callers). The caller
+ * Deletes the grant inside `tx`, which cascades to its codes and tokens.
+ * `userId` null = no owner check (internal callers). The caller
  * rechecks open connections after commit.
  */
 export async function deleteGrant(tx: Pick<typeof db, 'execute'>, userId: string | null, id: string): Promise<boolean> {

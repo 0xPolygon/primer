@@ -8,16 +8,11 @@ export const PUBLIC_PATHS = new Set([
   '/api/ready',
   '/auth/login',
   '/auth/callback',
-  '/api/device/authorize',
-  '/api/device/token',
   '/oauth/register',
   '/oauth/authorize',
   '/oauth/consent',
   '/oauth/token',
   '/oauth/revoke',
-  '/oauth/device_authorization',
-  '/oauth/device/code',
-  '/oauth/device/consent',
 ]);
 
 function isApiPath(path: string): boolean {
