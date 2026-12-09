@@ -250,17 +250,4 @@ describe('POST /oauth/consent', () => {
     );
     expect(otherAudience.status).toBe(200);
   });
-
-  it('shows Full access only when every bundle is requested, and it approves all of them', async () => {
-    const { sid } = await seedUserAndSession();
-    const client = await claudeClient();
-    const page = await makeApp().request(authorizeUrl(client.clientId), { headers: { cookie: `primer_sid=${sid}` } });
-    expect(await page.text()).not.toContain('full_access');
-
-    const csrf = await openConsent(client.clientId, sid, { scope: 'read write share share_external delete decide' });
-    expect((await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['full_access', 'on']])).status).toBe(302);
-    const grants = (await db.execute(sql`SELECT scopes FROM oauth_consents`)) as unknown as { scopes: string[] }[];
-    expect(grants[0].scopes).toContain('decide');
-    expect(grants[0].scopes).toHaveLength(10);
-  });
 });

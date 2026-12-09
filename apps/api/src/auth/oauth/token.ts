@@ -7,7 +7,7 @@ import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { describeScopes } from '@polygonlabs/primer-api-types';
 import { normalizeStoredScopes } from '../scopes.ts';
 import { getClient } from './clients.ts';
-import { getGrant, grantForLegacy, revokeGrant, type GrantRow } from './grants.ts';
+import { getGrant, revokeGrant, type GrantRow } from './grants.ts';
 import { resourcePath } from './resource.ts';
 import { generateAccessToken, generateRefreshToken, hashHex, verifyPkceS256 } from './tokens.ts';
 
@@ -36,8 +36,7 @@ export async function lockGrant(
   if (!ids[0]) return null;
   const locked = (await tx.execute(sql`SELECT id FROM oauth_consents WHERE id = ${ids[0].id} FOR UPDATE`)) as unknown as unknown[];
   if (locked.length === 0) return null;
-  // Read through the tx: the row is locked, so this is current.
-  return row.grantId ? getGrant(row.grantId) : grantForLegacy(row.userId, row.clientId);
+  return getGrant(ids[0].id, tx);
 }
 
 /** What a token may do: what it was approved for, within the grant's ceiling. */
