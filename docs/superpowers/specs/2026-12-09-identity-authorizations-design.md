@@ -72,8 +72,8 @@ A stored scope list that is empty or contains nothing recognised is refused, nev
   Admin service tokens (D11) keep today's default: no expiry unless one is given.
 
 ### D6. Lifetimes
-Once someone has signed in or approved a grant, their access stays for as long as they use it. Nothing has a fixed
-lifetime, and there is no interim cap:
+Once someone has signed in or approved a grant, their access stays for as long as they use it. Sessions and grants
+have no fixed lifetime, and there is no interim cap:
 - Browser sessions slide, as today: 14 days, extended while in use. When the server extends a session it sends the
   cookie again with a fresh `Max-Age`, so the browser keeps it as long as the server does.
 - OAuth grants, including those approved through the device grant (D13), have no fixed end. Refresh tokens rotate on
