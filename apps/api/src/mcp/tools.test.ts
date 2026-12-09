@@ -11,7 +11,8 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { documents, documentCollaborators, users, versions, threads, comments } from '../db/schema.ts';
 import { buildMcpToolHandlers, toolsForScopes, TOOL_NAMES, type ToolDeps } from './tools.ts';
 import type { Notifier, NotifyCollaboratorAddedArgs } from '../notifications/notifier.ts';
-import { keyProvenance } from '../lib/provenance.ts';
+import { keyProvenance, sessionProvenance } from '../lib/provenance.ts';
+import { setDocumentStatus } from '../lib/events.ts';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -127,6 +128,24 @@ describe('primer_create_document → primer_get_document (URL mode)', () => {
       );
       const fetchedBody = JSON.parse(fetched.content[0].text);
       expect(fetchedBody.document.title).toBe('Hello');
+    });
+  });
+});
+
+describe('primer_create_document — input contract', () => {
+  it('accepts a description over the REST upload limit, as it always has', async () => {
+    await seedUser('tools-owner');
+    await withDeps(async (deps) => {
+      const user = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
+      const description = 'd'.repeat(2001);
+      const created = await buildMcpToolHandlers(deps).primer_create_document(
+        { title: 'Long summary', description, content: '# hi', format: 'markdown' },
+        user,
+      );
+      expect(created.isError).toBeFalsy();
+      const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
+      const [row] = await db.select({ description: documents.description }).from(documents).where(eq(documents.id, documentId));
+      expect(row.description).toBe(description);
     });
   });
 });
@@ -1016,6 +1035,23 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
 
       const list = await handlers.primer_get_events({ documentId: docId }, asUserArg('tools-ev-owner2'));
       expect((JSON.parse(list.content[0].text) as { events: unknown[] }).events).toHaveLength(0);
+    });
+  });
+
+  it('returns lifecycle rows only when asked with include: "lifecycle"', async () => {
+    await seedUser('tools-ev-owner4');
+    const { docId } = await seedDocOwnedBy('tools-ev-owner4');
+    await setDocumentStatus(docId, { id: 'tools-ev-owner4', via: sessionProvenance('tools-ev-owner4') }, 'working');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const plain = await handlers.primer_get_events({ documentId: docId }, asUserArg('tools-ev-owner4'));
+      expect((JSON.parse(plain.content[0].text) as { events: unknown[] }).events).toHaveLength(0);
+      const withLifecycle = await handlers.primer_get_events(
+        { documentId: docId, include: 'lifecycle' },
+        asUserArg('tools-ev-owner4'),
+      );
+      const rows = (JSON.parse(withLifecycle.content[0].text) as { events: { audience: string; type: string }[] }).events;
+      expect(rows.map((r) => [r.audience, r.type])).toEqual([['readers', 'status']]);
     });
   });
 

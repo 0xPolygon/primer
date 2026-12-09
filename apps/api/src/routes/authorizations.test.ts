@@ -180,7 +180,7 @@ describe('provenance snapshot', () => {
       });
       expect(renamed.status).toBe(200);
 
-      const events = ((await (await app.request(`/api/documents/${documentId}/events`, { headers: asUser(owner) })).json()) as {
+      const events = ((await (await app.request(`/api/documents/${documentId}/events?include=lifecycle`, { headers: asUser(owner) })).json()) as {
         events: EventRowDTO[];
       }).events;
       // The padd event and the comment's lifecycle event, both written through the grant.

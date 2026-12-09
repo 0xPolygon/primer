@@ -680,10 +680,12 @@ describe('primer_get_comments', () => {
 
     expect(client.getVersionThreads).toHaveBeenCalledWith('v1');
     expect(result.isError).toBeFalsy();
-    const out = JSON.parse((result.content[0] as { type: 'text'; text: string }).text);
-    expect(out.markdown).toContain('> snippet');
-    expect(out.markdown).toContain('**Alice** — Note');
-    expect(out.comments).toEqual([
+    // Markdown in content[0].text, as before; records in structuredContent.
+    const text = (result.content[0] as { type: 'text'; text: string }).text;
+    expect(text).toContain('> snippet');
+    expect(text).toContain('**Alice** — Note');
+    expect(result.structuredContent?.threadCount).toBe(1);
+    expect(result.structuredContent?.comments).toEqual([
       {
         thread_id: 't1',
         comment_id: 'c1',
@@ -778,6 +780,7 @@ describe('primer_get_events', () => {
       type: 'export',
       since: 2,
       limit: 10,
+      include: 'lifecycle',
     });
     expect(res.isError).toBeFalsy();
     expect(JSON.parse(res.content[0].text)).toEqual(page);
@@ -786,6 +789,7 @@ describe('primer_get_events', () => {
       namespace: 'padd/*',
       type: 'export',
       versionId: undefined,
+      include: 'lifecycle',
       pageToken: undefined,
       limit: 10,
     });

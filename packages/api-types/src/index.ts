@@ -696,7 +696,9 @@ export interface UserLookupResponse {
 // Primer writes these itself, in the same transaction as the change they
 // describe. Rows carry namespace `primer`, audience `readers`, and one of the
 // types below; the full event name is `primer.<type>` (for example
-// `primer.comment.created`). Clients can never write the `primer` namespace.
+// `primer.comment.created`). The `readers` audience marks them: clients can
+// never write it (they may write the `primer` namespace). Per-document reads
+// return them only with `include=lifecycle`.
 // Payloads hold ids only — fetch the comment, thread or version for content.
 
 export const PRIMER_EVENT_NAMESPACE = 'primer';

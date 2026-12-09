@@ -7,12 +7,14 @@ import type {
   VersionsListResponse,
 } from '@polygonlabs/primer-api-types';
 import { api } from '../lib/fetch.ts';
-import { becameVisible } from '../lib/visibility.ts';
+import { becameVisible, VERSIONS_POLL_INTERVAL_MS } from '../lib/visibility.ts';
 
 /**
  * The document's version list (and therefore the version switcher). The
  * document page refreshes it when a `primer.version.published` event
- * arrives on the document's event stream (routes/document.tsx); the
+ * arrives on the document's event stream (routes/document.tsx). It also
+ * polls every VERSIONS_POLL_INTERVAL_MS while the tab is visible (the
+ * comparison page holds no stream, and note edits emit no event); the
  * listener below catches up the moment the tab becomes visible again. This
  * fetch never changes which version is being VIEWED; the page latches that
  * per navigation (lib/viewedVersion.ts).
@@ -47,6 +49,8 @@ export function useVersionsQuery(docId: string) {
     },
     enabled: docId.length > 0,
     staleTime: 30_000,
+    refetchInterval: VERSIONS_POLL_INTERVAL_MS,
+    refetchIntervalInBackground: false,
   });
 }
 

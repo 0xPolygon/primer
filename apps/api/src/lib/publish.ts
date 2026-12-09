@@ -21,7 +21,7 @@ import { documents, versions } from '../db/schema.ts';
 import type { Storage } from '../storage/types.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml, textToHtml } from '../upload/markdown.ts';
-import { MAX_BYTES, MAX_DESCRIPTION, MAX_TITLE } from '../upload/validate.ts';
+import { MAX_BYTES, MAX_TITLE } from '../upload/validate.ts';
 import { transactionWithEvents } from './events.ts';
 import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissions.ts';
 import { carryOpenThreads, loadCarryOrigins } from './threadCarry.ts';
@@ -98,10 +98,8 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     if (title.length === 0 || title.length > MAX_TITLE) {
       return refuse(400, 'bad_request', `Title must be 1–${MAX_TITLE} characters.`, 'Pass a non-empty title.', 'missing_title');
     }
+    // The REST upload caps the description (upload/validate.ts); MCP never has.
     description = input.description?.trim() || null;
-    if (description !== null && description.length > MAX_DESCRIPTION) {
-      return refuse(400, 'bad_request', `Description must be ${MAX_DESCRIPTION} characters or fewer.`, 'Shorten the description.', 'validation_failed');
-    }
   } else {
     const [doc] = await db
       .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt })
