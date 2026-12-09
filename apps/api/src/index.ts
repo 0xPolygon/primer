@@ -8,7 +8,7 @@ import { notifierFromEnv } from './notifications/fromEnv.ts';
 import { startPurgeInterval } from './jobs/purge.ts';
 import { startEventWakePoller } from './lib/events.ts';
 import { mockResolver, makeOktaResolver, type UserResolver } from './auth/resolver.ts';
-import { OpenIdClientAdapter, makeDisabledOktaAdapter, type OktaAdapter } from './auth/okta.ts';
+import { OpenIdClientAdapter, makeDisabledOktaAdapter, type OidcAdapter } from './auth/okta.ts';
 import { makeBearerResolver, composeResolvers } from './auth/bearer.ts';
 import { makeOAuthBearerResolver } from './auth/oauth/bearer.ts';
 import { startAccessListener } from './auth/revocation.ts';
@@ -47,7 +47,7 @@ if (authMode === 'mock') {
 const sessionCookieName = process.env.SESSION_COOKIE_NAME ?? 'primer_sid';
 
 let userResolver: UserResolver;
-let oktaAdapter: OktaAdapter;
+let oktaAdapter: OidcAdapter;
 
 if (authMode === 'okta') {
   const issuer = process.env.OKTA_ISSUER;

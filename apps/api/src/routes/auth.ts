@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import type { AppDeps, AppVariables } from '../app.ts';
 import { serializeCookie, parseCookie } from '../auth/cookies.ts';
-import { makeDisabledOktaAdapter, type OktaAdapter } from '../auth/okta.ts';
+import { makeDisabledOktaAdapter, type OidcAdapter } from '../auth/okta.ts';
 import { logger } from '../logger.ts';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
@@ -70,7 +70,7 @@ export function registerAuthRoutes(
   app: Hono<{ Variables: AppVariables }>,
   deps: AppDeps
 ): void {
-  const adapter: OktaAdapter = deps.oktaAdapter ?? makeDisabledOktaAdapter();
+  const adapter: OidcAdapter = deps.oktaAdapter ?? makeDisabledOktaAdapter();
   const sessionCookieName = deps.authCookieName ?? DEFAULT_SESSION_COOKIE;
   const stateCookieName = deps.authStateCookieName ?? DEFAULT_STATE_COOKIE;
   // Secure flag: prefer explicit COOKIE_SECURE, else derive from AUTH_BASE_URL.
