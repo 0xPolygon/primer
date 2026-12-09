@@ -719,7 +719,7 @@ describe('an authorization edits only its own comments', () => {
       expect((await edit(keyComment, bearer(plain.token))).status).toBe(200);
       expect((await edit(keyComment, asUserJson('mock-user-1'))).status).toBe(200);
 
-      const other = await seedKey('mock-user-1', 'aiden', ['comments:write']);
+      const other = await seedKey('mock-user-1', 'agent-platform', ['comments:write']);
       expect((await edit(keyComment, bearer(other.token))).status).toBe(403);
       expect((await remove(keyComment, bearer(other.token))).status).toBe(403);
       expect((await remove(keyComment, bearer(plain.token))).status).toBe(200);

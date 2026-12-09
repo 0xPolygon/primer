@@ -167,13 +167,13 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
-              via: { kind: 'oauth_grant', authId: 'g1', label: 'Aiden*HQ', agent: { id: 'r', label: 'R`[x](y)<b>\\' } },
+              via: { kind: 'oauth_grant', authId: 'g1', label: 'Agent*Hub', agent: { id: 'r', label: 'R`[x](y)<b>\\' } },
             },
           ],
         },
       ],
     });
-    expect(out).toContain('**Ada\\_L** (via Aiden\\*HQ, agent R\\`\\[x\\](y)\\<b\\>\\\\) — hi');
+    expect(out).toContain('**Ada\\_L** (via Agent\\*Hub, agent R\\`\\[x\\](y)\\<b\\>\\\\) — hi');
   });
 
   it('handles the empty case with a clear message', () => {
