@@ -24,17 +24,17 @@ function render(name: string, via: ProvenanceDTO | null): HTMLElement {
 describe('AuthorName', () => {
   it('keeps the principal whole, first, and untruncated beside a 64-character agent label', () => {
     const agent = 'A'.repeat(64);
-    const host = render('Mudit Gupta', {
+    const host = render('Ada Lovelace', {
       kind: 'api_key',
       authId: 'k1',
       label: 'padd',
       agent: { id: 'researcher', label: agent },
     });
     const principal = host.querySelector('[data-principal]')!;
-    expect(principal.textContent).toBe('Mudit Gupta');
+    expect(principal.textContent).toBe('Ada Lovelace');
     expect(principal.className).not.toMatch(/truncate|overflow|ellipsis/);
     expect(principal.className).toContain('shrink-0');
-    expect(host.textContent!.indexOf('Mudit Gupta')).toBe(0);
+    expect(host.textContent!.indexOf('Ada Lovelace')).toBe(0);
 
     const via = host.querySelector('[data-via]')!;
     expect(via.textContent).toBe(`via padd, agent ${agent}`);
@@ -42,8 +42,8 @@ describe('AuthorName', () => {
   });
 
   it('shows the principal alone for a session write', () => {
-    const host = render('Mudit Gupta', { kind: 'session', authId: null, label: null, agent: null });
-    expect(host.textContent).toBe('Mudit Gupta');
+    const host = render('Ada Lovelace', { kind: 'session', authId: null, label: null, agent: null });
+    expect(host.textContent).toBe('Ada Lovelace');
     expect(host.querySelector('[data-via]')).toBeNull();
   });
 });

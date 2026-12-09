@@ -80,9 +80,12 @@ async function primerEvents(app: App, headers: Record<string, string>, documentI
   return ((await res.json()) as EventsListResponse).events;
 }
 
-/** The `via` of the newest `primer` event of `type` on the document. */
-async function recorded(app: App, h: Record<string, string>, documentId: string, type: PrimerEventType) {
-  const rows = (await primerEvents(app, h, documentId)).filter((e) => e.type === type);
+/** The `via` of the newest `primer` event of `type` on the document (and
+ *  on `versionId`, where the type recurs per version). */
+async function recorded(app: App, h: Record<string, string>, documentId: string, type: PrimerEventType, versionId?: string) {
+  const rows = (await primerEvents(app, h, documentId)).filter(
+    (e) => e.type === type && (versionId === undefined || e.versionId === versionId),
+  );
   expect(rows.length, type).toBeGreaterThan(0);
   return [rows[rows.length - 1].via];
 }
@@ -101,7 +104,7 @@ const COVERED: Record<string, Step> = {
   'POST /api/documents/:docId/versions': async (app, h, s) => {
     const res = await ok(app.request(`/api/documents/${s.documentId}/versions`, { method: 'POST', headers: noJson(h), body: form() }));
     s.versionId = ((await res.json()) as { versionId: string }).versionId;
-    return recorded(app, h, s.documentId, 'version-added');
+    return recorded(app, h, s.documentId, 'version-added', s.versionId);
   },
   'PATCH /api/documents/:docId': async (app, h, s) => {
     await json(app, h, 'PATCH', `/api/documents/${s.documentId}`, { title: 'Renamed', visibility: 'org' });
@@ -203,8 +206,8 @@ const COVERED: Record<string, Step> = {
     return recorded(app, h, documentId as string, 'document-created');
   },
   'tool:primer_add_version': async (app, h, s) => {
-    await mcpCall(app, h, 'primer_add_version', { documentId: s.documentId, content: '<p>y</p>', format: 'html' });
-    return recorded(app, h, s.documentId, 'version-added');
+    const { versionId } = await mcpCall(app, h, 'primer_add_version', { documentId: s.documentId, content: '<p>y</p>', format: 'html' });
+    return recorded(app, h, s.documentId, 'version-added', versionId as string);
   },
   'tool:primer_send_events': async (app, h, s) => {
     const { events } = (await mcpCall(app, h, 'primer_send_events', {
