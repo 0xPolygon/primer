@@ -119,6 +119,22 @@ export async function purgeRevokedTokens(): Promise<RevokedTokenPurgeReport> {
   return { deletedCount, durationMs: Date.now() - startedAt };
 }
 
+export interface AuthStatePurgeReport {
+  deletedCount: number;
+  durationMs: number;
+}
+
+/** Expired consent transactions and spent rate-limit windows (`hit` resets a spent window anyway). */
+export async function purgeExpiredAuthState(): Promise<AuthStatePurgeReport> {
+  const startedAt = Date.now();
+  const requests = await db.execute(sql`DELETE FROM oauth_consent_requests WHERE expires_at < now()`);
+  const buckets = await db.execute(sql`DELETE FROM rate_limit_buckets WHERE reset_at < now()`);
+  return {
+    deletedCount: extractDeletedCount(requests) + extractDeletedCount(buckets),
+    durationMs: Date.now() - startedAt,
+  };
+}
+
 export function startPurgeInterval(deps: {
   storage: Storage;
   intervalMs?: number;
@@ -135,6 +151,7 @@ export function startPurgeInterval(deps: {
       let sessionReport: SessionPurgeReport | null = null;
       let deviceAuthReport: DeviceAuthPurgeReport | null = null;
       let revokedTokenReport: RevokedTokenPurgeReport | null = null;
+      let authStateReport: AuthStatePurgeReport | null = null;
       try {
         docReport = await purgeExpiredDocuments({ storage: deps.storage });
       } catch (err) {
@@ -155,14 +172,20 @@ export function startPurgeInterval(deps: {
       } catch (err) {
         logger.error({ err }, 'purge interval: purgeRevokedTokens failed');
       }
+      try {
+        authStateReport = await purgeExpiredAuthState();
+      } catch (err) {
+        logger.error({ err }, 'purge interval: purgeExpiredAuthState failed');
+      }
       if (
         (docReport && (docReport.purgedDocumentIds.length > 0 || docReport.failedStorageKeys.length > 0)) ||
         (sessionReport && sessionReport.deletedCount > 0) ||
         (deviceAuthReport && deviceAuthReport.deletedCount > 0) ||
-        (revokedTokenReport && revokedTokenReport.deletedCount > 0)
+        (revokedTokenReport && revokedTokenReport.deletedCount > 0) ||
+        (authStateReport && authStateReport.deletedCount > 0)
       ) {
         logger.info(
-          { docReport, sessionReport, deviceAuthReport, revokedTokenReport },
+          { docReport, sessionReport, deviceAuthReport, revokedTokenReport, authStateReport },
           'purge interval: complete',
         );
       }
