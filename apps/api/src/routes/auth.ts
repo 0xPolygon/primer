@@ -108,17 +108,19 @@ export function registerAuthRoutes(
 
     // The principal: theirs by `sub`, else the one the identity provider
     // provisioned for this email before their first sign-in (routes/scim.ts).
+    // Refused when the identity provider turned off this account or anyone
+    // with its email (auth/deprovision.ts disables them together).
     const [known] = (await db.execute(sql`
-      SELECT id, disabled_at FROM users
-      WHERE id = ${claims.sub}
-         OR (id LIKE ${SCIM_ID_PREFIX + '%'} AND lower(email) = lower(${claims.email}))
-      ORDER BY (id = ${claims.sub}) DESC
+      SELECT id, bool_or(disabled_at IS NOT NULL) OVER () AS disabled FROM users
+      WHERE id = ${claims.sub} OR lower(email) = lower(${claims.email})
+      ORDER BY (id = ${claims.sub}) DESC, (id LIKE ${SCIM_ID_PREFIX + '%'}) DESC
       LIMIT 1
-    `)) as unknown as { id: string; disabled_at: Date | string | null }[];
-    if (known?.disabled_at) {
+    `)) as unknown as { id: string; disabled: boolean }[];
+    if (known?.disabled) {
       return c.html(DISABLED_PAGE, 403);
     }
-    const userId = known?.id ?? claims.sub;
+    const adopt = known && (known.id === claims.sub || known.id.startsWith(SCIM_ID_PREFIX));
+    const userId = adopt ? known.id : claims.sub;
     await db.execute(sql`
       INSERT INTO users (id, email, display_name)
       VALUES (${userId}, ${claims.email}, ${claims.name})

@@ -213,12 +213,14 @@ describe('SCIM: deactivation ends access', () => {
     const app = await makeApp();
     const { cookie } = await signIn(app);
     const key = await seedKey(ALICE.sub, 'laptop', ['documents:read']);
+    const oauth = await seedGrant(ALICE.sub, 'Connector', ['read']);
     await patch(app, ALICE.sub, deactivateBody);
 
     const res = await patch(app, ALICE.sub, reactivateBody);
     expect((await scimJson(res)).active).toBe(true);
     expect((await me(app, { cookie: cookie! })).status).toBe(401);
     expect((await me(app, bearer(key.token))).status).toBe(401);
+    expect((await me(app, bearer(oauth))).status).toBe(401);
 
     const fresh = await signIn(app);
     expect(fresh.status).toBe(302);
@@ -244,4 +246,24 @@ describe('SCIM: deactivation ends access', () => {
     expect(row!.disabledAt).not.toBeNull();
     expect((await app.request('/scim/v2/Users/nobody', { method: 'DELETE', headers: SCIM })).status).toBe(404);
   });
+
+  it("turns off every principal with the person's email, not only the one the provider linked", async () => {
+    const app = await makeApp();
+    await db.insert(users).values({ id: 'scim:older', email: 'ALICE@example.test', displayName: 'Alice' });
+    // A row for the same person under their sign-in subject (e.g. provisioned by id).
+    await db.insert(users).values({ id: ALICE.sub, email: ALICE.email, displayName: ALICE.name });
+    const key = await seedKey(ALICE.sub, 'laptop', ['documents:read']);
+    expect((await me(app, bearer(key.token))).status).toBe(200);
+
+    const filter = encodeURIComponent('userName eq "alice@example.test"');
+    const linked = (await scimJson(await app.request(`/scim/v2/Users?filter=${filter}`, { headers: SCIM }))).Resources[0];
+    expect(linked.id).toBe('scim:older');
+    await patch(app, linked.id, deactivateBody);
+
+    expect((await me(app, bearer(key.token))).status).toBe(401);
+    expect((await signIn(app)).status).toBe(403);
+    await patch(app, linked.id, reactivateBody);
+    expect((await signIn(app)).status).toBe(302);
+  });
 });
+
