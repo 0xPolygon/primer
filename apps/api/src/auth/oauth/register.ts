@@ -1,7 +1,8 @@
 import type { Hono } from 'hono';
 import { createClient, isRedirectUriAllowed } from './clients.ts';
+import { DEVICE_CODE_GRANT } from './token.ts';
 
-const ALLOWED_GRANT_TYPES = new Set(['authorization_code', 'refresh_token']);
+const ALLOWED_GRANT_TYPES = new Set(['authorization_code', 'refresh_token', DEVICE_CODE_GRANT]);
 
 export function registerOAuthRegistrationRoute(app: Hono): void {
   app.post('/oauth/register', async (c) => {
@@ -21,7 +22,8 @@ export function registerOAuthRegistrationRoute(app: Hono): void {
       ? body.grant_types.filter((s): s is string => typeof s === 'string')
       : ['authorization_code', 'refresh_token'];
 
-    if (clientName.length === 0 || redirectUris.length === 0) {
+    // A device-grant client never redirects, so it may register none.
+    if (clientName.length === 0 || (redirectUris.length === 0 && grantTypes.includes('authorization_code'))) {
       return c.json({ error: 'invalid_client_metadata', error_description: 'client_name and redirect_uris required' }, 400);
     }
     for (const uri of redirectUris) {

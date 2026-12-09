@@ -96,7 +96,7 @@ export function sameAudience(issuer: string, body: URLSearchParams, path: string
 export interface TokenRouteOptions {
   issuer: string;
   /** The device-code branch (auth/oauth/device.ts). */
-  deviceCode: (c: Context, body: URLSearchParams) => Promise<Response>;
+  deviceCode: (c: Context, body: URLSearchParams, issuer: string) => Promise<Response>;
 }
 
 export function registerOAuthTokenRoute(app: Hono, opts: TokenRouteOptions): void {
@@ -106,7 +106,7 @@ export function registerOAuthTokenRoute(app: Hono, opts: TokenRouteOptions): voi
 
     if (grantType === 'authorization_code') return handleAuthCode(c, body, opts.issuer);
     if (grantType === 'refresh_token') return handleRefresh(c, body, opts.issuer);
-    if (grantType === DEVICE_CODE_GRANT) return opts.deviceCode(c, body);
+    if (grantType === DEVICE_CODE_GRANT) return opts.deviceCode(c, body, opts.issuer);
     return err(c, 'unsupported_grant_type', `grant_type=${grantType}`);
   });
 }

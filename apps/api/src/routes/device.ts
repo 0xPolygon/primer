@@ -6,6 +6,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, deviceAuthorizations } from '../db/schema.ts';
 import { generateDeviceCode, generateToken, generateUserCode, hashToken } from '../auth/tokens.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
+import { LEGACY_FULL_ACCESS } from '@polygonlabs/primer-api-types';
 
 const AUTH_TTL_SECONDS = 600;
 const DEFAULT_INTERVAL_SECONDS = 5;
@@ -49,6 +50,8 @@ function extractRequesterIp(c: Context<{ Variables: AppVariables }>): string | n
   return incoming?.socket?.remoteAddress ?? null;
 }
 
+// Rows of the RFC 8628 flow (client_id set, auth/oauth/device.ts) are never
+// approved or redeemed here: this flow mints a key, not a scoped grant.
 async function findByDeviceHash(deviceCodeHash: string): Promise<DeviceAuthRow | null> {
   const rows = (await db.execute(sql`
     SELECT id, device_code_hash AS "deviceCodeHash", user_code AS "userCode",
@@ -56,7 +59,7 @@ async function findByDeviceHash(deviceCodeHash: string): Promise<DeviceAuthRow |
            requester_ip AS "requesterIp", interval_seconds AS "intervalSeconds",
            last_polled_at AS "lastPolledAt", expires_at AS "expiresAt", created_at AS "createdAt"
     FROM device_authorizations
-    WHERE device_code_hash = ${deviceCodeHash}
+    WHERE device_code_hash = ${deviceCodeHash} AND client_id IS NULL
     LIMIT 1
   `)) as unknown as DeviceAuthRow[];
   return rows[0] ?? null;
@@ -69,7 +72,7 @@ async function findByUserCode(userCode: string): Promise<DeviceAuthRow | null> {
            requester_ip AS "requesterIp", interval_seconds AS "intervalSeconds",
            last_polled_at AS "lastPolledAt", expires_at AS "expiresAt", created_at AS "createdAt"
     FROM device_authorizations
-    WHERE user_code = ${userCode}
+    WHERE user_code = ${userCode} AND client_id IS NULL
     LIMIT 1
   `)) as unknown as DeviceAuthRow[];
   return rows[0] ?? null;
@@ -264,6 +267,7 @@ export function registerDeviceRoutes(
           name: row.clientLabel ?? 'device login',
           tokenHash: minted.tokenHash,
           tokenPrefix: minted.tokenPrefix,
+          scopes: [...LEGACY_FULL_ACCESS],
           expiresAt: tokenExpiresAt,
         });
       });
