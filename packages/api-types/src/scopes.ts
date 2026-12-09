@@ -17,7 +17,7 @@ export const API_TOKEN_SCOPES = [
   'documents:publish',
   'documents:share_external',
   'documents:delete',
-  'decide',
+  'folders:write',
 ] as const;
 
 export type ApiTokenScope = (typeof API_TOKEN_SCOPES)[number];
@@ -35,34 +35,32 @@ export const API_TOKEN_SCOPE_DESCRIPTIONS: Record<ApiTokenScope, string> = {
   'documents:publish': 'Make documents visible to everyone in the organization, at creation or later',
   'documents:share_external': 'Share documents with people outside the organization',
   'documents:delete': 'Delete and restore documents you own',
-  decide: 'Act as you: writes count as your own word, and may edit or delete any of your comments',
+  'folders:write': 'Create, rename and delete your folders, and file documents in them',
 };
 
 export function isApiTokenScope(value: unknown): value is ApiTokenScope {
   return typeof value === 'string' && (API_TOKEN_SCOPES as readonly string[]).includes(value);
 }
 
-export const CONSENT_SCOPES = ['read', 'write', 'share', 'share_external', 'delete', 'decide'] as const;
+export const CONSENT_SCOPES = ['read', 'write', 'share', 'share_external', 'delete'] as const;
 
 export type ConsentScope = (typeof CONSENT_SCOPES)[number];
 
 /** Each bundle's fine scopes. The bundles partition API_TOKEN_SCOPES. */
 export const SCOPE_BUNDLES: Record<ConsentScope, readonly ApiTokenScope[]> = {
   read: ['documents:read', 'users:read'],
-  write: ['documents:write', 'comments:write', 'events:write'],
+  write: ['documents:write', 'comments:write', 'events:write', 'folders:write'],
   share: ['collaborators:manage', 'documents:publish'],
   share_external: ['documents:share_external'],
   delete: ['documents:delete'],
-  decide: ['decide'],
 };
 
 export const CONSENT_SCOPE_DESCRIPTIONS: Record<ConsentScope, string> = {
   read: 'Read documents, comments, events, and people',
-  write: 'Create documents and versions, comment, and write events',
+  write: 'Create documents and versions, comment, write events, and organise folders',
   share: 'Manage collaborators and make documents visible to the organization',
   share_external: 'Share documents outside the organization',
   delete: 'Delete and restore documents',
-  decide: 'Act as you: writes count as your own word',
 };
 
 export function isConsentScope(value: unknown): value is ConsentScope {
@@ -76,12 +74,8 @@ export const DEFAULT_CONSENT: readonly ConsentScope[] = ['read', 'write', 'share
  *  it stands for DEFAULT_CONSENT. */
 export const LEGACY_OAUTH_SCOPE = 'primer';
 
-/** Every fine scope, `decide` included: the "Full access" switch. */
+/** Every fine scope (all five bundles): the "Full access" switch. */
 export const FULL_ACCESS: readonly ApiTokenScope[] = API_TOKEN_SCOPES;
-
-/** What a key minted without scopes before the cutover holds: everything but
- *  `decide`, a meaning no old credential had. */
-export const LEGACY_FULL_ACCESS: readonly ApiTokenScope[] = API_TOKEN_SCOPES.filter((s) => s !== 'decide');
 
 /** Fine scopes in canonical (API_TOKEN_SCOPES) order, deduplicated. */
 export function canonicalScopes(scopes: Iterable<ApiTokenScope>): ApiTokenScope[] {

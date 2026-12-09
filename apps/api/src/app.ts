@@ -53,10 +53,10 @@ export type AppVariables = {
    *  session. See auth/scopes.ts. */
   tokenScopes?: readonly ApiTokenScope[];
   /** The bearer's credential; absent for a session. `id` is api_tokens.id or
-   *  the grant id (null for an OAuth token minted before grants existed). */
+   *  the grant id. */
   authorization?: {
     kind: 'api_key' | 'oauth_grant';
-    id: string | null;
+    id: string;
     label: string;
     resourcePath?: '/' | '/mcp';
   };

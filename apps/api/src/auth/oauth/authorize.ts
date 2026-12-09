@@ -99,6 +99,8 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
     }
 
+    // A grant that already covers the request skips the page; anything else
+    // asks again, and approving a different set replaces the grant.
     const scopes = expandBundles(requested);
     const existing = await findCoveringGrant(session.user.id, clientId, path, scopes);
     if (existing) {
@@ -118,7 +120,6 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       sid: session.sid,
       userId: session.user.id,
       clientId,
-      requested,
       resourcePath: path,
       redirectUri,
       codeChallenge,
@@ -127,7 +128,6 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     return renderConsent(c, {
       action: '/oauth/consent',
       clientName: client.clientName,
-      requested,
       account: session.user,
       csrf,
       unverifiedLabel: false,
@@ -153,7 +153,7 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return errorRedirect(c, req.redirectUri, 'access_denied', 'user denied consent', state);
     }
     const bundles = approvedBundles(form, req.requested);
-    if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that the app did not request');
+    if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that this page did not offer');
     if (bundles.length === 0) return errorRedirect(c, req.redirectUri, 'access_denied', 'no access approved', state);
 
     const scopes = expandBundles(bundles);

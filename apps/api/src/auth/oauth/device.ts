@@ -5,7 +5,7 @@ import type { ConsentScope } from '@polygonlabs/primer-api-types';
 import { CONSENT_SCOPES, expandBundles } from '@polygonlabs/primer-api-types';
 import { db } from '../../db/client.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
-import { hit } from '../../lib/dbRateLimit.ts';
+import { checkRateLimit } from '../../lib/rateLimiter.ts';
 import { generateDeviceCode, generateUserCode, hashToken } from '../tokens.ts';
 import { getClient } from './clients.ts';
 import { createGrant, type ResourcePath } from './grants.ts';
@@ -27,9 +27,8 @@ import { DEVICE_CODE_GRANT, err, issueTokens, lockGrant, sameAudience, scopesWit
 const DEVICE_TTL_SECONDS = 600;
 const INTERVAL_SECONDS = 5;
 const SLOW_DOWN_SECONDS = 5;
-/** Wrong or right, at most this many user-code lookups per person per window. */
-const USER_CODE_ATTEMPTS = 10;
-const USER_CODE_WINDOW_SECONDS = 600;
+/** Wrong or right, at most this many user-code lookups per person a minute. */
+const USER_CODE_ATTEMPTS_PER_MINUTE = 5;
 
 export interface DeviceRoutesOptions {
   issuer: string;
@@ -133,7 +132,7 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
     const raw = c.req.query('user_code');
     if (!raw) return codeEntryPage(c);
     // Counted before the lookup, the same for a right or wrong code.
-    if (!(await hit(`device-code:${session.user.id}`, USER_CODE_ATTEMPTS, USER_CODE_WINDOW_SECONDS))) {
+    if (!checkRateLimit(`device-code:${session.user.id}`, USER_CODE_ATTEMPTS_PER_MINUTE)) {
       return codeEntryPage(c, 'Too many attempts. Wait a few minutes and try again.', 429);
     }
     const rows = (await db.execute(sql`
@@ -146,14 +145,10 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
     const client = row ? await getClient(row.clientId) : null;
     if (!row || !client) return codeEntryPage(c, 'That code is unknown or has expired. Check your device.', 404);
 
-    const requested = (row.requestedScopes ?? []).filter((b): b is ConsentScope =>
-      (CONSENT_SCOPES as readonly string[]).includes(b),
-    );
     const csrf = await createConsentRequest({
       sid: session.sid,
       userId: session.user.id,
       clientId: row.clientId,
-      requested,
       resourcePath: asPath(row.resourcePath),
       deviceAuthorizationId: row.id,
       expiresAt: new Date(row.expiresAt),
@@ -161,7 +156,6 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
     return renderConsent(c, {
       action: '/oauth/device/consent',
       clientName: client.clientName,
-      requested,
       account: session.user,
       csrf,
       unverifiedLabel: true,
@@ -185,7 +179,7 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
       return htmlPage(c, 'Denied', '<h1>Denied</h1><p>The device was not connected. You can close this page.</p>');
     }
     const bundles = approvedBundles(form, req.requested);
-    if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that the device did not request');
+    if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that this page did not offer');
     if (bundles.length === 0) return errorPage(c, 'invalid_scope', 'approve at least one kind of access, or deny');
     const client = await getClient(req.clientId);
     if (!client) return errorPage(c, 'invalid_client', 'Unknown client_id');
@@ -202,8 +196,8 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
       scopes: expandBundles(bundles),
       resourcePath: asPath(req.resourcePath),
     });
-    // requested_scopes now holds what was approved: a wider existing grant
-    // is kept, and this device's tokens stay within what was ticked here.
+    // requested_scopes now holds what was approved: this device's tokens get
+    // exactly what was ticked here.
     const approved = (await db.execute(sql`
       UPDATE device_authorizations
       SET status = 'approved', user_id = ${session.user.id}, grant_id = ${grant.id}, label = ${grant.label},
@@ -248,12 +242,12 @@ export async function handleDeviceCodeToken(c: Context, body: URLSearchParams, i
   if (tooFast) return err(c, 'slow_down', `poll at most every ${row.intervalSeconds + SLOW_DOWN_SECONDS} s`);
   if (row.status === 'pending') return err(c, 'authorization_pending', 'waiting for the person to approve');
 
-  if (!row.grantId || !row.userId) return err(c, 'invalid_grant', 'device_code already used or revoked');
-  const { grantId, userId } = row;
+  if (!row.grantId) return err(c, 'invalid_grant', 'device_code already used or revoked');
+  const { grantId } = row;
   const issued = await db.transaction(async (tx) => {
     // Grant first, then the device row: the order revocation takes them in
     // (deleting the grant cascades to this row), so the two never deadlock.
-    const grant = await lockGrant(tx, { grantId, userId, clientId });
+    const grant = await lockGrant(tx, grantId);
     if (!grant) return null;
     const consumed = (await tx.execute(sql`
       UPDATE device_authorizations SET status = 'consumed'
@@ -263,7 +257,8 @@ export async function handleDeviceCodeToken(c: Context, body: URLSearchParams, i
     const done = consumed[0];
     if (!done) return null;
     const approved = done.approved.filter((b): b is ConsentScope => (CONSENT_SCOPES as readonly string[]).includes(b));
-    return issueTokens(tx, { grant, scopes: scopesWithin(grant, expandBundles(approved)) });
+    const scopes = scopesWithin(grant, expandBundles(approved));
+    return scopes.length === 0 ? null : issueTokens(tx, { grant, scopes });
   });
   if (!issued) return err(c, 'invalid_grant', 'device_code already used or revoked');
   return c.json(issued);
