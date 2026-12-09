@@ -130,13 +130,12 @@ export interface AuthStatePurgeReport {
   durationMs: number;
 }
 
-/** Expired consent transactions and spent rate-limit windows (`hit` resets a spent window anyway). */
+/** Expired consent transactions. */
 export async function purgeExpiredAuthState(): Promise<AuthStatePurgeReport> {
   const startedAt = Date.now();
   const requests = await db.execute(sql`DELETE FROM oauth_consent_requests WHERE expires_at < now()`);
-  const buckets = await db.execute(sql`DELETE FROM rate_limit_buckets WHERE reset_at < now()`);
   return {
-    deletedCount: extractDeletedCount(requests) + extractDeletedCount(buckets),
+    deletedCount: extractDeletedCount(requests),
     durationMs: Date.now() - startedAt,
   };
 }

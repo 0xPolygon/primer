@@ -318,7 +318,7 @@ describe('purgeRevokedTokens', () => {
 });
 
 describe('purgeExpiredAuthState', () => {
-  it('deletes expired consent requests and spent rate-limit windows, keeps live ones', async () => {
+  it('deletes expired consent requests, keeps live ones', async () => {
     const { userId, sid } = await seedSession();
     await db.execute(sql`
       INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types)
@@ -329,16 +329,10 @@ describe('purgeExpiredAuthState', () => {
         VALUES (${uuidv7()}, ${csrf}, ${sid}, ${userId}, 'purge-client', ARRAY['read']::text[],
                 now() + ${offset}::interval)`);
     }
-    await db.execute(sql`
-      INSERT INTO rate_limit_buckets (key, count, reset_at)
-      VALUES ('spent', 3, now() - interval '1 minute'), ('live', 3, now() + interval '1 minute')`);
-
     const report = await purgeExpiredAuthState();
 
-    expect(report.deletedCount).toBe(2);
+    expect(report.deletedCount).toBe(1);
     const requests = (await db.execute(sql`SELECT csrf_hash FROM oauth_consent_requests`)) as unknown as { csrf_hash: string }[];
     expect(requests.map((r) => r.csrf_hash)).toEqual(['live']);
-    const buckets = (await db.execute(sql`SELECT key FROM rate_limit_buckets`)) as unknown as { key: string }[];
-    expect(buckets.map((r) => r.key)).toEqual(['live']);
   });
 });
