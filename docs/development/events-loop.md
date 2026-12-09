@@ -58,6 +58,16 @@ account) owns, add them as a responder — via the Share UI, or
 `GET /api/users/lookup?email=…`). Events never grant or change permissions;
 roles change only through the collaborators API, by the document owner.
 
+**Primer's own events.** The namespace `primer` (and everything beneath it)
+is written only by the server; a client write there gets 400. Each change a
+token or session makes that no returned row records (creating a document,
+adding a version, visibility, collaborators, external shares, delete and
+restore, comment edits and deletions, reopening a thread) adds one `primer`
+event with audience `author`, so the actor and the document owner read it.
+Every event carries `via`: the session or the authorization (and its label at
+write time) that made it, plus the `Primer-Agent` label if one was sent.
+`PrimerEventPayloads` in `@polygonlabs/primer-api-types` lists the types.
+
 **Artifact-originated submissions: where the gates sit.** When an artifact
 dispatches `primer:submit-events`, two layers run before any network call:
 the companion's consent gate (the dispatch must ride a real user gesture —

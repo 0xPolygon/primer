@@ -586,6 +586,38 @@ export const MAX_EVENT_PAYLOAD_BYTES = 256 * 1024;
 /** Maximum events per POST batch (the batch cap is Primer's to own). */
 export const MAX_EVENTS_PER_BATCH = 100;
 
+/** Primer's own events live in this namespace. Only the server writes there
+ *  (or beneath it); a client write is refused. */
+export const PRIMER_EVENT_NAMESPACE = 'primer';
+
+/** The changes Primer records as events in `primer`. Each row's `authorId` is
+ *  the principal and `via` says which authorization made the change. They
+ *  carry audience `author`: the acting principal and the document owner read
+ *  them. Payloads hold ids and new values only. */
+export interface PrimerEventPayloads {
+  'document-created': { visibility: 'org' | 'private' };
+  'document-updated': { fields: ('title' | 'description')[] };
+  'visibility-changed': { visibility: 'org' | 'private' };
+  'document-deleted': Record<string, never>;
+  'document-restored': Record<string, never>;
+  'version-added': { versionNumber: number };
+  'version-note-updated': Record<string, never>;
+  'collaborator-added': { userId: string; role: CollaboratorRole };
+  'collaborator-role-changed': { userId: string; role: CollaboratorRole };
+  'collaborator-removed': { userId: string };
+  'external-share-created': { shareId: string };
+  'external-share-revoked': { shareId: string };
+  'external-share-published': { shareId: string };
+  'external-recipient-added': { shareId: string; recipientId: string; email: string };
+  'external-recipient-removed': { shareId: string; recipientId: string };
+  'thread-reopened': { threadId: string };
+  'comment-edited': { threadId: string; commentId: string };
+  'comment-deleted': { threadId: string; commentId: string };
+  'comment-restored': { threadId: string; commentId: string };
+}
+
+export type PrimerEventType = keyof PrimerEventPayloads;
+
 /** One event as submitted by a writer (each event in a batch carries its own
  *  namespace/type/payload/audience; `versionId` is optional write-time
  *  provenance — the version that was the entry point when the row was
