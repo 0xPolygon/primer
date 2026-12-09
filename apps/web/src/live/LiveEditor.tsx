@@ -87,7 +87,11 @@ export default function LiveEditor(props: LiveEditorProps) {
     return (
       <div className="flex flex-1 flex-col items-start gap-2 p-6" role="alert">
         <p className="text-sm text-red-700 dark:text-red-400">Could not open this document for editing. {error}</p>
-        <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded border border-neutral-400 px-3 py-1 text-sm dark:border-neutral-600">
+        <button
+          type="button"
+          // The role may have changed since the editor opened: reload it before reconnecting.
+          onClick={() => void qc.refetchQueries({ queryKey: ['document', props.documentId] }).then(() => setAttempt((n) => n + 1))}
+          className="rounded border border-neutral-400 px-3 py-1 text-sm dark:border-neutral-600">
           Try again
         </button>
       </div>

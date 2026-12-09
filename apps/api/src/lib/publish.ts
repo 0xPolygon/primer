@@ -238,6 +238,6 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
   }
 
   // The index poller may have passed the seed before the row existed: index it now.
-  if (seeded) await indexLiveText(documentId, seeded).catch((err) => logger.warn({ err, documentId }, 'publish: live search index failed'));
+  if (seeded) await indexLiveText(documentId, seeded, { ifAbsent: true }).catch((err) => logger.warn({ err, documentId }, 'publish: live search index failed'));
   return { ok: true, documentId, versionId, versionNumber };
 }
