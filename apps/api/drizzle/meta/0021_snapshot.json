@@ -182,12 +182,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
-        },
-        "updated_via": {
-          "name": "updated_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -242,204 +236,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.device_authorizations": {
-      "name": "device_authorizations",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "device_code_hash": {
-          "name": "device_code_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_code": {
-          "name": "user_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "client_label": {
-          "name": "client_label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "requester_ip": {
-          "name": "requester_ip",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "requested_scopes": {
-          "name": "requested_scopes",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "resource_path": {
-          "name": "resource_path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "grant_id": {
-          "name": "grant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "interval_seconds": {
-          "name": "interval_seconds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 5
-        },
-        "last_polled_at": {
-          "name": "last_polled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "device_auth_device_code_hash_unique": {
-          "name": "device_auth_device_code_hash_unique",
-          "columns": [
-            {
-              "expression": "device_code_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "device_auth_user_code_unique": {
-          "name": "device_auth_user_code_unique",
-          "columns": [
-            {
-              "expression": "user_code",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "device_auth_expires_at_idx": {
-          "name": "device_auth_expires_at_idx",
-          "columns": [
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "device_authorizations_user_id_users_id_fk": {
-          "name": "device_authorizations_user_id_users_id_fk",
-          "tableFrom": "device_authorizations",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "device_authorizations_client_id_oauth_clients_client_id_fk": {
-          "name": "device_authorizations_client_id_oauth_clients_client_id_fk",
-          "tableFrom": "device_authorizations",
-          "tableTo": "oauth_clients",
-          "columnsFrom": [
-            "client_id"
-          ],
-          "columnsTo": [
-            "client_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "device_authorizations_grant_id_oauth_consents_id_fk": {
-          "name": "device_authorizations_grant_id_oauth_consents_id_fk",
-          "tableFrom": "device_authorizations",
-          "tableTo": "oauth_consents",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.doc_records": {
       "name": "doc_records",
       "schema": "",
@@ -480,12 +276,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "updated_via": {
-          "name": "updated_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "updated_at": {
           "name": "updated_at",
@@ -572,12 +362,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "granted_via": {
-          "name": "granted_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -945,24 +729,6 @@
         "deleted_at": {
           "name": "deleted_at",
           "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_via": {
-          "name": "created_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_via": {
-          "name": "updated_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_via": {
-          "name": "deleted_via",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         }
@@ -1356,12 +1122,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "created_via": {
-          "name": "created_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -2341,12 +2101,6 @@
           "notNull": true,
           "default": "'/mcp'"
         },
-        "device_authorization_id": {
-          "name": "device_authorization_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -2404,19 +2158,6 @@
           ],
           "columnsTo": [
             "client_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "oauth_consent_requests_device_authorization_id_device_authorizations_id_fk": {
-          "name": "oauth_consent_requests_device_authorization_id_device_authorizations_id_fk",
-          "tableFrom": "oauth_consent_requests",
-          "tableTo": "device_authorizations",
-          "columnsFrom": [
-            "device_authorization_id"
-          ],
-          "columnsTo": [
-            "id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -2707,37 +2448,6 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.rate_limit_buckets": {
-      "name": "rate_limit_buckets",
-      "schema": "",
-      "columns": {
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "count": {
-          "name": "count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reset_at": {
-          "name": "reset_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -3140,12 +2850,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "created_via": {
-          "name": "created_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -3279,12 +2983,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "updated_via": {
-          "name": "updated_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "updated_at": {
           "name": "updated_at",

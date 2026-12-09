@@ -36,10 +36,9 @@ const OLD_LIVE_CONNECTIONS = `CREATE TABLE "live_connections" (
 	PRIMARY KEY("user_id","document_id","credential_hash")
 );`;
 
-/** #195's 0021 before doc_records, widgets and live_connections gained provenance. */
+/** #195's 0021 before live_connections gained provenance. */
 function oldRichLive(): string {
   return readFileSync(join(drizzleDir, '0021_rich_live.sql'), 'utf8')
-    .replaceAll('\t"updated_via" jsonb,\n', '')
     .replace('ALTER TABLE "live_connections" ADD COLUMN "via" jsonb;--> statement-breakpoint\n', '');
 }
 
@@ -120,20 +119,20 @@ afterAll(async () => {
 
 describe('repairing a database that ran the old agent-identities chain', () => {
   it("folds the agent into its person: documents, comments and its key", async () => {
-    const [doc] = await scratch`SELECT uploader_id, created_via FROM documents WHERE id = ${ids.doc}`;
+    const [doc] = await scratch`SELECT uploader_id FROM documents WHERE id = ${ids.doc}`;
     expect(doc.uploader_id).toBe(PERSON);
-    expect(doc.created_via).toMatchObject({ kind: 'api_key', label: 'Researcher', ownAct: false });
     const [comment] = await scratch`SELECT author_id, via FROM comments WHERE id = ${ids.comment}`;
-    expect(comment).toMatchObject({ author_id: PERSON, via: { label: 'Researcher' } });
-    const [record] = await scratch`SELECT updated_by, updated_via FROM doc_records WHERE document_id = ${ids.doc}`;
-    expect(record).toMatchObject({ updated_by: PERSON, updated_via: { label: 'Researcher' } });
-    const [widget] = await scratch`SELECT updated_by, updated_via FROM widgets WHERE id = ${ids.widget}`;
-    expect(widget).toMatchObject({ updated_by: PERSON, updated_via: { label: 'Researcher' } });
+    expect(comment).toMatchObject({ author_id: PERSON, via: { kind: 'api_key', label: 'Researcher', agent: null } });
+    expect(comment.via).not.toHaveProperty('ownAct');
+    const [record] = await scratch`SELECT updated_by FROM doc_records WHERE document_id = ${ids.doc}`;
+    expect(record).toMatchObject({ updated_by: PERSON });
+    const [widget] = await scratch`SELECT updated_by FROM widgets WHERE id = ${ids.widget}`;
+    expect(widget).toMatchObject({ updated_by: PERSON });
 
     const [token] = await scratch`SELECT user_id, scopes FROM api_tokens WHERE id = ${ids.token}`;
     expect(token.user_id).toBe(PERSON);
     expect([...token.scopes].sort()).toEqual(
-      ['collaborators:manage', 'comments:write', 'documents:publish', 'documents:read', 'documents:write', 'events:write', 'users:read'],
+      ['collaborators:manage', 'comments:write', 'documents:create_org', 'documents:read', 'documents:write', 'events:write', 'users:read'],
     );
     expect(await scratch`SELECT 1 FROM users WHERE id = ${AGENT}`).toHaveLength(0);
   });
@@ -150,8 +149,6 @@ describe('repairing a database that ran the old agent-identities chain', () => {
     expect(after).toContain('oauth_consents.label');
     expect(after).toContain('live_connections.grant_id');
     expect(after).toContain('live_connections.via');
-    expect(after).toContain('doc_records.updated_via');
-    expect(after).toContain('widgets.updated_via');
     await repairIdentitySchema(scratch, drizzleDir);
     expect(await columns()).toEqual(after);
   });

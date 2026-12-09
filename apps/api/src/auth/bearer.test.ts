@@ -90,6 +90,7 @@ describe('makeBearerResolver', () => {
       name: 'test token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
     });
 
     const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
@@ -106,6 +107,7 @@ describe('makeBearerResolver', () => {
       name: 'revoked token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
       revokedAt: new Date(),
     });
 
@@ -123,6 +125,7 @@ describe('makeBearerResolver', () => {
       name: 'expired token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
       expiresAt: new Date(Date.now() - 60_000),
     });
 
@@ -140,6 +143,7 @@ describe('makeBearerResolver', () => {
       name: 'future-expiry token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
       expiresAt: new Date(Date.now() + 60 * 60_000),
     });
 
@@ -158,6 +162,7 @@ describe('makeBearerResolver', () => {
       name: 'touch-me token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
     });
 
     const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
@@ -280,6 +285,7 @@ describe('composeResolvers', () => {
       name: 'compose-bearer-wins',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
     });
 
     // Cookie-issuing user (different identity, never used).

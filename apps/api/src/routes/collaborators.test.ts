@@ -84,11 +84,16 @@ describe('GET /api/documents/:docId/people', () => {
       // Two agents on one of the owner's grants are two present actors, shown to the owner too.
       const grant = uuidv7();
       for (const agent of [{ id: 'researcher', label: 'Researcher' }, { id: 'drafter', label: 'Drafter' }]) {
-        const via = { ...grantProvenance('mock-user-1', { id: grant, label: 'AidenHQ', scopes: ['documents:read'] }), agent };
+        const via = { ...grantProvenance('mock-user-1', { id: grant, label: 'Agent platform' }), agent };
         await noteLiveConnection('mock-user-1', upload.documentId, presenceKey(via), grant, via);
       }
       const present = (await presentOn([upload.documentId], 'mock-user-1')).get(upload.documentId)!;
-      expect(present.map((a) => a.name)).toEqual(['Drafter (via Mock User, AidenHQ)', 'Researcher (via Mock User, AidenHQ)', 'User Two']);
+      // The person is named; the grant and agent are facts beside it.
+      expect(present.map((a) => [a.name, a.via?.agent?.label ?? null])).toEqual([
+        ['Mock User', 'Drafter'],
+        ['Mock User', 'Researcher'],
+        ['User Two', null],
+      ]);
       expect(present[0].via).toMatchObject({ kind: 'oauth_grant', authId: grant, agent: { label: 'Drafter' } });
     });
   });

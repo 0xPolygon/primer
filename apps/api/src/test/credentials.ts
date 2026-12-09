@@ -62,7 +62,7 @@ async function seedClient(name: string): Promise<string> {
 async function seedAccessToken(
   userId: string,
   clientId: string,
-  grantId: string | null,
+  grantId: string,
   scopes: readonly string[],
 ): Promise<string> {
   const { token, tokenHash } = generateAccessToken();
@@ -83,16 +83,6 @@ export async function seedGrant(userId: string, label: string, bundles: ConsentS
   const clientId = await seedClient(label);
   const grant = await createGrant({ userId, clientId, label, scopes: expandBundles(bundles), resourcePath: '/mcp' });
   return seedAccessToken(userId, clientId, grant.id, grant.scopes);
-}
-
-/** An OAuth access token minted before grants existed (no grant_id);
- *  `consented`: the user's (migrated) grant for its client exists. */
-export async function seedLegacyOAuthToken(userId: string, opts: { consented?: boolean } = {}): Promise<string> {
-  const clientId = await seedClient('Legacy client');
-  if (opts.consented) {
-    await createGrant({ userId, clientId, label: '', scopes: expandBundles(['read', 'write', 'share']), resourcePath: '/mcp' });
-  }
-  return seedAccessToken(userId, clientId, null, ['primer']);
 }
 
 export function bearer(token: string, extra: Record<string, string> = {}): Record<string, string> {

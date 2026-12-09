@@ -69,7 +69,7 @@ describe('MCP reply on a carried thread', () => {
       const threadId = ((await started.json()) as ThreadDTO).id;
       const { versionId: v2 } = await call('primer_add_version', { documentId, format: 'html', content: DOC });
 
-      const before = (await (await app.request(`/api/documents/${documentId}/events?namespace=primer&include=lifecycle`, {
+      const before = (await (await app.request(`/api/documents/${documentId}/events?namespace=primer`, {
         headers: asUser(user.id),
       })).json()) as EventsListResponse;
       const since = before.events.at(-1)!.id;

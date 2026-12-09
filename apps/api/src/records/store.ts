@@ -105,11 +105,11 @@ async function writeInTx(tx: Tx, documentId: string, user: Caller, ops: RecordOp
       const data = op.verb === 'update' ? { ...row!.data, ...op.data } : op.data;
       if (Buffer.byteLength(JSON.stringify(data)) > MAX_RECORD_BYTES) throw new Refused(bad(`${at}the merged record is over ${MAX_RECORD_BYTES} bytes`, 'Keep each record under 64 KB.'));
       await tx.execute(sql`
-        INSERT INTO doc_records (document_id, collection, record_id, data, version, updated_by, updated_via, updated_at)
-        VALUES (${documentId}, ${op.collection}, ${op.recordId}, ${JSON.stringify(data)}::jsonb, 1, ${user.id}, ${JSON.stringify(user.via)}::jsonb, now())
+        INSERT INTO doc_records (document_id, collection, record_id, data, version, updated_by, updated_at)
+        VALUES (${documentId}, ${op.collection}, ${op.recordId}, ${JSON.stringify(data)}::jsonb, 1, ${user.id}, now())
         ON CONFLICT (document_id, collection, record_id)
         DO UPDATE SET data = EXCLUDED.data, version = doc_records.version + 1, updated_by = EXCLUDED.updated_by,
-                      updated_via = EXCLUDED.updated_via, updated_at = now()
+                      updated_at = now()
       `);
     }
     changed.add(op.collection);

@@ -184,7 +184,7 @@ async function draftWidgetInner(
     if (existing) {
       await db
         .update(widgets)
-        .set({ draftSource: source, draftRows, draftCollection: collection, draftErrors: rendered.errors, updatedBy: user.id, updatedVia: user.via, updatedAt: new Date() })
+        .set({ draftSource: source, draftRows, draftCollection: collection, draftErrors: rendered.errors, updatedBy: user.id, updatedAt: new Date() })
         .where(eq(widgets.id, widgetId));
     }
     return invalid(`The draft has ${rendered.errors.length} error${rendered.errors.length === 1 ? '' : 's'}; the live widget is unchanged.`, rendered.errors);
@@ -206,7 +206,7 @@ async function draftWidgetInner(
     blockId = existing.blockId;
     await db
       .update(widgets)
-      .set({ draftSource: source, draftRows, draftCollection: collection, draftErrors: null, updatedBy: user.id, updatedVia: user.via, updatedAt: new Date() })
+      .set({ draftSource: source, draftRows, draftCollection: collection, draftErrors: null, updatedBy: user.id, updatedAt: new Date() })
       .where(eq(widgets.id, widgetId));
   } else {
     try {
@@ -214,7 +214,7 @@ async function draftWidgetInner(
     } catch (err) {
       return { ok: false, code: 'bad_request', message: `Could not place the widget: ${(err as Error).message}`, fix: 'Read the document and pass a current afterBlockId, or leave it out.' };
     }
-    await db.insert(widgets).values({ id: widgetId, documentId, blockId, draftSource: source, draftRows, draftCollection: collection, updatedBy: user.id, updatedVia: user.via });
+    await db.insert(widgets).values({ id: widgetId, documentId, blockId, draftSource: source, draftRows, draftCollection: collection, updatedBy: user.id });
   }
   return {
     ok: true,
@@ -285,7 +285,6 @@ async function publishWidgetInner(
       draftCollection: null,
       draftErrors: null,
       updatedBy: user.id,
-      updatedVia: user.via,
       updatedAt: new Date(),
     })
     .where(

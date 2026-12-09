@@ -61,6 +61,11 @@ await build({
   outfile: resolve(apiRoot, 'dist/jobs/purge-cli.js'),
 });
 
+await build({
+  ...common,
+  entryPoints: [resolve(apiRoot, 'src/jobs/provision-cli.ts')],
+  outfile: resolve(apiRoot, 'dist/jobs/provision-cli.js'),
+});
 // The widget raster script runs as a child process of its own (widgets/raster.ts).
 await mkdir(resolve(apiRoot, 'dist/widgets'), { recursive: true });
 await copyFile(
@@ -94,5 +99,5 @@ await copyFile(
 );
 
 console.log(
-  `api build complete: dist/index.js, dist/db/migrate.js, dist/jobs/purge-cli.js, dist/companion/v1.js, dist/companion/mermaid-v${mermaidVersion}.js`,
+  `api build complete: dist/index.js, dist/db/migrate.js, dist/jobs/purge-cli.js, dist/jobs/provision-cli.js, dist/companion/v1.js, dist/companion/mermaid-v${mermaidVersion}.js`,
 );

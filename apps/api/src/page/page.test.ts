@@ -54,7 +54,7 @@ const AGENT = {
   id: 'mock-user-1',
   email: 'mock@polygon.technology',
   displayName: 'Mock',
-  via: keyProvenance('mock-user-1', { id: '0193a000-0000-7000-8000-00000000a6e3', name: 'Page agent', scopes: ['documents:read', 'documents:write'] }),
+  via: keyProvenance('mock-user-1', { id: '0193a000-0000-7000-8000-00000000a6e3', name: 'Page agent' }),
 };
 
 async function uploadPage(app: ReturnType<typeof createApp>, html: string): Promise<string> {
@@ -168,7 +168,7 @@ describe('live HTML pages', () => {
     const agent = AGENT;
     expect(await setLivePageText(storage, documentId, agent, { p3: 'Hacked' })).toMatchObject({ ok: false, code: 'bad_request' });
     expect(await setLivePageText(storage, documentId, agent, { p1: 'Yearly report' })).toMatchObject({ ok: true, value: { changed: ['p1'] } });
-    expect(hub.patches.at(-1)!.by).toMatchObject({ source: 'ai', actorId: 'mock-user-1' });
+    expect(hub.patches.at(-1)!.by).toMatchObject({ actorId: 'mock-user-1', via: { kind: 'api_key', label: 'Page agent', agent: null } });
 
     // A person types markup into the paragraph, and a socket writer adds a key that is no pid.
     const ydoc = hub.docs.get(documentId) as Y.Doc;

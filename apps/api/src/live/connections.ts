@@ -3,7 +3,7 @@ import { and, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
 import type { PresentActor, Provenance } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
 import { liveConnections, users } from '../db/schema.ts';
-import { actorLabel, viaDTO } from '../lib/provenance.ts';
+import { viaDTO } from '../lib/provenance.ts';
 
 // y/hub rechecks sockets per document, never per user or token. To close a
 // signed-out user's or a revoked token's open sockets, Primer remembers which
@@ -96,9 +96,10 @@ export async function presentOn(documentIds: string[], viewerId: string): Promis
     if (seen.has(`${r.documentId} ${id}`)) continue;
     seen.add(`${r.documentId} ${id}`);
     const list = out.get(r.documentId) ?? [];
-    list.push({ id, name: actorLabel(r.displayName, r.via), via: viaDTO(r.via) });
+    list.push({ id, name: r.displayName, via: viaDTO(r.via) });
     out.set(r.documentId, list);
   }
-  for (const list of out.values()) list.sort((a, b) => a.name.localeCompare(b.name));
+  const agentOf = (a: PresentActor) => a.via?.agent?.label ?? a.via?.label ?? '';
+  for (const list of out.values()) list.sort((a, b) => a.name.localeCompare(b.name) || agentOf(a).localeCompare(agentOf(b)));
   return out;
 }

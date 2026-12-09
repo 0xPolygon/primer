@@ -1,145 +1,284 @@
 # Identity as authorizations: design
 
-Status: agreed 2026-12-09 (owner; Daryl Collins' proposal "Agent identity in Primer",
-https://primer.polygon.tools/d/01a25a8d-70ec-7538-a588-29e2e8a2fe54, adopted with the additions below; reply posted in
-#wg_aiden). Replaces the agent-row identity model in #193. Builds on chunk 1 (#193), adapts chunks 2 and 3 (#194, #195).
+Status: rev 4. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+
+Rev 4: one way in: every client signs in with the authorization code flow and PKCE, clients register themselves, and
+the device grant and the old device login are removed (D13).
+
+Rev 3: connectors and old device logins map to the default bundle, with no end date (Cutover); no fixed lifetime
+anywhere, and sessions keep their cookie while they slide (D6); SCIM deprovisioning is the next change (D14); every
+record event, its payload and audience are listed (D7); filing in a folder is personal and not recorded.
 
 ## Intent
 
-Primer cannot know whether a caller is an AI agent; it knows who approved a credential and what that credential allows.
-So identity stays with accountable principals (people, and service accounts such as Claude Tag), and everything that
-acts for a principal (MCP connectors, CLIs like padd, AidenHQ instances, scripts) is an **authorization**: a named,
-scoped, listable, revocable OAuth grant or API key. The server enforces the principal's live access narrowed by the
-authorization's scopes, and every write records which authorization made it. One rule for every way of connecting.
+Primer cannot know what kind of program holds a credential. It knows two things: who approved the credential, and what
+the credential allows. Identity therefore stays with accountable **principals**: people, and service accounts that sign
+in through the identity provider. Anything that acts for a principal is an **authorization**: an OAuth grant or an API
+key that is named, scoped, listable and revocable. MCP connectors, CLIs, scripts and agent platforms are all
+authorizations. The server enforces the principal's live access narrowed by the authorization's scopes, and every change
+records which authorization made it.
 
-## Principles (from the proposal)
+## Principles
 
-- Principals are people and service accounts. Software acting for a person is not a principal.
-- Each deployment trusts one issuer; sign-in is OIDC (Okta at Polygon; for AidenHQ's bundled Primer, the AidenHQ
-  instance). No proxy sign-in.
-- Delegation is an authorization, not an identity.
-- Crossing trust domains is federation or a grant, never a shared database or a trusted header.
+1. Principals are people and service accounts, and every principal can sign in through the deployment's identity
+   provider. No principal exists that cannot sign in.
+2. Each deployment trusts one OIDC issuer. There is no proxy sign-in.
+3. Delegation is an authorization, not an identity. Every new authorization's scopes were chosen by a person in a
+   session.
+4. The write record stores facts only: a session, or which authorization, plus the agent label as asserted. It stores no
+   verdict about what kind of actor made the change.
+5. Primer's own events live in a namespace only the server writes.
 
 ## Decisions
 
-1. **No agent rows.** Remove `users.kind`, `users.via_user_id`, migration 0017's agent conversion, `routes/agents.ts`,
-   the Agents settings section, `ensureOAuthAgent`, and every kind-keyed rule (editor cap, forced-private, thread
-   rule, NOT_GRANTABLE-for-agents). The identity migration is 0015 on master (bottom of the stack); c1's migrations renumber above it and its old
-   0017_agent_identities is deleted (see the plan).
-2. **Write provenance.** Every authored row and event records `via`: either the principal's browser session, or an
-   authorization (its id and its label, copied at write time, plus an optional agent label, below). History reads
-   "Mudit via AidenHQ" or "Researcher (via Mudit)" and survives revocation. Covers documents, versions, threads,
-   comments, events and status, suggestions, live (y/hub) edits, records and widgets (`updated_by` in #195 stays a
-   principal id; provenance is recorded beside it).
-3. **Agent label.** An authorization may name the acting agent per request (header `Primer-Agent: <stable id>;
-   label="Researcher"`). It is display and attribution only, never used for authorization. Accepted only on bearer
-   requests; recorded with the write. This lets one AidenHQ grant cover ~10 named agents. (Upgrade path if agents ever
-   call Primer directly: RFC 8693 token exchange with an actor.)
-4. **Scopes.** Six consent-level scopes, each a bundle of fine route scopes (the fine `ROUTE_SCOPES`/`TOOL_SCOPES`
-   tables stay; existing keys keep exactly their fine scopes, so nothing widens at cutover):
-   | Scope | Fine scopes | Covers |
-   |---|---|---|
-   | `read` | documents:read, users:read | docs, versions, comments, live doc, records, widgets, events + streams, people, user lookup |
-   | `write` | documents:write, comments:write, events:write | create (incl. live/immutable choice), versions, live edits, records, widgets, comments, replies, resolve, suggestions, events, status |
-   | `share` | collaborators:manage, documents:publish (new) | collaborators; making a document org-visible, incl. at creation |
-   | `share_external` | documents:share_external (new) | every external-share route |
-   | `delete` | documents:delete (new) | delete and restore (restore of a doc with an external share also needs `share_external`) |
-   | `decide` | (flag) | writes through this authorization count as the principal's own word, like session writes |
-   Owner actions that were NOT_GRANTABLE become grantable fine scopes. Session-only stays: token/grant management,
-   device approval, OAuth consent, admin, folders, presence heartbeat.
-5. **Consent.** The consent page shows the scopes the client requests; `read`, `write`, `share` ticked;
-   `share_external`, `delete`, `decide` unticked; a "Full access" switch ticks all. The person names the grant
-   (pre-filled from the client name). Refresh never widens scopes. Consent form is CSRF-protected in every mode.
-   Granted scopes are returned in the token response; `403 insufficient_scope` advertises what is missing.
-6. **Grants as records.** OAuth grants and API keys are listed together in settings: label, scopes, created, last
-   used, expiry; rename and revoke. Revoking a grant revokes its whole token family and closes its SSE streams and live
-   sockets on every replica. `/oauth/revoke` (RFC 7009) still ends only the presented token (a refresh token with its
-   rotation family). Keys may carry an expiry (the settings form defaults to 90 days; an API request without
-   `expiresAt` gets no expiry, and without `scopes` gets every scope except `decide`, as before).
-7. **Defaults for documents created through an authorization:** private, like Google Docs (owner, 2026-12-09, final).
-   An authorization holding `share` (ticked by default) may make a document org-visible, at creation or later, where
-   relevant or when asked; agents decide that themselves. `visibility` lands on create (REST, MCP, and the Claude
-   plugin's create tool) in the same change. padd and Claude Tag pass `visibility: org` where they mean it before
-   cutover.
-8. **"Is this the person's own act?"** = written through a session, or through an authorization with `decide`. One
-   rule replaces the three AI-vs-human checks (MCP channel, users.kind, records route).
-9. **Device grant.** Replace the custom `/api/device` JSON flow with the standard OAuth 2.0 Device Authorization Grant
-   (RFC 8628): `device_authorization_endpoint` in metadata, `/oauth/token` with
-   `urn:ietf:params:oauth:grant-type:device_code`. The approval page is the consent page (label + scopes). It issues
-   an OAuth grant (access + rotating refresh), not a 90-day person PAT. The published stdio MCP CLI migrates; the old
-   `/api/device` endpoints answer with an upgrade message (not silently broken).
-10. **Audience binding.** Tokens are bound to Primer (RFC 8707 `resource`); accepted on REST and `/mcp`. The claude.ai
-    connector's `scope=primer` and `resource=<issuer>/mcp` keep working (`primer` = the default bundle).
-11. **Hosted callbacks.** No allowlist change: hosted AidenHQ instances use the device grant.
-12. **No proxy mode.** Remove `AUTH_MODE=proxy`, `auth/proxy.ts`, its consent branch, config, docs, changesets, and
-    its y/hub auth-plugin paths (#194). Sign-in is OIDC with a configurable issuer (generalise the Okta adapter).
-13. **Provisioning step.** A supported, declarative operator command (`primer provision`): ensure this principal
-    (person or service account, keyed by issuer + subject) and this scoped key (given its hash, scopes, label, optional
-    expiry) exist; safe to repeat. Used by AidenHQ's bundled Primer instead of SQL writes, and by Claude Tag.
-14. **Claude Tag.** `service-claude` becomes an ordinary service account principal. No revoke-first: provision its key,
-    move ownership, verify org publishing, then retire old service tokens. The admin service-token routes stay until
-    the move is done (dated operator step).
-15. **Cutover.** Every key carries explicit scopes; there is no unscoped path (Daryl, 2026-12-09). Existing OAuth
-    grants get `read`+`write`+`share` (fine: documents:read, users:read, documents:write, comments:write, events:write,
-    collaborators:manage, documents:publish). Existing scoped keys keep their fine scopes, and keys holding
-    documents:write also get documents:publish so they can still publish to the org (by asking for it explicitly). Existing unscoped keys map to the explicit full set minus `decide`.
-    One behaviour for every credential.
-16. **Claude Tag keeps the `service-claude` principal id** (no ownership move): it becomes an ordinary service account
-    in place, gets a provisioned scoped key, then the old service tokens retire.
-17. **AidenHQ's bundled OIDC issuer emits the existing Primer user id as `sub`**, so Primer needs no (issuer, sub)
-    mapping table.
-18. **`visibility` on create** (REST and MCP) lands in the same change.
-19. **PR shape (Daryl, owner 2026-12-09):** the identity change is its own PR against master at the bottom of the stack
-    (scopes, grants and consent, write provenance + events API, device grant, audience binding, provisioning, no proxy
-    mode; on master there are no agent rows). #193 then merges it and deletes its agent-row code; #194/#195 adapt.
+### D1. No agent rows
+No `users.kind`, no `via_user_id`, no agent users. Everything that acts for a principal is an authorization.
 
-## Build requirements (Codex Sol-high review of this spec, 2026-12-09)
+### D2. Scopes
+Five consent scopes, each a bundle of fine route scopes. The route table is an allow-list: a route that is not
+classified is refused to every bearer.
 
-1. **Per-operation checks, including arguments.** Creating org-visible needs `documents:write` + `documents:publish`;
-   a visibility-only PATCH needs the scope for that transition; collaborator-by-email also needs `users:read`; restore
-   that would reactivate an external share needs `share_external`, checked atomically. Session-only routes reject every
-   bearer, scoped or not. Coverage tests span REST routes, MCP tools and hub (socket) actions.
-2. **No capability change at cutover**, proven by a test comparing old vs new effective permissions for each existing
-   credential type (private documents, collaborator management, comment edits, live ops). Bearer hub access stays
-   read-only (including awareness); live edits go through the MCP/REST ops path.
-3. **Provenance snapshot on every mutation:** principal, authorization id + label, agent label, and `own_act`
-   (session, or authorization with `decide`). Legacy and system writes are marked as such. Same server context for
-   REST, MCP, hub edits, records, widgets, suggestions and derived events.
-4. **Comment edits:** an authorization may edit or delete only comments it wrote, unless it has `decide` (owner
-   decision 2026-12-09); a session may edit its principal's comments as today. Resolving threads is `write`.
-5. **Primer-Agent header:** one value, only on authenticated bearer REST/MCP requests; rejected on session, consent and
-   hub requests; invalid bearer auth fails before any cookie fallback. ID: bounded ASCII, scoped to the authorization.
-   Label: bounded, normalized, no control or bidi characters. Escaped wherever rendered (HTML, Markdown, logs), and
-   always shown with the principal and grant ("Researcher (via Mudit, AidenHQ)").
-6. **Consent and refresh** bind to one persisted grant: single-use, session-bound CSRF transaction fixing client,
-   requested scopes and resource. Full access available when requested. Existing consent skips the prompt only within
-   its approved scopes and resource. `primer` + `<issuer>/mcp` stay valid under one explicit Primer audience. Rotation,
-   replay detection and revocation serialize on the grant; client, audience and scope ceiling never change.
-7. **Device grant (RFC 8628):** redemption bound to the client and a one-use, unexpired device code; user-code attempts
-   rate-limited across replicas; the approval page shows the signed-in account, requested scopes and the client label
-   marked unverified; clients honour `interval` and persistent `slow_down` (+5s); device codes never reach model
-   output; refresh serialized; logout revokes. The old `/api/device` endpoints keep working through the CLI rollout
-   (both login paths ship first), then answer with an upgrade message.
-8. **Revocation by grant id across replicas:** access and refresh tokens and connection registrations (SSE watchers,
-   live_connections) link to the grant; revoking a grant revokes all of them and closes streams and sockets on every
-   replica (cross-replica notification, retries, bounded expiry on both branches).
-9. **Staged cutover:** schema first; legacy access-token rows without a family id drain under an explicit policy
-   (expire at their 1 h TTL; refresh issues a family). Old device endpoints stay through the client rollout; bearer
-   self-logout kept. Claude Tag and padd send explicit visibility and are verified publishing before old credentials
-   retire. Bundled AidenHQ upgrade is gated on its OIDC issuer and subscriber readiness. `(issuer, sub)` maps to
-   existing principal ids. Where the old 0017 ever ran (dev/staging), a forward repair migration converts it.
-10. **Legacy unscoped keys** map to the explicit full scope set minus `decide` (it is a new meaning no old credential
-    had); the new "Full access" switch includes `decide` (owner decision 2026-12-09).
+| Scope | Covers |
+|---|---|
+| `read` | documents, versions, comments, events and streams, people, user lookup |
+| `write` | create (including the live or immutable choice), versions, comments, replies, resolving threads, events, status, folders |
+| `share` | collaborators; making a document org-visible, at creation or later |
+| `share_external` | every external-share route |
+| `delete` | delete and restore (restoring a document with an external share also needs `share_external`) |
 
-## Out of scope / later
+Session-only, for every bearer: creating, listing and changing keys and grants; OAuth consent; admin.
+A bearer may still revoke itself (logout).
 
-Workload Authorization Grants for service accounts (0xPolygon/primer#199). DPoP. ID-JAG / Okta XAA / enterprise-managed
-authorization. Okta deprovisioning feed (before hosted rollout, separate). AidenHQ side (connector scopes + agent label,
-OIDC issuer for the bundle, provisioning call) lands as AidenHQ PRs.
+A stored scope list that is empty or contains nothing recognised is refused, never read as access.
 
-## Risks
+### D3. Consent
+- The consent page shows every scope, whatever the client requested. `read`, `write` and `share` are ticked;
+  `share_external` and `delete` are unticked. A "Full access" switch ticks all five.
+- The person names the grant; the field is pre-filled from the client name.
+- The consent transaction is single-use, bound to the session, and fixes the client, redirect URI, PKCE challenge,
+  resource and the scopes offered.
+- A grant's scopes never change in place: approving a different set replaces the grant. Settings can narrow a grant or
+  revoke it; widening goes through consent again.
+- A refresh never widens a grant.
 
-- Data migration from agent rows (none in production: #193 is unmerged; bundled AidenHQ installs have one agent row,
-  "AidenHQ agents", whose documents move to the owner).
-- Deployed clients: claude.ai connector, stdio CLI, padd, Claude Tag. Each keeps working or gets an explicit upgrade.
-- Live editing (#194/#195) stores actor ids permanently; provenance must be in place before it ships.
+### D4. Authorizations are records
+- Keys and grants are listed together in settings with their label, scopes, key prefix, created, last used and expiry.
+  Each can be renamed or revoked.
+- Revoking a grant revokes all of its tokens and closes its streams.
+- `/oauth/revoke` revokes the one login (its refresh family), not the whole grant. Revoking a whole grant is a settings
+  action. Replaying a rotated refresh token revokes the whole grant.
+
+### D5. Every new credential is chosen
+- Creating a key requires scopes, through the API as well as the form. A request without `scopes` is refused.
+- A new key gets a default expiry of 90 days. The person can choose another expiry, or none, when creating it.
+  Admin service tokens (D11) keep today's default: no expiry unless one is given.
+
+### D6. Lifetimes
+Once someone has signed in or approved a grant, their access stays for as long as they use it. Sessions and grants
+have no fixed lifetime, and there is no interim cap:
+- Browser sessions slide, as today: 14 days, extended while in use. When the server extends a session it sends the
+  cookie again with a fresh `Max-Age`, so the browser keeps it as long as the server does.
+- OAuth grants have no fixed end. Refresh tokens rotate on every use and lapse after 30 days without use, as today. An active connection never forces a new sign-in.
+- Keys end at their chosen expiry, or never if none was chosen.
+
+Why a key gets a default expiry and a grant does not: nothing renews a key, so a forgotten key stays valid until
+someone revokes it, and the default expiry bounds that. A grant renews itself only while it is used (each refresh is
+use), and 30 days without use ends it. This matches common practice: Google, GitHub and Slack grants to third-party apps
+last until they are revoked or go unused, and a person who leaves is cut off by deprovisioning from the identity
+provider (SCIM), not by expiring every grant.
+
+Access ends on revoke, on the inactivity limits above, or when the principal leaves the identity provider (D14).
+
+### D7. The write record lives in events
+- Every change to who can see or do something emits an event carrying the record. Other writes whose record no returned
+  column carries emit one too. Each is written in the same transaction as the change.
+- The record is `via`: `{ kind: 'session' | 'api_key' | 'oauth_grant' | 'system', authId, label, agent }`. `label` is
+  the authorization's label copied at write time, so history reads correctly after a rename or revoke.
+- The events API returns `via`. Comments and threads also return `via` (author, resolver), because readers use it.
+- No record columns that nothing returns.
+- Record events use namespace `primer` (D16) and audience `author`: the acting principal and the document's owner read
+  them, and no one else. Today the owner sees all of these facts and the actor saw them when acting, so no one learns
+  more than the screens show. A commenter cannot read the collaborator list or external recipients from the events API.
+- A payload carries the facts themselves, so a record stays readable after the rows it names change. People are
+  `{ id, email, name }` as they were at write time. Comment records carry ids only, never comment bodies.
+
+| Type | Emitted when | Payload |
+|---|---|---|
+| `document-created` | a document is created (upload, MCP) | `title`, `visibility` |
+| `document-updated` | title or description changes | `title` and/or `description`, each `{ from, to }` |
+| `visibility-changed` | visibility changes | `from`, `to` |
+| `document-deleted` | a document is deleted | `title` |
+| `document-restored` | a deleted document is restored | `title` |
+| `version-added` | a version is added | `versionNumber` (event `versionId` names the version) |
+| `version-note-updated` | a version's note changes | `versionNumber`, `note` |
+| `collaborator-added` | a person gets access | `person`, `role` |
+| `collaborator-role-changed` | a collaborator's role changes | `person`, `from`, `to` |
+| `collaborator-removed` | a collaborator loses access | `person`, `role` (the role they had) |
+| `external-share-created` | an external share is created | `shareId` |
+| `external-share-published` | a version is published to the share | `shareId`, `versionNumber` |
+| `external-share-revoked` | an external share is revoked | `shareId` |
+| `external-recipient-added` | a recipient is added | `shareId`, `recipientId`, `email` |
+| `external-recipient-removed` | a recipient is removed | `shareId`, `recipientId`, `email` |
+| `thread-reopened` | a resolved thread is reopened | `threadId` |
+| `comment-edited` | a comment is edited | `threadId`, `commentId` |
+| `comment-deleted` | a comment is deleted | `threadId`, `commentId` |
+| `comment-restored` | a deleted comment is restored | `threadId`, `commentId` |
+
+- A coverage test enumerates every non-GET route and every MCP write tool, and exempts nothing a token can call. Writes
+  that are personal to the caller have no document record, and are listed by name with that reason: a bearer revoking
+  itself, and the caller's own folders (create, rename, delete, and filing a document in one or taking it out).
+  Folders are personal: no one else sees them, and filing never changes who can see or do anything with the document.
+
+### D8. Comment editing
+A session edits and deletes its principal's comments. An authorization edits and deletes only the comments it wrote.
+
+### D9. Agent label
+- `Primer-Agent: <id>; label="<label>"` names the acting agent. It is accepted only on authenticated bearer requests
+  and refused elsewhere.
+- It is attribution only: recorded as asserted by that authorization, never read by a permission check, and open to
+  any integration.
+- The principal, the authorization label and the agent label are returned as separate fields. `authorDisplayName`
+  means what it means today: the principal's name.
+- Clients show the principal first and never truncate it. A 64-character agent label leaves the principal's name fully
+  visible.
+- An agent with no person behind it is a service account principal (D11). Its own name is the principal.
+
+### D10. Visibility on create
+- `visibility` is accepted on create (REST and MCP).
+- A document created through an authorization starts private unless the request asks for `org`, which needs `share`.
+- A document created in a session keeps today's default.
+
+### D11. Service accounts
+- A service account is an account in the identity provider. It signs in as itself and creates its own key in a session.
+- Migrating the Claude assistant from the seeded `service-claude` row:
+  1. Create its identity-provider account.
+  2. It signs in and creates a scoped key.
+  3. What `service-claude` owns moves to it.
+  4. The assistant switches to the new key.
+  5. `service-claude`'s tokens retire and the row is removed.
+- The existing service tokens keep working until step 4, so the assistant never stops working. The admin service-token
+  routes stay until step 5.
+
+### D12. `provision`
+- `provision` is for installs that start with nobody at a browser. It is built into the released image as an entry
+  point, like the purge job, so the same command runs in the image, in a bundled install and locally.
+- It ensures that a principal (identity-provider issuer and subject) and a scoped key (given its hash, label, scopes
+  and expiry) exist. It is safe to repeat.
+- It refuses to name an existing person's id, and refuses full access for a service principal.
+- It has `list` and `revoke`.
+- The runbook says who runs it and with what access.
+- A container test runs it inside the built image.
+
+### D13. One way in
+- Every client signs in with the OAuth authorization code flow and PKCE (S256): the claude.ai connector, other remote
+  MCP clients, self-hosted agent platforms and the stdio MCP server. There is no device grant and no other sign-in
+  flow.
+- Clients register themselves (RFC 7591) at the endpoint the authorization-server metadata advertises. Registration is
+  open and rate-limited. A callback is any `https` URL, or a loopback `http` URL (`127.0.0.1`, `[::1]`, `localhost`) on
+  any port (RFC 8252), with no fragment and no userinfo. `/authorize` matches the callback exactly, a loopback one on
+  any port. Clients are public and PKCE is required. Client ID metadata documents (CIMD) can come later, for clients
+  that are publicly reachable.
+- Why: it is the flow the MCP authorization specification describes, and the one remote MCP servers such as Linear,
+  Notion, Atlassian and Sentry run. One flow means one consent page, one set of safeguards and one code path. A
+  self-hosted platform, including one on a private network or tailnet, registers its own `https` callback: the
+  person's browser must reach it, Primer never does.
+- The stdio MCP server is a fixed public client (`primer-mcp`, registered with a loopback callback). It listens on
+  `127.0.0.1` on a free port, opens the browser, and receives the code there.
+- A client with no browser at hand (a CLI on a remote machine or in an SSH session) uses a scoped key from settings
+  (D5).
+- Risks and safeguards:
+  - Client impersonation: anyone can register any name. The consent page marks every client unverified, except the
+    claude.ai connector (its known callback, registered alone), which is shown under its known name.
+  - Consent phishing: anyone can send a person a link to the consent page for a client they registered. The page shows
+    first and prominently where approving sends the access (the callback host), then the signed-in account and the
+    scopes. A malformed request shows an error on Primer rather than redirecting to the callback.
+  - Silent consent reuse: an existing grant that covers the request skips the page only for a verified client, for the
+    same client and its registered callback. An unverified client gets the page every time.
+  - Code theft: the code goes only to the registered callback, and only the holder of the PKCE verifier redeems it.
+- Approval issues a grant (D4), listed and revocable in settings like any grant.
+- The old device login (`/api/device`) and its page are removed in this change. Keys it issued keep working with the
+  default bundle (Cutover).
+
+### D14. Leaving the identity provider ends access
+- Delivered by SCIM 2.0 in the next change, with an owner on the PR. It is a gate before any hosted rollout.
+- The identity provider (Okta, or any SCIM provider) sends `active=false` when a person is deactivated or unassigned
+  from Primer. Primer disables the principal and, in one transaction, deletes its sessions, revokes its keys and deletes
+  its grants (their tokens cascade). It then rechecks open streams, which close. Reactivation requires a fresh sign-in;
+  nothing revoked comes back.
+- Suspension is not a deprovisioning signal.
+- Before hosted rollout, a test on a real identity-provider test user: deactivation and unassignment each end live
+  sessions, keys, grants and open streams.
+- No fail-closed freshness window: requiring a recent identity-provider check would pause everyone during an
+  identity-provider outage, and every self-hosted install without SCIM. Comparable services do not do it.
+- Possible later: an admin "deactivate in Primer" action, and a periodic status poll as a backstop.
+
+### D15. Audience binding (RFC 8707)
+`resource` is the issuer or `<issuer>/mcp`. A token issued for either works on REST and on `/mcp`. Clients that send
+`scope=primer` get the default bundle (`read`, `write`, `share`).
+
+### D16. The `primer` event namespace
+Only the server writes events in `primer` or beneath it. A client write there is refused.
+
+## Cutover: existing credentials keep what they had
+
+Existing credentials keep working, with exactly the access they had before. The migration writes each one's scopes
+explicitly, so nothing is left unscoped afterwards.
+
+| Existing credential | Before | After |
+|---|---|---|
+| Unscoped API key a person created | everything the principal can do | all five scopes |
+| Key from the old device login (`/api/device`) | everything the principal can do | the default bundle: `read`, `write`, `share` |
+| Scoped API key | its scopes; could not widen to org, delete or share externally | exactly its scopes, plus `documents:create_org` if it could create documents |
+| OAuth grant (MCP connectors) | everything the principal can do | the default bundle: `read`, `write`, `share` |
+| Admin service token | its scopes | exactly its scopes (plus `documents:create_org` as above), until D11 retires it |
+
+Connectors and old device-login keys get the bundle a person approving today gets by default, so the same client holds
+the same access whenever it connected. Keys people created keep exactly what they had. The mapping has no end date:
+each credential lives by D6.
+
+`documents:create_org` (in `share`) lets a key create org-visible documents, as create-capable keys did before, without
+the right to widen an existing document later. The migration adds it once, to keys holding `documents:write`.
+
+Declared differences for existing credentials:
+1. Managing keys and grants becomes session-only (D2). Self-revocation stays.
+2. An authorization edits or deletes only comments it wrote (D8). Before, any credential could edit its principal's
+   comments.
+3. Documents created through an authorization start private unless the request asks for `org` (D10). Before, they were
+   org-visible. Clients that mean `org` send it.
+4. Connectors and old device-login keys lose `delete` and `share_external`. They get them back by connecting again and
+   ticking them.
+
+Nothing else changes for an existing credential. The upgrade test checks this mapping and the four differences; it
+does not claim to prove that nothing else changes.
+
+## Deploy
+
+The first deploy stops every old replica, migrates, then starts the new version. Old and new versions never run side
+by side, so the migration adds no compatibility paths for them.
+
+## In this change
+D1 to D13, D15 and D16, including the stdio MCP server's sign-in.
+
+## Separate changes, each landing with its consumer
+- Identity-provider deactivation by SCIM (D14): the next change, before any hosted rollout.
+- Revocation across replicas and a shared rate limiter: with the multi-replica change, where streams first fan out
+  across processes.
+- Workload Authorization Grants for service accounts: #199.
+
+## Checks
+- A request without scopes cannot create a key. A token whose stored scopes are empty or unrecognised is refused.
+- After two changes to one document through two authorizations, both are recoverable from the events API.
+- Each record event is readable from the event alone, and a commenter cannot read the collaborator list or external
+  recipients from the events API.
+- Registration accepts an `https` or loopback callback and refuses any other. The consent page marks an unverified
+  client and shows its callback host, and an unverified client never skips it.
+- The stdio MCP server signs in over a loopback redirect.
+- A session extended by use gets its cookie again with a fresh `Max-Age`.
+- With a 64-character agent label, the principal's name is fully visible, and `authorDisplayName` matches today.
+- The connector's consent page shows `share_external` and `delete`, unticked.
+- `provision` runs inside the built image and refuses an existing person's id.
+- A client write to `primer/*` is refused.
+- Every existing credential type authenticates after the migration, with the scopes in the cutover table.
+- No principal exists that cannot sign in, once D11's migration is complete.
+- Before merge, a staging run with the real clients: the hosted connector, the stdio MCP server, a key-based
+  integration, and the service account.

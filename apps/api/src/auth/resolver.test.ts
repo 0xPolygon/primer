@@ -1,10 +1,16 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Hono } from 'hono';
-import type { AppVariables } from '../app.ts';
+import { eq } from 'drizzle-orm';
+import { createApp, type AppVariables } from '../app.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
 import { mockMultiResolver, makeOktaResolver, MOCK_USER } from './resolver.ts';
-import { createSession } from './session.ts';
+import { createSession, SESSION_TTL_MS } from './session.ts';
 import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
+import { sessions, users } from '../db/schema.ts';
 
 function makeReq(cookieHeader?: string) {
   const app = new Hono<{ Variables: AppVariables }>();
@@ -51,6 +57,41 @@ describe('oktaResolver (real path via lookupSession)', () => {
     const resolver = makeOktaResolver({ cookieName: 'primer_sid' });
     const got = await makeReq(`primer_sid=${id}`).run(resolver);
     expect(got).toBe(userId);
+  });
+});
+
+describe('a sliding session keeps its cookie', () => {
+  it('re-sends the cookie with a fresh Max-Age when the session slides, and not otherwise', async () => {
+    const userId = `user-slide-${Math.random().toString(36).slice(2, 8)}`;
+    await db.insert(users).values({ id: userId, email: `${userId}@p.t`, displayName: userId });
+    const root = await mkdtemp(join(tmpdir(), 'primer-slide-'));
+    try {
+      const app = createApp({
+        storage: new FilesystemStorage(root),
+        notifier: new NoopNotifier(),
+        userResolver: makeOktaResolver({ cookieName: 'primer_sid' }),
+      });
+      // A fresh session's request runs its refresh after the response, so the
+      // slid session below is a separate one that request can't touch.
+      const { id: freshId } = await createSession({ userId, userAgent: null });
+      const { id } = await createSession({ userId, userAgent: null });
+      const fresh = await app.request('/api/me', { headers: { cookie: `primer_sid=${freshId}` } });
+      expect(fresh.status).toBe(200);
+      expect(fresh.headers.get('set-cookie')).toBeNull();
+
+      // Logged in 12 days ago: 2 days left, inside the slide threshold.
+      await db.update(sessions).set({ expiresAt: new Date(Date.now() + 2 * 24 * 3600_000) }).where(eq(sessions.id, id));
+      const slid = await app.request('/api/me', { headers: { cookie: `primer_sid=${id}` } });
+      expect(slid.status).toBe(200);
+      const cookie = slid.headers.get('set-cookie') ?? '';
+      expect(cookie).toContain(`primer_sid=${id}`);
+      const maxAge = Number(/Max-Age=(\d+)/.exec(cookie)?.[1]);
+      expect(maxAge).toBeGreaterThan(SESSION_TTL_MS / 1000 - 60);
+      expect(maxAge).toBeLessThanOrEqual(SESSION_TTL_MS / 1000);
+      expect(cookie).toContain('HttpOnly');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

@@ -12,6 +12,7 @@ import type {
 } from '@polygonlabs/primer-api-types';
 import { api } from '../lib/fetch.ts';
 import { bodyToText, mentionsIn, textToBody } from './commentBody.ts';
+import { authorVia } from '../components/AuthorName.tsx';
 
 /** The viewer as the store needs it: who they are and what they may do. */
 export type StoreViewer = { id: string; isOwner: boolean; canComment: boolean };
@@ -29,7 +30,8 @@ type Fetch = (path: string, init?: RequestInit) => Promise<Response>;
 export class PrimerThreadStore extends ThreadStore {
   private threads = new Map<string, ThreadData>();
   private anchors = new Map<string, LiveRangeAnchor>();
-  /** Display names of the people seen in threads. */
+  /** How each comment author is shown, by commentUserId: the person first,
+   *  then the authorization and agent the comment came through. */
   readonly names = new Map<string, string>();
   private subscribers = new Set<(threads: Map<string, ThreadData>) => void>();
   /** Set once the editor exists: thread creation reads its selection. */
@@ -79,7 +81,10 @@ export class PrimerThreadStore extends ThreadStore {
     const anchors = new Map<string, LiveRangeAnchor>();
     for (const dto of body.threads) {
       if (dto.anchor.type !== 'live-range' || (dto.anchor.tab ?? MAIN_TAB) !== this.tab) continue;
-      for (const c of dto.comments) this.names.set(c.authorId, c.authorDisplayName);
+      for (const c of dto.comments) {
+        const via = authorVia(c.via);
+        this.names.set(commentUserId(c), via ? `${c.authorDisplayName} (${via})` : c.authorDisplayName);
+      }
       threads.set(dto.id, this.toThreadData(dto, dto.anchor));
       anchors.set(dto.id, dto.anchor);
     }
@@ -220,8 +225,9 @@ export class PrimerThreadStoreAuth extends ThreadStoreAuth {
   }
   canCreateThread = () => this.viewer.canComment;
   canAddComment = () => this.viewer.canComment;
-  canUpdateComment = (comment: CommentData) => comment.userId === this.viewer.id;
-  canDeleteComment = (comment: CommentData) => comment.userId === this.viewer.id;
+  // A session edits every comment of its person (D8).
+  canUpdateComment = (comment: CommentData) => principalOf(comment.userId) === this.viewer.id;
+  canDeleteComment = (comment: CommentData) => principalOf(comment.userId) === this.viewer.id;
   canDeleteThread = () => false;
   canResolveThread = (thread: ThreadData) => this.mayResolve(thread);
   canUnresolveThread = (thread: ThreadData) => this.mayResolve(thread);
@@ -232,11 +238,27 @@ export class PrimerThreadStoreAuth extends ThreadStoreAuth {
   }
 }
 
+/**
+ * The editor names a comment's author by its user id alone, so a comment made
+ * through an authorization gets its own id (the person's, plus the
+ * authorization and agent), which the store names "Person (via …)".
+ */
+function commentUserId(c: CommentDTO): string {
+  if (!c.via || (c.via.kind !== 'api_key' && c.via.kind !== 'oauth_grant' && !c.via.agent)) return c.authorId;
+  return [c.authorId, c.via.authId ?? '', c.via.agent?.id ?? ''].join(VIA_SEPARATOR);
+}
+
+const VIA_SEPARATOR = '|';
+
+function principalOf(userId: string): string {
+  return userId.split(VIA_SEPARATOR)[0]!;
+}
+
 function toCommentData(c: CommentDTO): CommentData {
   const base = {
     type: 'comment' as const,
     id: c.id,
-    userId: c.authorId,
+    userId: commentUserId(c),
     createdAt: new Date(c.createdAt),
     updatedAt: new Date(c.updatedAt ?? c.createdAt),
     reactions: [],

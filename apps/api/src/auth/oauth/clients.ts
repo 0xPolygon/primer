@@ -4,14 +4,23 @@ import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
 import { generateClientId } from './tokens.ts';
 
-/**
- * Exact-URI allowlist. Add entries here as new MCP clients are onboarded.
- * Loopback URIs (http://127.0.0.1:<any port>) are always accepted for local dev.
- */
-export const REDIRECT_URI_ALLOWLIST: readonly string[] = [
-  'https://claude.ai/api/mcp/auth_callback',
-] as const;
+/** The one known client: claude.ai's connector, identified by its callback. */
+const VERIFIED_CALLBACKS: Readonly<Record<string, string>> = {
+  'https://claude.ai/api/mcp/auth_callback': 'Claude',
+};
 
+/** The stdio MCP server's fixed public client (migration 0015 seeds it). */
+export const MCP_CLI_CLIENT_ID = 'primer-mcp';
+
+const LOOPBACK = /^http:\/\/(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?(?=[/?]|$)/;
+
+/** A loopback URI without its port: RFC 8252 lets a native app pick any port. */
+const withoutLoopbackPort = (uri: string) => uri.replace(LOOPBACK, 'http://$1');
+
+/**
+ * Open registration (RFC 7591) accepts any https callback, or a loopback
+ * http one on any port (RFC 8252). No fragment and no userinfo.
+ */
 export function isRedirectUriAllowed(uri: string): boolean {
   let parsed: URL;
   try {
@@ -19,11 +28,28 @@ export function isRedirectUriAllowed(uri: string): boolean {
   } catch {
     return false;
   }
-  if (parsed.protocol === 'http:' &&
-      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')) {
-    return true;
-  }
-  return REDIRECT_URI_ALLOWLIST.includes(uri);
+  const authority = uri.split('//')[1]?.split(/[/?]/)[0] ?? '';
+  if (uri.includes('#') || authority.includes('@') || parsed.username || parsed.password) return false;
+  if (parsed.protocol === 'https:') return parsed.hostname !== '';
+  return parsed.protocol === 'http:' && LOOPBACK.test(uri);
+}
+
+/** Exact match against a registered URI; for loopback, any port. */
+export function redirectMatches(registered: readonly string[], requested: string): boolean {
+  if (registered.includes(requested)) return true;
+  if (!LOOPBACK.test(requested) || !URL.canParse(requested)) return false;
+  const bare = withoutLoopbackPort(requested);
+  return registered.some((r) => LOOPBACK.test(r) && withoutLoopbackPort(r) === bare);
+}
+
+/**
+ * The known name of a verified client, else null. Verified means the
+ * request's callback is a known one and the client registered nothing else,
+ * so a grant made there was approved for that callback alone.
+ */
+export function verifiedName(client: Pick<OAuthClientRow, 'redirectUris'>, redirectUri: string): string | null {
+  const name = VERIFIED_CALLBACKS[redirectUri];
+  return name && client.redirectUris.length === 1 && client.redirectUris[0] === redirectUri ? name : null;
 }
 
 export interface OAuthClientRow {

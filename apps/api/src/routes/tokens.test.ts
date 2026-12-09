@@ -13,7 +13,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { generateToken } from '../auth/tokens.ts';
 import { asUserJson } from '../test/harness.ts';
-import { LEGACY_FULL_ACCESS, type ApiTokenSummary, type ApiTokensListResponse, type CreateTokenResponse } from '@polygonlabs/primer-api-types';
+import { FULL_ACCESS, type ApiTokenSummary, type ApiTokensListResponse, type CreateTokenResponse } from '@polygonlabs/primer-api-types';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-tokens-test-'));
@@ -81,6 +81,7 @@ async function seedToken(
     name: opts.name ?? 'test token',
     tokenHash: minted.tokenHash,
     tokenPrefix: minted.tokenPrefix,
+    scopes: ['documents:read'],
     expiresAt: opts.expiresAt === undefined ? null : opts.expiresAt,
     revokedAt: opts.revokedAt ?? null,
     ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
@@ -273,22 +274,25 @@ describe('DELETE /api/tokens/:id', () => {
 });
 
 describe('POST /api/tokens', () => {
-  it('a request without scopes or expiry (as before) gets every scope but decide and no expiry; Full access holds every scope', async () => {
+  it('refuses a request without scopes; expiry defaults to 90 days, null means never; Full access holds every scope', async () => {
     const userId = await seedUser();
     await withApp(async (app) => {
       const post = (body: unknown) =>
         app.request('/api/tokens', { method: 'POST', headers: asUserJson(userId), body: JSON.stringify(body) });
       const none = await post({ name: 'a' });
-      expect(none.status).toBe(201);
-      const legacy = ((await none.json()) as CreateTokenResponse).summary;
-      expect([...legacy.scopes].sort()).toEqual([...LEGACY_FULL_ACCESS].sort());
-      expect(legacy.scopes).not.toContain('decide');
-      expect(legacy.expiresAt).toBeNull();
+      expect(none.status).toBe(400);
+      expect(((await none.json()) as { error: string }).error).toBe('scopes_required');
+      expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, userId))).toHaveLength(0);
+
+      const defaulted = ((await (await post({ name: 'd', scopes: ['read'] })).json()) as CreateTokenResponse).summary;
+      const days = (Date.parse(defaulted.expiresAt!) - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(89.9);
+      expect(days).toBeLessThanOrEqual(90);
 
       const full = await post({ name: 'b', scopes: 'full', expiresAt: null });
       expect(full.status).toBe(201);
       const summary = ((await full.json()) as CreateTokenResponse).summary;
-      expect(summary.scopes).toEqual(expect.arrayContaining(['decide', 'documents:delete', 'documents:share_external']));
+      expect(summary.scopes).toEqual([...FULL_ACCESS]);
       expect(summary.expiresAt).toBeNull();
 
       expect((await post({ name: 'c', scopes: ['read'], expiresAt: '2001-01-01T00:00:00Z' })).status).toBe(400);
@@ -372,6 +376,21 @@ describe('POST /api/tokens', () => {
         const err = (await res.json()) as { error: string };
         expect(err.error).toBe('invalid_name');
       }
+    });
+  });
+
+  it('expired keys do not count toward the active-token cap', async () => {
+    await withApp(async (app) => {
+      const userId = await seedUser();
+      for (let i = 0; i < 25; i++) {
+        await seedToken({ userId, name: `old${i}`, expiresAt: new Date(Date.now() - 1000) });
+      }
+      const res = await app.request('/api/tokens', {
+        method: 'POST',
+        headers: asUserJson(userId),
+        body: JSON.stringify({ name: 'fresh', scopes: ['read'] }),
+      });
+      expect(res.status).toBe(201);
     });
   });
 

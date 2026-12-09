@@ -20,8 +20,7 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { draftWidget, getWidget, publishWidget } from './store.ts';
 import { keyProvenance } from '../lib/provenance.ts';
 import { attributionFor } from '../live/service.ts';
-import { eq } from 'drizzle-orm';
-import { docRecords, documents, widgets } from '../db/schema.ts';
+import { documents } from '../db/schema.ts';
 
 // Against a real y/hub (see vitest.live.config.ts): a connected browser-like
 // client sees an agent's record writes and chart redraws, and a person's label
@@ -34,7 +33,7 @@ const user = {
   id: OWNER,
   email: 'mock@polygon.technology',
   displayName: 'Mock',
-  via: keyProvenance(OWNER, { id: KEY_ID, name: 'Charts agent', scopes: ['documents:read', 'documents:write'] }),
+  via: keyProvenance(OWNER, { id: KEY_ID, name: 'Charts agent' }),
 };
 let server: ServerType;
 let storageRoot: string;
@@ -59,7 +58,7 @@ async function liveDoc(): Promise<string> {
   const id = uuidv7();
   await db.insert(documents).values({ id, title: 'live test', uploaderId: OWNER, mode: 'live' });
   const seed = blocksToYDoc(serverEditor(), [{ id: 'a', type: 'paragraph', content: 'Hello' }] as never);
-  await patchDoc(id, Y.encodeStateAsUpdate(seed), { source: 'human', actorId: OWNER });
+  await patchDoc(id, Y.encodeStateAsUpdate(seed), { actorId: OWNER, via: { kind: 'session', authId: null, label: null, agent: null } });
   return id;
 }
 
@@ -114,17 +113,14 @@ describe('records and widgets on y/hub', () => {
     if (!draft.ok) throw new Error(JSON.stringify(draft));
     await publishWidget(user, draft.value.widgetId, draft.value.previewHash);
     await waitFor(() => widgetHash(client.doc) === draft.value.previewHash);
-    const [widget] = await db.select({ via: widgets.updatedVia }).from(widgets).where(eq(widgets.id, draft.value.widgetId));
-    expect(widget.via).toMatchObject({ kind: 'api_key', authId: KEY_ID, label: 'Charts agent' });
 
     const signals: string[] = [];
     client.doc.get(RECORDS_REV_MAP).observe(((e: { keysChanged: Set<string> }) => signals.push(...e.keysChanged)) as never);
     const by = attributionFor(user, 'run-1');
-    expect(by).toMatchObject({ source: 'ai', auth: KEY_ID, label: 'Mock via Charts agent' });
+    // What y/hub records for the write: facts only.
+    expect(by).toEqual({ actorId: user.id, runId: 'run-1', via: { kind: 'api_key', authId: KEY_ID, label: 'Charts agent', agent: null } });
     const write = await writeRecords(id, user, [{ verb: 'set', collection: 'sales', recordId: 'q1', data: { n: 4 } }], by);
     expect(write.ok).toBe(true);
-    const [record] = await db.select({ via: docRecords.updatedVia }).from(docRecords).where(eq(docRecords.documentId, id));
-    expect(record.via).toMatchObject({ kind: 'api_key', authId: KEY_ID });
 
     await waitFor(() => signals.includes('sales'));
     await waitFor(() => widgetHash(client.doc) !== draft.value.previewHash && widgetHash(client.doc) !== '');

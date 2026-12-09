@@ -97,7 +97,7 @@ describe('shared records, data tables and charts in a live document', () => {
         { verb: 'set', collection: 'sales', recordId: 'q1', data: { n: 3 } },
         { verb: 'set', collection: 'sales', recordId: 'q2', data: { n: 5 } },
       ],
-      { source: 'ai', actorId: user.id, runId: 'run-1' },
+      { actorId: user.id, runId: 'run-1', via: { kind: 'session', authId: null, label: null, agent: null } },
     );
     expect(write).toMatchObject({ ok: true, value: { applied: 2, collections: ['sales'] } });
 
@@ -117,12 +117,12 @@ describe('shared records, data tables and charts in a live document', () => {
     expect((row!.publishedSvgLight!.match(/<rect/g) ?? []).length).toBe(2);
 
     // A stale expectVersion is refused with a fix, and writes nothing.
-    const stale = await writeRecords(id, user, [{ verb: 'set', collection: 'sales', recordId: 'q1', data: { n: 9 }, expectVersion: 7 }], { source: 'ai', actorId: user.id });
+    const stale = await writeRecords(id, user, [{ verb: 'set', collection: 'sales', recordId: 'q1', data: { n: 9 }, expectVersion: 7 }], { actorId: user.id, via: { kind: 'session', authId: null, label: null, agent: null } });
     expect(stale).toMatchObject({ ok: false, code: 'bad_request' });
 
     // The shared export freezes the table's records and the chart's drawing.
     await db.insert(externalShares).values({ id: uuidv7(), documentId: id, shareToken: generateShareToken(), createdBy: user.id });
-    await editLiveDoc(id, { source: 'human', actorId: user.id }, async (b) =>
+    await editLiveDoc(id, { actorId: user.id, via: { kind: 'session', authId: null, label: null, agent: null } }, async (b) =>
       (await applyOps(b, [{ op: 'add', position: 'end', blocks: [{ json: { type: 'dataTable', props: { collection: 'sales', columns: '[{"key":"n","label":"Units"}]' } } }] }])).doc,
     );
     const app = createApp({ storage: new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-widgets-'))), notifier: new NoopNotifier() });

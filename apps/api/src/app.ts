@@ -24,7 +24,6 @@ import { registerVersionRoutes } from './routes/versions.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerMeRoute } from './routes/me.ts';
 import { registerUserRoutes } from './routes/users.ts';
-import { registerDeviceRoutes } from './routes/device.ts';
 import { registerTokenRoutes } from './routes/tokens.ts';
 import { registerServiceTokenRoutes } from './routes/serviceTokens.ts';
 import { parseAdminEmails } from './auth/admin.ts';
@@ -56,15 +55,17 @@ export type AppVariables = {
    *  session. See auth/scopes.ts. */
   tokenScopes?: readonly ApiTokenScope[];
   /** The bearer's credential; absent for a session. `id` is api_tokens.id or
-   *  the grant id (null for an OAuth token minted before grants existed). */
+   *  the grant id. */
   authorization?: {
     kind: 'api_key' | 'oauth_grant';
-    id: string | null;
+    id: string;
     label: string;
     resourcePath?: '/' | '/mcp';
   };
   /** Set on a recheck of an open connection: resolve, don't slide the session. */
   validateOnly?: boolean;
+  /** A session cookie to send with the response (the session slid). */
+  setCookie?: string;
 };
 
 export interface AppDeps {
@@ -74,7 +75,7 @@ export interface AppDeps {
   oktaAdapter?: OidcAdapter;            // NEW
   authCookieName?: string;              // NEW; defaults to 'primer_sid'
   authStateCookieName?: string;         // NEW; defaults to 'primer_auth_state'
-  authBaseUrl?: string;                 // NEW; base URL used in device verification links
+  authBaseUrl?: string;                 // base URL; also the OAuth issuer
   adminEmails?: string[];               // normalized allowlist; defaults to ADMIN_EMAILS env
   checkDatabase?: DatabaseCheck;        // /api/ready probe; defaults to `select 1`
 }
@@ -132,7 +133,6 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   const adminEmails = deps.adminEmails ?? parseAdminEmails(process.env.ADMIN_EMAILS);
   registerMeRoute(app, { adminEmails });
   registerUserRoutes(app);
-  registerDeviceRoutes(app, { baseUrl: deps.authBaseUrl ?? process.env.AUTH_BASE_URL ?? '' });
   registerTokenRoutes(app);
   registerLiveRoutes(app, { resolver });
   registerPageRoutes(app, deps);

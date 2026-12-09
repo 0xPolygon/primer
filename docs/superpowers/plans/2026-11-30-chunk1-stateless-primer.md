@@ -8,7 +8,7 @@
 - **Start:** the old stack's layer branches 01–04 (`origin/stack/04-m10e-collaborators`, about 15k lines, with no Yjs, BlockNote or `live/` code).
 - **Bring forward:** each chunk-1 file to its final reviewed state in the full tip (a net diff, not commit by commit), without #141's proxy sign-in.
 
-> **Superseded in part (2026-12-09).** Agent identities and proxy sign-in left chunk 1: identity is now authorizations (grants and scoped keys with write provenance), landed beneath this PR by `docs/superpowers/plans/2026-12-09-identity-authorizations.md` (Part 2 adapts this chunk). Sign-in is OIDC only; `AUTH_MODE=proxy` is gone. The migrations are now `0016_threads_across_versions` and `0017_version_originals`, above `0015_identity_authorizations`.
+> **Superseded in part (2026-12-09).** Agent identities and proxy sign-in left chunk 1: identity is now authorizations (grants and scoped keys with write provenance), landed beneath this PR (spec: `docs/superpowers/specs/2026-12-09-identity-authorizations-design.md`). Sign-in is OIDC only; `AUTH_MODE=proxy` is gone. The migrations are now `0016_threads_across_versions` and `0017_version_originals`, above `0015_identity_authorizations`.
 - **Remove the last process-local state:** the purge timer, and the SSE wake fan-out.
 
 **Tech Stack:** TypeScript, Hono, Drizzle + Postgres, vitest, pnpm monorepo (`apps/api`, `apps/web`, `apps/mcp`, `packages/api-types`).

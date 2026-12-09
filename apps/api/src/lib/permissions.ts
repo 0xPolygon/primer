@@ -39,23 +39,25 @@ export function canManage(role: EffectiveRole): boolean {
 }
 
 /**
- * Editing, deleting or restoring a comment. Its author's own act (a session,
- * or an authorization holding `decide`) may touch any of their comments; any
- * other authorization only the comments it wrote itself.
+ * Editing, deleting or restoring a comment (D8). A session acts for its
+ * principal and may touch any of their comments; an authorization only the
+ * comments it wrote itself.
  */
 export function mayEditComment(
   user: { id: string; via: Provenance },
   comment: { authorId: string; via: Provenance | null },
 ): boolean {
   if (comment.authorId !== user.id) return false;
-  if (user.via.ownAct) return true;
-  return user.via.authId !== null && comment.via?.authId === user.via.authId;
+  if (user.via.kind === 'session') return true;
+  return user.via.authId !== null && comment.via?.kind === user.via.kind && comment.via.authId === user.via.authId;
 }
 
 /**
  * The visibility of a new document. A session keeps the UI's default (org);
  * anything acting through an authorization creates private documents unless it
- * asks for org, which needs `documents:publish`.
+ * asks for org, which needs `documents:publish` or `documents:create_org`
+ * (the latter only creates: keys that created documents before scopes were
+ * bundled keep doing so without gaining the right to widen later).
  */
 export function resolveCreateVisibility(
   user: { via: Provenance },
@@ -64,7 +66,8 @@ export function resolveCreateVisibility(
 ): Visibility | { missing: ApiTokenScope } {
   if (user.via.kind === 'session') return requested ?? 'org';
   if (requested !== 'org') return 'private';
-  return scopes?.includes('documents:publish') ? 'org' : { missing: 'documents:publish' };
+  const allowed = scopes?.includes('documents:publish') || scopes?.includes('documents:create_org');
+  return allowed ? 'org' : { missing: 'documents:publish' };
 }
 
 import { and, eq, inArray } from 'drizzle-orm';

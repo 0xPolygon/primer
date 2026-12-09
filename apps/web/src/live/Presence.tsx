@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { WebsocketProvider } from '@y/websocket';
 import type { DocumentPeopleResponse, PresenceResponse, PresentActor } from '@polygonlabs/primer-api-types';
+import { AuthorName, authorVia } from '../components/AuthorName.tsx';
 import { api } from '../lib/fetch.ts';
 
 /** Matches the API's PRESENCE_HEARTBEAT_MS. */
@@ -15,8 +16,7 @@ function avatarColour(id: string): string {
 }
 
 function initials(name: string): string {
-  // "Helper (via Ada, AidenHQ)" is named for the agent; "Ada via AidenHQ" for Ada.
-  const words = name.replace(/\s*\(.*\)\s*$/, '').replace(/\s+via\s.*$/, '').trim().split(/\s+/).filter(Boolean);
+  const words = name.trim().split(/\s+/).filter(Boolean);
   return ((words[0]?.[0] ?? '?') + (words.length > 1 ? (words[words.length - 1]?.[0] ?? '') : '')).toUpperCase();
 }
 
@@ -29,7 +29,7 @@ export function Avatar({ actor, size = 'md' }: { actor: PresentActor; size?: 'sm
   const agent = actor.via !== null;
   const box = size === 'sm' ? 'h-5 w-5 text-[9px]' : 'h-7 w-7 text-[11px]';
   return (
-    <span className="relative inline-flex shrink-0" title={agent ? `${actor.name}, working` : actor.name}>
+    <span className="relative inline-flex shrink-0" title={presenceLabel([actor])}>
       <span
         className={`${box} ${agent ? 'rounded-md' : 'rounded-full'} inline-flex items-center justify-center font-semibold text-white ring-2 ring-white dark:ring-neutral-950`}
         style={{ backgroundColor: avatarColour(actor.id) }}
@@ -57,7 +57,12 @@ export function AvatarStack({ actors, max, size }: { actors: PresentActor[]; max
 
 /** How a list of present people and agents reads aloud. */
 export function presenceLabel(actors: PresentActor[]): string {
-  return actors.map((a) => (a.via !== null ? `${a.name}, working` : a.name)).join('; ');
+  return actors
+    .map((a) => {
+      const via = authorVia(a.via);
+      return a.via !== null ? `${a.name}${via ? ` (${via})` : ''}, working` : a.name;
+    })
+    .join('; ');
 }
 
 /**
@@ -197,7 +202,9 @@ export function PresenceRow({ documentId, provider, viewerId }: { documentId: st
                 {present.map((a) => (
                   <li key={a.id} className="flex items-center gap-2">
                     <Avatar actor={a} size="sm" />
-                    <span className="min-w-0 flex-1 truncate text-neutral-900 dark:text-neutral-100">{a.name}</span>
+                    <span className="min-w-0 flex-1 text-neutral-900 dark:text-neutral-100">
+                      <AuthorName name={a.name} via={a.via} className="font-normal" />
+                    </span>
                     {a.via !== null && <span className="text-xs text-emerald-700 dark:text-emerald-400">Working</span>}
                   </li>
                 ))}

@@ -59,7 +59,7 @@ async function createDoc(): Promise<string> {
     await db.insert(documentCollaborators).values({ id: uuidv7(), documentId: id, userId, role: 'commenter', grantedBy: OWNER });
   }
   const seed = blocksToYDoc(serverEditor(), [{ id: 'p1', type: 'paragraph', content: 'ship on friday' }] as never);
-  await patchDoc(id, Y.encodeStateAsUpdate(seed), { source: 'human', actorId: OWNER });
+  await patchDoc(id, Y.encodeStateAsUpdate(seed), { actorId: OWNER, via: { kind: 'session', authId: null, label: null, agent: null } });
   return id;
 }
 
@@ -124,7 +124,7 @@ describe('suggestions on y/hub', () => {
       id: COMMENTER,
       email: 'mock-reviewer@polygon.technology',
       displayName: 'Mock Reviewer',
-      via: keyProvenance(COMMENTER, { id: AGENT_KEY, name: 'Suggesting agent', scopes: ['documents:read', 'comments:write'] }),
+      via: keyProvenance(COMMENTER, { id: AGENT_KEY, name: 'Suggesting agent' }),
     };
     const out = await suggestLive(documentId, agent, [{ op: 'update', target: 'p1', block: 'ship on monday' }]);
     expect(out).toMatchObject({ ok: true, value: { changed: true } });
@@ -133,10 +133,11 @@ describe('suggestions on y/hub', () => {
     expect(await textOf(documentId)).toBe('ship on friday');
     expect(await textOf(documentId, SUGGESTION_BRANCH)).toBe('ship on monday');
 
-    // y/hub recorded the agent, as an agent, on what the proposal inserted.
+    // y/hub recorded who and how (the key), facts only, on what the proposal inserted.
     const { inserts, deletes } = await branchAttributions(documentId);
     expect(attributesOf(inserts).get('insert')).toContain(COMMENTER);
-    expect(attributesOf(inserts).get('insert:source')).toContain('ai');
+    expect(attributesOf(inserts).get('insert:kind')).toContain('api_key');
+    expect(attributesOf(inserts).has('insert:source')).toBe(false);
     expect(attributesOf(inserts).get('insert:actor')).toContain(COMMENTER);
     expect(attributesOf(inserts).get('insert:auth')).toContain(AGENT_KEY);
     expect(attributesOf(deletes).get('delete')).toContain(COMMENTER);

@@ -1,6 +1,5 @@
 import type { Hono } from 'hono';
 import { CONSENT_SCOPES, LEGACY_OAUTH_SCOPE } from '@polygonlabs/primer-api-types';
-import { DEVICE_CODE_GRANT } from './token.ts';
 
 const SCOPES_SUPPORTED = [...CONSENT_SCOPES, LEGACY_OAUTH_SCOPE];
 
@@ -18,9 +17,8 @@ export function registerOAuthMetadataRoutes(app: Hono, opts: OAuthMetadataOption
       token_endpoint: `${issuer}/oauth/token`,
       registration_endpoint: `${issuer}/oauth/register`,
       revocation_endpoint: `${issuer}/oauth/revoke`,
-      device_authorization_endpoint: `${issuer}/oauth/device_authorization`,
       response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code', 'refresh_token', DEVICE_CODE_GRANT],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       scopes_supported: SCOPES_SUPPORTED,

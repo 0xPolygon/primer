@@ -13,14 +13,13 @@ import { apiTokens, users } from '../db/schema.ts';
 import { SERVICE_USER_ID } from './admin.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { bearer as bearerHeaders, seedKey } from '../test/credentials.ts';
-import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseRequestedScopes } from './scopes.ts';
+import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseStoredScopes } from './scopes.ts';
 import { TOOL_NAMES, TOOL_SCOPES, toolsForScopes } from '../mcp/tools.ts';
 import type { ApiTokenScope, CreateTokenResponse } from '@polygonlabs/primer-api-types';
 import {
   API_TOKEN_SCOPES,
   CONSENT_SCOPES,
   FULL_ACCESS,
-  LEGACY_FULL_ACCESS,
   SCOPE_BUNDLES,
   expandConsent,
 } from '@polygonlabs/primer-api-types';
@@ -61,7 +60,7 @@ async function mintServiceToken(app: App, scopes: ApiTokenScope[]): Promise<Crea
   return (await res.json()) as CreateTokenResponse;
 }
 
-/** A personal key holding every bundle but `decide`: the legacy unrestricted set. */
+/** A personal key holding all five bundles. */
 async function mintUnrestrictedToken(app: App): Promise<CreateTokenResponse> {
   const res = await app.request('/api/tokens', {
     method: 'POST',
@@ -156,7 +155,8 @@ describe('route scope table', () => {
     expect(findScopedRoute('GET', '/api/documents/abc/collaborators')?.scope).toBe('collaborators:manage');
     expect(findScopedRoute('HEAD', '/api/documents/abc')?.scope).toBe('documents:read');
     expect(findScopedRoute('DELETE', '/api/documents/abc')?.scope).toBe('documents:delete');
-    expect(findScopedRoute('PUT', '/api/documents/abc/folder')).toBeUndefined();
+    expect(findScopedRoute('PUT', '/api/documents/abc/folder')?.scope).toBe('folders:write');
+    expect(findScopedRoute('GET', '/api/authorizations')).toBeUndefined();
     expect(findScopedRoute('GET', '/api/documents/abc/collaborators/extra/segment')).toBeUndefined();
     expect(findScopedRoute('GET', '/api/documents/../tokens')).toBeUndefined();
   });
@@ -187,15 +187,22 @@ describe('scope bundles', () => {
     expect(new Set(members).size).toBe(members.length);
   });
 
-  it("expand the connector's legacy 'primer' scope to read + write + share", () => {
+  it('are exactly the five consent scopes, with folders under write', () => {
+    expect([...CONSENT_SCOPES]).toEqual(['read', 'write', 'share', 'share_external', 'delete']);
+    expect(SCOPE_BUNDLES.write).toContain('folders:write');
+  });
+
+  it("expand the connector's 'primer' scope to read + write + share", () => {
     expect(expandConsent('primer')!.sort()).toEqual(
       [
         'collaborators:manage',
         'comments:write',
+        'documents:create_org',
         'documents:publish',
         'documents:read',
         'documents:write',
         'events:write',
+        'folders:write',
         'users:read',
       ].sort(),
     );
@@ -207,21 +214,17 @@ describe('scope bundles', () => {
   });
 });
 
-describe('parseRequestedScopes', () => {
-  it('treats absent as unrestricted, and canonicalises a valid list', () => {
-    expect(parseRequestedScopes(undefined)).toEqual({ ok: true, scopes: null });
-    expect(parseRequestedScopes(['users:read', 'documents:read', 'users:read'])).toEqual({
-      ok: true,
-      scopes: ['documents:read', 'users:read'],
-    });
+describe('parseStoredScopes', () => {
+  it('keeps recognised scopes in canonical order and drops the rest', () => {
+    expect(parseStoredScopes(['users:read', 'documents:read', 'users:read', 'decide'])).toEqual([
+      'documents:read',
+      'users:read',
+    ]);
   });
 
-  it.each([[[]], [['bogus']], [['documents:read', 'tokens:write']], ['documents:read'], [null]])(
-    'rejects %j',
-    (raw) => {
-      expect(parseRequestedScopes(raw)).toEqual({ ok: false });
-    },
-  );
+  it.each([[null], [[]], [['bogus']], ['documents:read']])('reads %j as nothing, which the resolvers refuse', (raw) => {
+    expect(parseStoredScopes(raw)).toEqual([]);
+  });
 });
 
 describe('minting scoped tokens', () => {
@@ -231,7 +234,7 @@ describe('minting scoped tokens', () => {
       expect(summary.scopes).toEqual(['documents:read', 'users:read']);
 
       const unrestricted = await mintUnrestrictedToken(app);
-      expect(unrestricted.summary.scopes).toEqual([...LEGACY_FULL_ACCESS]);
+      expect(unrestricted.summary.scopes).toEqual([...FULL_ACCESS]);
 
       const unscopedService = await app.request('/api/service-tokens', {
         method: 'POST',
@@ -294,9 +297,8 @@ describe('enforcing scopes', () => {
         ['PATCH', `/api/documents/${docId}`, { visibility: 'org' }], // only narrowing is grantable
         ['DELETE', `/api/documents/${docId}`],
         ['POST', `/api/documents/${docId}/external-share`, {}],
-        ['PUT', `/api/documents/${docId}/folder`, { folderId: null }],
+        ['PUT', `/api/documents/${docId}/folder`, { folderId: null }], // lacks folders:write
         ['GET', '/api/tokens'],
-        ['GET', '/api/device/pending?userCode=ABCD-EFGH'],
       ];
       for (const [method, path, body] of denied) {
         const res = await app.request(path, {
@@ -305,7 +307,7 @@ describe('enforcing scopes', () => {
           body: body === undefined ? undefined : JSON.stringify(body),
         });
         expect({ method, path, status: res.status }).toEqual({ method, path, status: 403 });
-        const sessionOnly = path.includes('/folder') || path.startsWith('/api/tokens') || path.startsWith('/api/device');
+        const sessionOnly = path.startsWith('/api/tokens');
         expect(((await res.json()) as { error: string }).error).toBe(sessionOnly ? 'session_required' : 'insufficient_scope');
       }
 
@@ -318,7 +320,7 @@ describe('enforcing scopes', () => {
     });
   });
 
-  it('leaves legacy unscoped tokens and browser sessions as they were', async () => {
+  it('lets a key with every scope do what the person can, and leaves browser sessions as they were', async () => {
     await withApp(async (app) => {
       const { token } = await mintUnrestrictedToken(app);
       const up = await upload(app, token);

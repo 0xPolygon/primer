@@ -8,8 +8,9 @@
 // `baseVersionNumber` check run inside the transaction, after locking the
 // document row, so two publishes on the same base can't both win.
 //
-// The version row, the carried threads and `primer.version.published` commit
-// together. Carried placements emit no event of their own: they are part of
+// The version row, the carried threads, the write record
+// (`primer.document-created` or `primer.version-added`) and
+// `primer.version.published` commit together. Carried placements emit no event of their own: they are part of
 // the version, and a reader that sees version.published lists the new
 // version's threads.
 import { eq, sql } from 'drizzle-orm';
@@ -22,7 +23,7 @@ import type { Storage } from '../storage/types.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownBody, markdownToHtml, textToHtml } from '../upload/markdown.ts';
 import { MAX_BYTES } from '../upload/validate.ts';
-import { notifyEventsCommitted, runWithEvents, transactionWithEvents, type EmitLifecycle, type Touched } from './events.ts';
+import { notifyEventsCommitted, runWithRecord, transactionWithRecord, type RecordChange, type Touched } from './events.ts';
 import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissions.ts';
 import { carryOpenThreads, loadCarryOrigins, type Tx } from './threadCarry.ts';
 import { parseDocumentMode } from './documentMode.ts';
@@ -398,7 +399,7 @@ async function publishDocumentUnlocked(
   }
 
   let versionNumber: number;
-  const writeVersion = async (tx: Tx, emit: EmitLifecycle): Promise<number> => {
+  const writeVersion = async (tx: Tx, record: RecordChange): Promise<number> => {
       let next = 1;
       if (existingId === undefined) {
         await tx.insert(documents).values({
@@ -409,7 +410,6 @@ async function publishDocumentUnlocked(
           mode,
           format: input.format,
           visibility: input.visibility ?? 'private',
-          createdVia: actor.via,
         });
       } else {
         // NO KEY UPDATE still serialises version allocation but does not conflict with the KEY SHARE
@@ -438,16 +438,19 @@ async function publishDocumentUnlocked(
         originalKey,
         sourceFormat: input.format,
         liveExport: input.liveExport === true,
-        createdVia: actor.via,
       });
       // A live document's threads stay on version 1.
       if (existingId !== undefined && !input.liveExport && pagePrevious === null) {
         await carryOpenThreads(tx, storage, { documentId, versionId, html: rendered.html, origins });
       }
-      emit({
+      if (existingId === undefined) {
+        record({ documentId, versionId, type: 'document-created', payload: { title: title!, visibility: input.visibility ?? 'private' } });
+      } else {
+        record({ documentId, versionId, type: 'version-added', payload: { versionNumber: next } });
+      }
+      record({
         documentId,
         versionId,
-        actor,
         type: 'version.published',
         payload: { document_id: documentId, version_id: versionId, number: next, author_id: actor.id },
       });
@@ -456,11 +459,11 @@ async function publishDocumentUnlocked(
   try {
     if (session) {
       // The lock-owning transaction writes the version, so a lost session fails the write.
-      const r = await runWithEvents(session.tx, writeVersion);
+      const r = await runWithRecord(session.tx, actor, writeVersion);
       session.touched = r.touched;
       versionNumber = r.value;
     } else {
-      versionNumber = await transactionWithEvents(writeVersion);
+      versionNumber = await transactionWithRecord(actor, writeVersion);
     }
   } catch (err) {
     await cleanup();

@@ -490,39 +490,6 @@ export interface AdminStatsResponse {
   operational: AdminOperationalBlock;
 }
 
-export interface DeviceAuthorizeResponse {
-  deviceCode: string;
-  userCode: string;
-  verificationUri: string;
-  verificationUriComplete: string;
-  expiresIn: number;
-  interval: number;
-}
-
-export interface DeviceTokenSuccess {
-  token: string;
-  tokenPrefix: string;
-  tokenId: string;
-  expiresAt: string | null;
-}
-
-export interface DeviceTokenPending {
-  error: 'authorization_pending' | 'slow_down' | 'expired_token' | 'access_denied' | 'invalid_grant';
-}
-
-export interface DevicePendingResponse {
-  clientLabel: string | null;
-  requesterIp: string | null;
-  createdAt: string;
-  expiresAt: string;
-}
-
-export interface DeviceApproveResponse {
-  clientLabel: string | null;
-  requesterIp: string | null;
-  createdAt: string;
-}
-
 export interface ApiTokenSummary {
   id: string;
   name: string;
@@ -540,10 +507,10 @@ export interface ApiTokensListResponse {
 
 export interface CreateTokenRequest {
   name: string;
-  /** Personal keys: consent bundles, or 'full' for every scope; absent =
-   *  every scope except `decide`. Service tokens: fine scopes, required. */
-  scopes?: (ApiTokenScope | ConsentScope)[] | 'full';
-  /** ISO time; null or absent = never expires. */
+  /** Required. Consent bundles or fine scopes; personal keys may also send
+   *  'full' for every scope. */
+  scopes: (ApiTokenScope | ConsentScope)[] | 'full';
+  /** ISO time; absent = 90 days from now; null = never expires. */
   expiresAt?: string | null;
 }
 
@@ -567,9 +534,12 @@ export interface AuthorizationsListResponse {
   authorizations: AuthorizationSummary[];
 }
 
-/** PATCH /api/authorizations/:kind/:id */
-export interface RenameAuthorizationRequest {
-  label: string;
+/** PATCH /api/authorizations/:kind/:id (session only). `scopes` narrows an
+ *  OAuth grant: bundles or fine scopes, a non-empty subset of what it holds;
+ *  widening goes through consent again. */
+export interface UpdateAuthorizationRequest {
+  label?: string;
+  scopes?: (ApiTokenScope | ConsentScope)[];
 }
 
 /**
@@ -651,7 +621,7 @@ export interface LibraryDocument {
 export interface PresentActor {
   /** The person's id, or a key naming the authorization (and its agent). */
   id: string;
-  /** As Primer names authors everywhere ("Researcher (via Mudit, AidenHQ)"). */
+  /** The person's name. How they are here is in `via`. */
   name: string;
   /** How it is here: null for a person's own browser. */
   via: ProvenanceDTO | null;
@@ -772,6 +742,50 @@ export const MAX_EVENT_PAYLOAD_BYTES = 256 * 1024;
 /** Maximum events per POST batch (the batch cap is Primer's to own). */
 export const MAX_EVENTS_PER_BATCH = 100;
 
+/** Primer's own events live in this namespace. Only the server writes there
+ *  (or beneath it); a client write is refused. */
+export const PRIMER_EVENT_NAMESPACE = 'primer';
+
+/** A person as a record names them: as they were when the change was made. */
+export interface RecordPerson {
+  id: string;
+  email: string;
+  name: string;
+}
+
+/** The changes Primer records as events in `primer` (spec D7). Each row's
+ *  `authorId` is the principal and `via` says which authorization made the
+ *  change. They carry audience `author`: the acting principal and the
+ *  document owner read them. Payloads carry the facts themselves, so a record
+ *  reads correctly after the rows it names change; comment records carry ids,
+ *  never bodies. */
+export interface PrimerRecordPayloads {
+  'document-created': { title: string; visibility: 'org' | 'private' };
+  'document-updated': {
+    title?: { from: string; to: string };
+    description?: { from: string | null; to: string | null };
+  };
+  'visibility-changed': { from: 'org' | 'private'; to: 'org' | 'private' };
+  'document-deleted': { title: string };
+  'document-restored': { title: string };
+  'version-added': { versionNumber: number };
+  'version-note-updated': { versionNumber: number; note: string | null };
+  'collaborator-added': { person: RecordPerson; role: CollaboratorRole };
+  'collaborator-role-changed': { person: RecordPerson; from: CollaboratorRole; to: CollaboratorRole };
+  'collaborator-removed': { person: RecordPerson; role: CollaboratorRole };
+  'external-share-created': { shareId: string };
+  'external-share-revoked': { shareId: string };
+  'external-share-published': { shareId: string; versionNumber: number };
+  'external-recipient-added': { shareId: string; recipientId: string; email: string };
+  'external-recipient-removed': { shareId: string; recipientId: string; email: string };
+  'thread-reopened': { threadId: string };
+  'comment-edited': { threadId: string; commentId: string };
+  'comment-deleted': { threadId: string; commentId: string };
+  'comment-restored': { threadId: string; commentId: string };
+}
+
+export type PrimerRecordType = keyof PrimerRecordPayloads;
+
 /** One event as submitted by a writer (each event in a batch carries its own
  *  namespace/type/payload/audience; `versionId` is optional write-time
  *  provenance — the version that was the entry point when the row was
@@ -837,14 +851,10 @@ export interface UserLookupResponse {
 
 // ───────────────────── Lifecycle events (server-only) ─────────────────────
 // Primer writes these itself, in the same transaction as the change they
-// describe. Rows carry namespace `primer`, audience `readers`, and one of the
-// types below; the full event name is `primer.<type>` (for example
-// `primer.comment.created`). The `readers` audience marks them: clients can
-// never write it (they may write the `primer` namespace). Per-document reads
-// return them only with `include=lifecycle`.
-// Payloads hold ids only — fetch the comment, thread or version for content.
-
-export const PRIMER_EVENT_NAMESPACE = 'primer';
+// describe. Rows carry namespace `primer` (server-only, D16), audience
+// `readers`, and one of the dotted types below; the full event name is
+// `primer.<type>` (for example `primer.comment.created`). Payloads hold ids
+// only — fetch the comment, thread or version for content.
 
 export interface PrimerCommentCreatedPayload {
   document_id: string;
@@ -887,13 +897,29 @@ export interface PrimerStatusPayload {
   expires_at: string; // ISO
 }
 
-export interface PrimerEventPayloads {
+/** Primer's lifecycle events: audience `readers`, everyone who may read the
+ *  document. */
+export interface PrimerLifecyclePayloads {
   'comment.created': PrimerCommentCreatedPayload;
   'thread.resolved': PrimerThreadResolvedPayload;
   'thread.updated': PrimerThreadUpdatedPayload;
   'version.published': PrimerVersionPublishedPayload;
   status: PrimerStatusPayload;
 }
+
+export type PrimerLifecycleType = keyof PrimerLifecyclePayloads;
+
+export const PRIMER_LIFECYCLE_TYPES: readonly PrimerLifecycleType[] = [
+  'comment.created',
+  'thread.resolved',
+  'thread.updated',
+  'version.published',
+  'status',
+];
+
+/** Every event Primer writes in `primer`: the write record (audience
+ *  `author`) and the lifecycle events (audience `readers`). */
+export interface PrimerEventPayloads extends PrimerRecordPayloads, PrimerLifecyclePayloads {}
 
 export type PrimerEventType = keyof PrimerEventPayloads;
 
@@ -906,7 +932,7 @@ export interface SetDocumentStatusRequest {
  *  a document (an unexpired `working`). */
 export interface DocumentStatusDTO {
   by: string;
-  /** Labelled with how they act, e.g. "Mudit via AidenHQ". */
+  /** The principal's name. How they act is in `via`. */
   displayName: string;
   via: ProvenanceDTO | null;
   state: 'working';

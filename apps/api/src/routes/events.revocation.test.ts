@@ -5,6 +5,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { v7 as uuidv7 } from 'uuid';
+import { expandBundles } from '@polygonlabs/primer-api-types';
 import { createApp } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { mockMultiResolver, type UserResolver } from '../auth/resolver.ts';
@@ -63,7 +64,7 @@ describe('event streams and credential revocation', () => {
     const { documentId } = (await upload.json()) as { documentId: string };
     const tokenId = uuidv7();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({ id: tokenId, userId: OWNER, name: 'test', tokenHash, tokenPrefix });
+    await db.insert(apiTokens).values({ id: tokenId, userId: OWNER, name: 'test', tokenHash, tokenPrefix, scopes: expandBundles(['read']) });
     const bearer = { authorization: `Bearer ${token}` };
 
     const owner = await app.request('/api/events/stream?scope=me', { headers: bearer });
@@ -84,7 +85,7 @@ describe('event streams and credential revocation', () => {
   it('an open stream stays open while its token is valid', async () => {
     const app = await makeApp();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({ id: uuidv7(), userId: OWNER, name: 'test', tokenHash, tokenPrefix });
+    await db.insert(apiTokens).values({ id: uuidv7(), userId: OWNER, name: 'test', tokenHash, tokenPrefix, scopes: expandBundles(['read']) });
     const owner = await app.request('/api/events/stream?scope=me', { headers: { authorization: `Bearer ${token}` } });
     expect(await endsWithin(owner.body!, 300)).toBe(false);
   });

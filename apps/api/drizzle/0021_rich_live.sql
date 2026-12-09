@@ -5,7 +5,6 @@ CREATE TABLE "doc_records" (
 	"data" jsonb NOT NULL,
 	"version" integer DEFAULT 1 NOT NULL,
 	"updated_by" text NOT NULL,
-	"updated_via" jsonb,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "doc_records_document_id_collection_record_id_pk" PRIMARY KEY("document_id","collection","record_id")
 );
@@ -25,7 +24,6 @@ CREATE TABLE "widgets" (
 	"rows" jsonb,
 	"collection" text,
 	"updated_by" text NOT NULL,
-	"updated_via" jsonb,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint

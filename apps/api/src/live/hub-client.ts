@@ -1,3 +1,4 @@
+import type { ProvenanceDTO } from '@polygonlabs/primer-api-types';
 import { logger } from '../logger.ts';
 
 // The one place in Primer that knows y/hub's REST API (with the auth plugin in
@@ -5,20 +6,23 @@ import { logger } from '../logger.ts';
 // internal credential, which the plugin grants full access. Nothing here holds
 // a document past the call.
 
-/** Who a Primer write is by (live/service.ts attributionFor): the source, the
- *  principal, the run, the authorization (`auth`) and the display label. */
-export type HubAttribution = { source: 'human' | 'ai'; actorId: string; runId?: string; auth?: string; label?: string };
+/** Who a Primer write is by (live/service.ts attributionFor): the principal,
+ *  the run, and how it acted (`via`: a session or which authorization, and the
+ *  agent it named). Facts only, as the write record stores them. */
+export type HubAttribution = { actorId: string; runId?: string; via: ProvenanceDTO };
 
 /** Shared with packages/yhub-auth/src/plugin.js. */
 export const INTERNAL_HEADER = 'x-primer-internal';
 export const ACTOR_HEADER = 'x-primer-actor';
 
 /** Custom attribution keys stamped on every Primer write (and filtered on by run undo). */
-const ATTR_SOURCE = 'source';
 const ATTR_ACTOR = 'actor';
 const ATTR_RUN = 'run';
+const ATTR_KIND = 'kind';
 const ATTR_AUTH = 'auth';
 const ATTR_LABEL = 'label';
+const ATTR_AGENT = 'agent';
+const ATTR_AGENT_LABEL = 'agent-label';
 
 const CALL_TIMEOUT_MS = 30_000;
 /** Rechecks run inside ACL handlers: keep them from stalling the request. */
@@ -100,12 +104,13 @@ async function call(
 
 function attributions(by: HubAttribution): { k: string; v: string }[] {
   const out = [
-    { k: ATTR_SOURCE, v: by.source },
     { k: ATTR_ACTOR, v: by.actorId },
+    { k: ATTR_KIND, v: by.via.kind },
   ];
   if (by.runId) out.push({ k: ATTR_RUN, v: by.runId });
-  if (by.auth) out.push({ k: ATTR_AUTH, v: by.auth });
-  if (by.label) out.push({ k: ATTR_LABEL, v: by.label });
+  if (by.via.authId) out.push({ k: ATTR_AUTH, v: by.via.authId });
+  if (by.via.label) out.push({ k: ATTR_LABEL, v: by.via.label });
+  if (by.via.agent) out.push({ k: ATTR_AGENT, v: by.via.agent.id }, { k: ATTR_AGENT_LABEL, v: by.via.agent.label });
   return out;
 }
 
@@ -128,12 +133,13 @@ export async function patchDoc(documentId: string, update: Uint8Array, by: HubAt
   });
 }
 
-/** Undoes every change attributed to `runId` (its inserts and its deletes). */
-export async function rollbackRun(documentId: string, runId: string): Promise<void> {
+/** Undoes every change attributed to `runId` (its inserts and its deletes), as `by`. */
+export async function rollbackRun(documentId: string, runId: string, by: HubAttribution): Promise<void> {
   await call(requireHub(), 'POST', `/api/rollback/v1/${hubRoom(documentId)}`, {
+    actorId: by.actorId,
     body: {
       withCustomAttributions: [{ k: ATTR_RUN, v: runId }],
-      customAttributions: [{ k: 'undo-run', v: runId }],
+      customAttributions: [...attributions(by), { k: 'undo-run', v: runId }],
     },
   });
 }
@@ -144,14 +150,14 @@ export type RestoreRequest = { from?: number; to?: number; contentIds?: Uint8Arr
 /**
  * Restores the document to a version for a person (BlockNote's version
  * sidebar): y/hub's rollback with only `from`/`to`/`contentIds`, attributed
- * to `actorId`. Attribution-filtered rollback (run undo) stays rollbackRun's.
+ * to `by`. Attribution-filtered rollback (run undo) stays rollbackRun's.
  */
-export async function restoreToVersion(documentId: string, restore: RestoreRequest, actorId: string): Promise<void> {
-  const body: Record<string, unknown> = {};
+export async function restoreToVersion(documentId: string, restore: RestoreRequest, by: HubAttribution): Promise<void> {
+  const body: Record<string, unknown> = { customAttributions: attributions(by) };
   if (restore.from !== undefined) body.from = restore.from;
   if (restore.to !== undefined) body.to = restore.to;
   if (restore.contentIds !== undefined) body.contentIds = Buffer.from(restore.contentIds).toString('base64');
-  await call(requireHub(), 'POST', `/api/rollback/v1/${hubRoom(documentId)}`, { actorId, body });
+  await call(requireHub(), 'POST', `/api/rollback/v1/${hubRoom(documentId)}`, { actorId: by.actorId, body });
 }
 
 /**

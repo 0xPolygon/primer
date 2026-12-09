@@ -12,6 +12,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { decodeAny } from 'lib0/buffer';
 import { hubRoom, INTERNAL_HEADER, restoreToVersion, type RestoreRequest } from '../live/hub-client.ts';
 import { logger } from '../logger.ts';
+import { attributionFor } from '../live/service.ts';
 
 export const INTERNAL_PERMISSIONS_PATH = '/internal/live/permissions';
 
@@ -144,7 +145,7 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
       const restore = parseRestore(new Uint8Array(await c.req.arrayBuffer()));
       if (!restore) return c.json({ error: 'invalid_body', message: 'A restore takes from, to and contentIds only.' }, 400);
       try {
-        await restoreToVersion(documentId, restore, c.get('user').id);
+        await restoreToVersion(documentId, restore, attributionFor(c.get('user')));
       } catch (err) {
         logger.warn({ err, documentId }, 'live: restore failed');
         return c.json({ error: 'restore_failed' }, 502);

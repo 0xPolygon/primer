@@ -15,7 +15,8 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { AnchorData, DocumentFormat, DocumentMode, Provenance } from '@polygonlabs/primer-api-types';
 
-// Write provenance (lib/provenance.ts). NULL = written before it was recorded.
+// Write provenance (lib/provenance.ts), on the rows readers get it from;
+// every other change records it in a `primer` event. NULL = written before it was recorded.
 const via = (name: string) => jsonb(name).$type<Provenance>();
 
 export const users = pgTable('users', {
@@ -41,9 +42,6 @@ export const documents = pgTable('documents', {
   format: text('format').$type<DocumentFormat>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
-  createdVia: via('created_via'),
-  updatedVia: via('updated_via'),
-  deletedVia: via('deleted_via'),
 });
 
 // The text of a live document, kept for search. The document itself lives in
@@ -83,7 +81,6 @@ export const versions = pgTable(
     // Never a live HTML page's base: that is its latest other version.
     liveExport: boolean('live_export').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    createdVia: via('created_via'),
   },
   (t) => ({
     uniqDocVersion: uniqueIndex('versions_doc_version_unique').on(
@@ -148,7 +145,6 @@ export const comments = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     via: via('via'),
-    updatedVia: via('updated_via'),
   },
   (t) => ({
     byThreadAlive: index('comments_thread_id_alive_idx')
@@ -228,7 +224,6 @@ export const documentCollaborators = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     role: text('role', { enum: ['commenter', 'responder', 'editor'] }).notNull(),
     grantedBy: text('granted_by').notNull().references(() => users.id),
-    grantedVia: via('granted_via'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
@@ -301,7 +296,7 @@ export const apiTokens = pgTable(
     name: text('name').notNull(),                  // e.g. "device: my-laptop" or a manual label
     tokenHash: text('token_hash').notNull(),       // sha-256 hex of the full secret
     tokenPrefix: text('token_prefix').notNull(),   // first 8 chars of the random part, for display
-    scopes: text('scopes').array(),                // ApiTokenScope[]; null only from a pre-0015 replica (normalizeStoredScopes)
+    scopes: text('scopes').array(),                // ApiTokenScope[]; empty or unrecognised = refused (auth/scopes.ts)
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),   // nullable = no expiry
@@ -310,34 +305,6 @@ export const apiTokens = pgTable(
   (t) => ({
     byHash: uniqueIndex('api_tokens_token_hash_unique').on(t.tokenHash),
     byUser: index('api_tokens_user_id_idx').on(t.userId),
-  }),
-);
-
-export const deviceAuthorizations = pgTable(
-  'device_authorizations',
-  {
-    id: uuid('id').primaryKey(),
-    deviceCodeHash: text('device_code_hash').notNull(),  // sha-256 of the device_code secret
-    userCode: text('user_code').notNull(),               // human-typable, e.g. "WDJB-MZHT"
-    status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'denied' | 'consumed'
-    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }), // set on approval
-    clientLabel: text('client_label'),                   // optional hint from the CLI (hostname); displayed as untrusted
-    requesterIp: text('requester_ip'),                   // captured at /api/device/authorize; nullable when unknown
-    // RFC 8628 device grant (/oauth/device_authorization); null on /api/device rows.
-    clientId: text('client_id').references(() => oauthClients.clientId, { onDelete: 'cascade' }),
-    requestedScopes: text('requested_scopes').array(),
-    resourcePath: text('resource_path'),
-    grantId: uuid('grant_id').references(() => oauthGrants.id, { onDelete: 'cascade' }),
-    label: text('label'),
-    intervalSeconds: integer('interval_seconds').notNull().default(5),
-    lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => ({
-    byDeviceHash: uniqueIndex('device_auth_device_code_hash_unique').on(t.deviceCodeHash),
-    byUserCode: uniqueIndex('device_auth_user_code_unique').on(t.userCode),
-    byExpiry: index('device_auth_expires_at_idx').on(t.expiresAt),
   }),
 );
 
@@ -357,9 +324,9 @@ export const oauthClients = pgTable(
   }),
 );
 
-// An OAuth grant: one per (user, client). Codes, tokens and device
-// authorizations point at it; deleting it revokes them all (auth/oauth/grants.ts).
-// The SQL name predates grants and is kept so old replicas keep working.
+// An OAuth grant: one per (user, client). Codes and tokens point at it;
+// deleting it revokes them all (auth/oauth/grants.ts).
+// The SQL name predates grants.
 export const oauthGrants = pgTable(
   'oauth_consents',
   {
@@ -442,7 +409,7 @@ export const oauthRefreshTokens = pgTable(
   }),
 );
 
-// A pending consent (auth-code or device): single-use, bound to the browser
+// A pending consent: single-use, bound to the browser
 // session that saw the page, and fixing client, requested scopes and resource.
 export const oauthConsentRequests = pgTable('oauth_consent_requests', {
   id: uuid('id').primaryKey(),
@@ -455,17 +422,9 @@ export const oauthConsentRequests = pgTable('oauth_consent_requests', {
   state: text('state'),
   requested: text('requested').array().notNull(),
   resourcePath: text('resource_path').notNull().default('/mcp'),
-  deviceAuthorizationId: uuid('device_authorization_id').references(() => deviceAuthorizations.id, { onDelete: 'cascade' }),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   consumedAt: timestamp('consumed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-// Fixed-window counters shared by every replica (lib/dbRateLimit.ts).
-export const rateLimitBuckets = pgTable('rate_limit_buckets', {
-  key: text('key').primaryKey(),
-  count: integer('count').notNull(),
-  resetAt: timestamp('reset_at', { withTimezone: true }).notNull(),
 });
 
 export const folders = pgTable(
@@ -523,7 +482,6 @@ export const externalShares = pgTable(
     // Nullable: nothing is externally visible until the first explicit publish.
     publishedVersionId: uuid('published_version_id').references(() => versions.id),
     createdBy: text('created_by').notNull().references(() => users.id),
-    createdVia: via('created_via'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
   },
@@ -625,7 +583,6 @@ export const docRecords = pgTable(
     updatedBy: text('updated_by')
       .notNull()
       .references(() => users.id),
-    updatedVia: via('updated_via'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.documentId, t.collection, t.recordId] })],
@@ -655,7 +612,6 @@ export const widgets = pgTable(
     updatedBy: text('updated_by')
       .notNull()
       .references(() => users.id),
-    updatedVia: via('updated_via'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('widgets_document_id_idx').on(t.documentId)],
