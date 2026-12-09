@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import type { AppVariables } from '../app.ts';
 import type { ApiTokensListResponse } from '@polygonlabs/primer-api-types';
 import {
+  DEFAULT_PERSONAL_KEY_DAYS,
   listTokensForUser,
   mintTokenForUser,
   parseCreateTokenBody,
@@ -27,12 +28,12 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw);
+    const parsed = parseCreateTokenBody(raw, { allowFull: true, defaultDays: DEFAULT_PERSONAL_KEY_DAYS });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }
 
-    const result = await mintTokenForUser(user.id, parsed.name, parsed.scopes);
+    const result = await mintTokenForUser(user.id, parsed.name, parsed.scopes, parsed.expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
     }
