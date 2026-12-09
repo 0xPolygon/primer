@@ -17,7 +17,7 @@ import { apiTokens, documents, users, versions } from '../db/schema.ts';
 import { listKeys, provision, revokeKey } from './provision.ts';
 
 const ISSUER = 'https://idp.example.test';
-const principal = { issuer: ISSUER, subject: 'aiden-sub-1', email: 'aiden@polygon.technology', name: 'Aiden' };
+const principal = { issuer: ISSUER, subject: 'alice-sub-1', email: 'alice@example.com', name: 'Alice' };
 
 beforeEach(() => {
   process.env.OKTA_ISSUER = ISSUER;
@@ -73,7 +73,7 @@ describe('provision', () => {
       const { documentId } = (await res.json()) as { documentId: string };
       const [doc] = await db.select().from(documents).where(eq(documents.id, documentId));
       expect(doc!.visibility).toBe('org');
-      expect(doc!.uploaderId).toBe('aiden-sub-1');
+      expect(doc!.uploaderId).toBe('alice-sub-1');
     });
   });
 

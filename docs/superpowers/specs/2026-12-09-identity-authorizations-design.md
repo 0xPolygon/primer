@@ -217,7 +217,9 @@ A session edits and deletes its principal's comments. An authorization edits and
 `scope=primer` get the default bundle (`read`, `write`, `share`).
 
 ### D16. The `primer` event namespace
-Only the server writes events in `primer` or beneath it. A client write there is refused.
+Only the server writes events in `primer` or beneath it. A client write there is refused. A read that names no namespace
+leaves these rows out, so a client that read events before this change sees the same rows; a reader asks for them by
+name (`?namespace=primer` or `primer/*`).
 
 ## Cutover: existing credentials keep what they had
 
@@ -267,7 +269,8 @@ D1 to D13, D15 and D16, including the stdio MCP server's sign-in.
 
 ## Checks
 - A request without scopes cannot create a key. A token whose stored scopes are empty or unrecognised is refused.
-- After two changes to one document through two authorizations, both are recoverable from the events API.
+- After two changes to one document through two authorizations, both are recoverable from the events API with
+  `?namespace=primer`. A read that names no namespace returns no `primer` rows.
 - Each record event is readable from the event alone, and a commenter cannot read the collaborator list or external
   recipients from the events API.
 - Registration accepts an `https` or loopback callback and refuses any other. The consent page marks an unverified

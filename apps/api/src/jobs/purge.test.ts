@@ -275,7 +275,8 @@ describe('purgeExpiredAuthState', () => {
     const { userId, sid } = await seedSession();
     await db.execute(sql`
       INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types)
-      VALUES (${uuidv7()}, 'purge-client', 'Purge', '[]'::jsonb, '[]'::jsonb)`);
+      VALUES (${uuidv7()}, 'purge-client', 'Purge', '[]'::jsonb, '[]'::jsonb)
+      ON CONFLICT (client_id) DO NOTHING`);
     for (const [csrf, offset] of [['old', '-1 minute'], ['live', '10 minutes']] as const) {
       await db.execute(sql`
         INSERT INTO oauth_consent_requests (id, csrf_hash, session_id, user_id, client_id, requested, expires_at)

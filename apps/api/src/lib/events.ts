@@ -429,7 +429,10 @@ export async function transactionWithRecord<T>(
 
 export interface EventFilters {
   /** Exact namespace, or the one glob form this API owns: a trailing `/*`
-   *  matches the namespace and every sub-namespace beneath it. */
+   *  matches the namespace and every sub-namespace beneath it. Unset reads
+   *  every namespace except Primer's own (`primer` and beneath it), which a
+   *  reader gets only by naming it, so clients that read before Primer
+   *  wrote events see the same rows. */
   namespace?: string;
   /** Exact type. */
   type?: string;
@@ -474,6 +477,8 @@ export function eventMatchesFilters(
     } else if (row.namespace !== filters.namespace) {
       return false;
     }
+  } else if (isReservedNamespace(row.namespace)) {
+    return false;
   }
   if (filters.type !== undefined && row.type !== filters.type) return false;
   return true;
@@ -549,6 +554,10 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
     } else {
       conditions.push(sql`namespace = ${filters.namespace}`);
     }
+  } else {
+    conditions.push(
+      sql`NOT (namespace = ${PRIMER_EVENT_NAMESPACE} OR namespace LIKE ${`${PRIMER_EVENT_NAMESPACE}/%`})`,
+    );
   }
   if (filters.type !== undefined) conditions.push(sql`type = ${filters.type}`);
 
