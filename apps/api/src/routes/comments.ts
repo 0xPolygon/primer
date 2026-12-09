@@ -3,7 +3,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { eq, sql } from 'drizzle-orm';
 import type { AppVariables, AppDeps } from '../app.ts';
 import { logger } from '../logger.ts';
-import type { CommentBodyRequest, CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
+import type { CommentBodyRequest, CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
 import { threads, comments, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
@@ -14,7 +14,9 @@ import {
   canRead,
   canComment,
   loadCollaboratorRole,
+  mayEditComment,
 } from '../lib/permissions.ts';
+import { actorLabel, viaDTO } from '../lib/provenance.ts';
 
 async function loadDocContextForThread(
   threadId: string,
@@ -75,6 +77,7 @@ interface ThreadRow {
   resolvedAt: Date | null;
   resolvedBy: string | null;
   resolvedByDisplayName: string | null;
+  resolvedVia: Provenance | null;
   createdAt: Date;
 }
 
@@ -88,6 +91,7 @@ interface CommentRow {
   createdAt: Date;
   updatedAt: Date | null;
   deletedAt: Date | null;
+  via: Provenance | null;
 }
 
 function commentToDTO(row: CommentRow): CommentDTO {
@@ -96,13 +100,13 @@ function commentToDTO(row: CommentRow): CommentDTO {
     id: row.id,
     threadId: row.threadId,
     authorId: row.authorId,
-    authorDisplayName: row.authorDisplayName,
+    authorDisplayName: actorLabel(row.authorDisplayName, row.via),
     body: isTombstoned ? '' : row.body,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     mentions: row.mentions,
-    via: null,
+    via: viaDTO(row.via),
   };
 }
 
@@ -120,6 +124,7 @@ async function loadCommentDTO(commentId: string): Promise<CommentDTO | null> {
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
       deletedAt: comments.deletedAt,
+      via: comments.via,
     })
     .from(comments)
     .innerJoin(users, eq(users.id, comments.authorId))
@@ -136,6 +141,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       resolvedAt: threads.resolvedAt,
       resolvedBy: threads.resolvedBy,
       resolvedByDisplayName: users.displayName,
+      resolvedVia: threads.resolvedVia,
       createdAt: threads.createdAt,
     })
     .from(threads)
@@ -154,6 +160,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
       deletedAt: comments.deletedAt,
+      via: comments.via,
     })
     .from(comments)
     .innerJoin(users, eq(users.id, comments.authorId))
@@ -166,8 +173,9 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
     anchor: row.anchor as ThreadDTO['anchor'],
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
-    resolvedByDisplayName: row.resolvedByDisplayName,
-    resolvedVia: null,
+    resolvedByDisplayName:
+      row.resolvedByDisplayName === null ? null : actorLabel(row.resolvedByDisplayName, row.resolvedVia),
+    resolvedVia: viaDTO(row.resolvedVia),
     createdAt: row.createdAt.toISOString(),
     comments: commentRows.map(commentToDTO),
   };
@@ -257,11 +265,12 @@ export function registerCommentRoutes(
         authorId: user.id,
         body: validation.body,
         mentions: cleanedMentions,
+        via: user.via,
       });
       // Auto-reopen if resolved (no-op when not resolved).
       await tx
         .update(threads)
-        .set({ resolvedAt: null, resolvedBy: null })
+        .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
         .where(eq(threads.id, threadId));
     });
 
@@ -322,7 +331,7 @@ export function registerCommentRoutes(
 
     const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
     if (!existing) return c.json({ error: 'not_found' }, 404);
-    if (existing.authorId !== user.id) return c.json({ error: 'forbidden' }, 403);
+    if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
     if (existing.deletedAt !== null) return c.json({ error: 'conflict' }, 409);
 
     // Diff mentions: only newly-added ones trigger a notification.
@@ -332,7 +341,7 @@ export function registerCommentRoutes(
     const updatedAt = new Date();
     await db
       .update(comments)
-      .set({ body: validation.body, mentions: cleanedMentions, updatedAt })
+      .set({ body: validation.body, mentions: cleanedMentions, updatedAt, updatedVia: user.via })
       .where(eq(comments.id, commentId));
 
     if (newlyAdded.length > 0) {
@@ -383,9 +392,9 @@ export function registerCommentRoutes(
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
     const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
     if (!existing) return c.json({ error: 'not_found' }, 404);
-    if (existing.authorId !== user.id) return c.json({ error: 'forbidden' }, 403);
+    if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
     if (existing.deletedAt === null) {
-      await db.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, commentId));
+      await db.update(comments).set({ deletedAt: new Date(), updatedVia: user.via }).where(eq(comments.id, commentId));
     }
     const dto = await loadCommentDTO(commentId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
@@ -413,7 +422,7 @@ export function registerCommentRoutes(
 
     const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
     if (!existing) return c.json({ error: 'not_found' }, 404);
-    if (existing.authorId !== user.id) return c.json({ error: 'forbidden' }, 403);
+    if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
 
     if (existing.deletedAt !== null) {
       const elapsedMs = Date.now() - existing.deletedAt.getTime();
@@ -428,7 +437,7 @@ export function registerCommentRoutes(
           409,
         );
       }
-      await db.update(comments).set({ deletedAt: null }).where(eq(comments.id, commentId));
+      await db.update(comments).set({ deletedAt: null, updatedVia: user.via }).where(eq(comments.id, commentId));
       logger.info({ commentId, userId: user.id }, 'comment delete undone');
     }
 

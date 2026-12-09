@@ -18,6 +18,8 @@
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import type { AuthUser } from '../app.ts';
+import type { Provenance } from '@polygonlabs/primer-api-types';
+import { viaDTO } from './provenance.ts';
 import {
   EVENT_NAMESPACE_RE,
   EVENT_TYPE_RE,
@@ -290,11 +292,11 @@ interface EventDbRow {
   type: string;
   payload: unknown;
   createdAt: Date | string;
+  via: Provenance | null;
 }
 
 function rowToDTO(r: EventDbRow): EventRowDTO {
   const dto: EventRowDTO = {
-    via: null,
     id: Number(r.id),
     documentId: r.documentId,
     authorId: r.authorId,
@@ -303,6 +305,7 @@ function rowToDTO(r: EventDbRow): EventRowDTO {
     type: r.type,
     payload: r.payload,
     createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : new Date(r.createdAt).toISOString(),
+    via: viaDTO(r.via),
   };
   // Emitted only when the writer declared it (matches the wire contract's
   // optional field — consumers key on id, never on this).
@@ -313,7 +316,7 @@ function rowToDTO(r: EventDbRow): EventRowDTO {
 const SELECT_COLUMNS = sql`
   id, document_id AS "documentId", version_id AS "versionId",
   author_id AS "authorId", audience, namespace, type, payload,
-  created_at AS "createdAt"
+  created_at AS "createdAt", via
 `;
 
 /** Inserts a validated batch in ONE transaction, in array order. Sequential
@@ -327,13 +330,14 @@ export async function insertEventBatch(
   batch: ValidatedEvent[],
 ): Promise<EventRowDTO[]> {
   const authorId = author.id;
+  const viaJson = JSON.stringify(author.via);
   return db.transaction(async (tx) => {
     const rows: EventRowDTO[] = [];
     for (const ev of batch) {
       const [row] = (await tx.execute(sql`
-        INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload)
+        INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
         VALUES (${documentId}, ${ev.versionId}, ${authorId}, ${ev.audience},
-                ${ev.namespace}, ${ev.type}, ${ev.payloadJson}::jsonb)
+                ${ev.namespace}, ${ev.type}, ${ev.payloadJson}::jsonb, ${viaJson}::jsonb)
         RETURNING ${SELECT_COLUMNS}
       `)) as unknown as EventDbRow[];
       rows.push(rowToDTO(row));
