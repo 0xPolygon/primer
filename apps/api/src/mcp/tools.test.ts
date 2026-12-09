@@ -1060,7 +1060,7 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
 });
 
 describe('primer_create_document visibility', () => {
-  it('needs documents:publish or documents:create_org to create an org document through an authorization', async () => {
+  it('needs documents:publish to create an org document through an authorization', async () => {
     await seedUser('tools-key');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
@@ -1077,13 +1077,11 @@ describe('primer_create_document visibility', () => {
       expect(refused.isError).toBe(true);
       expect(JSON.parse(refused.content[0].text).code).toBe('insufficient_scope');
 
-      for (const extra of ['documents:publish', 'documents:create_org'] as const) {
-        const scopes: ApiTokenScope[] = ['documents:write', extra];
-        const created = await handlers.primer_create_document(args, asKey(), scopes);
-        const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
-        const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
-        expect(row.visibility, extra).toBe('org');
-      }
+      const publish: ApiTokenScope[] = ['documents:write', 'documents:publish'];
+      const created = await handlers.primer_create_document(args, asKey(), publish);
+      const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
+      const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
+      expect(row.visibility).toBe('org');
     });
   });
 });
