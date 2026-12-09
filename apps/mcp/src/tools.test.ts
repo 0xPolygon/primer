@@ -4,7 +4,7 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
 import { PrimerApiError, type PrimerClient } from './client.ts';
-import * as deviceLogin from './deviceLogin.ts';
+import * as login from './login.ts';
 import { buildToolHandlers, registerTools, type ToolDeps, type ToolResult } from './tools.ts';
 import { z } from 'zod';
 
@@ -88,48 +88,42 @@ function parseSuccessPayload<T = unknown>(result: ToolResult): T {
 
 // ─────────────────── primer_login ───────────────────
 
-const START = {
-  kind: 'legacy' as const,
-  deviceCode: 'dev-secret-abc',
-  userCode: 'WXYZ-1234',
-  verificationUri: 'http://localhost:3000/device',
-  verificationUriComplete: 'http://localhost:3000/device?code=WXYZ-1234',
-  expiresIn: 600,
-  interval: 5,
-};
+const URL_ = 'https://primer.example/oauth/authorize?client_id=primer-mcp&state=s';
+const TOKENS = { token: 'primer_at_secret', prefix: 'primer_at_AA', refreshToken: 'primer_rt_secret', accessExpiresAt: '2027-01-01T00:00:00.000Z', clientId: 'primer-mcp' };
+
+/** A started login whose outcome the test settles. */
+function fakeLogin() {
+  let settle!: (o: login.LoginOutcome) => void;
+  const outcome = new Promise<login.LoginOutcome>((r) => (settle = r));
+  const cancel = vi.fn(() => settle({ status: 'expired' }));
+  vi.spyOn(login, 'startLogin').mockResolvedValue({ url: URL_, outcome, cancel });
+  vi.spyOn(login, 'openBrowser').mockImplementation(() => {});
+  return { settle, cancel };
+}
 
 describe('primer_login', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('output never contains device_code', async () => {
-    vi.spyOn(deviceLogin, 'startDeviceLogin').mockResolvedValue(START);
-    const { deps } = buildDeps();
-    const handlers = buildToolHandlers(deps);
-    const result = await handlers.primer_login({ clientLabel: 'custom-label' });
-
-    expect(JSON.stringify(result)).not.toContain('dev-secret-abc');
-    expect(parseSuccessPayload(result)).toEqual({
-      userCode: 'WXYZ-1234',
-      verificationUri: 'http://localhost:3000/device',
-      expiresIn: 600,
-      interval: 5,
-    });
+  it('opens the browser and returns only the authorization URL', async () => {
+    fakeLogin();
+    const result = await buildToolHandlers(buildDeps().deps).primer_login({});
+    expect(parseSuccessPayload(result)).toEqual({ authorizationUrl: URL_, expiresIn: 600 });
+    expect(login.openBrowser).toHaveBeenCalledWith(URL_);
   });
 
-  it('falls back to os.hostname() when clientLabel not provided', async () => {
-    const spy = vi.spyOn(deviceLogin, 'startDeviceLogin').mockResolvedValue(START);
-    const { deps } = buildDeps();
-    await buildToolHandlers(deps).primer_login({});
-    expect(spy).toHaveBeenCalledWith({ baseUrl: 'http://localhost:3000', clientLabel: os.hostname() });
-  });
-
-  it('surfaces network failure as isError with code "network"', async () => {
-    vi.spyOn(deviceLogin, 'startDeviceLogin').mockRejectedValue(
-      new PrimerApiError('network', 'ECONNREFUSED'),
-    );
-    const { deps } = buildDeps();
-    const result = await buildToolHandlers(deps).primer_login({});
+  it('surfaces a start failure as isError with its code', async () => {
+    vi.spyOn(login, 'startLogin').mockRejectedValue(new PrimerApiError('network', 'ECONNREFUSED'));
+    const result = await buildToolHandlers(buildDeps().deps).primer_login({});
     expect(parseErrorPayload(result).code).toBe('network');
+  });
+
+  it('a second primer_login cancels the first', async () => {
+    const first = fakeLogin();
+    const handlers = buildToolHandlers(buildDeps().deps);
+    await handlers.primer_login({});
+    fakeLogin();
+    await handlers.primer_login({});
+    expect(first.cancel).toHaveBeenCalled();
   });
 });
 
@@ -138,93 +132,58 @@ describe('primer_login', () => {
 describe('primer_login_status', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  async function startedHandlers(store?: FakeStore) {
-    vi.spyOn(deviceLogin, 'startDeviceLogin').mockResolvedValue(START);
-    const built = buildDeps({ store });
-    const handlers = buildToolHandlers(built.deps);
-    await handlers.primer_login({});
-    return { handlers, store: built.store };
-  }
-
   it('without a login in progress: bad_request', async () => {
-    const { deps } = buildDeps();
-    const result = await buildToolHandlers(deps).primer_login_status({});
+    const result = await buildToolHandlers(buildDeps().deps).primer_login_status({});
     expect(parseErrorPayload(result).code).toBe('bad_request');
   });
 
-  it('on approved: persists the legacy token via store.saveToken', async () => {
-    const { handlers, store } = await startedHandlers();
-    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({
-      status: 'approved',
-      kind: 'legacy',
-      token: 'primer_pat_secret',
-      tokenPrefix: 'primer_pat_AAAA',
-      tokenId: 'tok-1',
-      expiresAt: '2027-01-01T00:00:00.000Z',
-    });
+  it('saves the tokens when the browser comes back, even before anyone asks', async () => {
+    const { settle } = fakeLogin();
+    const { deps, store } = buildDeps();
+    const handlers = buildToolHandlers(deps);
+    await handlers.primer_login({});
+    settle({ status: 'approved', tokens: TOKENS });
+    await vi.waitFor(() => expect(store.saveToken).toHaveBeenCalledWith({ baseUrl: 'http://localhost:3000', kind: 'oauth', ...TOKENS }));
+
     const result = await handlers.primer_login_status({});
-
-    expect(store.saveToken).toHaveBeenCalledWith(
-      expect.objectContaining({ baseUrl: 'http://localhost:3000', tokenId: 'tok-1', token: 'primer_pat_secret', kind: 'pat' }),
-    );
-    expect(parseSuccessPayload(result)).toEqual({
-      status: 'approved',
-      tokenPrefix: 'primer_pat_AAAA',
-      expiresAt: '2027-01-01T00:00:00.000Z',
-    });
+    expect(JSON.stringify(result)).not.toContain('secret');
+    expect(parseSuccessPayload(result)).toEqual({ status: 'approved', tokenPrefix: 'primer_at_AA', expiresAt: '2027-01-01T00:00:00.000Z' });
+    expect(parseErrorPayload(await handlers.primer_login_status({})).code).toBe('bad_request');
   });
 
-  it('on approved oauth: persists refresh token, expiry and client id', async () => {
-    const { handlers, store } = await startedHandlers();
-    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({
-      status: 'approved',
-      kind: 'oauth',
-      token: 'primer_at_secret',
-      tokenPrefix: 'primer_at_AA',
-      refreshToken: 'primer_rt_secret',
-      expiresAt: '2027-01-01T00:00:00.000Z',
-      clientId: 'cid',
-    });
-    await handlers.primer_login_status({});
-    expect(store.saveToken).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'oauth', refreshToken: 'primer_rt_secret', accessExpiresAt: '2027-01-01T00:00:00.000Z', clientId: 'cid' }),
-    );
+  it('answers pending after its wait, and keeps the login', async () => {
+    vi.useFakeTimers();
+    try {
+      const { settle } = fakeLogin();
+      const { deps, store } = buildDeps();
+      const handlers = buildToolHandlers(deps);
+      await handlers.primer_login({});
+      const first = handlers.primer_login_status({});
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(parseSuccessPayload(await first)).toEqual({ status: 'pending' });
+      settle({ status: 'denied' });
+      expect(parseSuccessPayload(await handlers.primer_login_status({}))).toEqual({ status: 'denied' });
+      expect(store.saveToken).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('on pending: returns pending, keeps the login, and carries the raised interval into the next poll', async () => {
-    const { handlers, store } = await startedHandlers();
-    const poll = vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValueOnce({ status: 'pending', interval: 15 });
-    expect(parseSuccessPayload<{ status: string }>(await handlers.primer_login_status({})).status).toBe('pending');
-    poll.mockResolvedValueOnce({ status: 'pending' });
-    await handlers.primer_login_status({});
-    expect(poll.mock.calls[1]![0]).toMatchObject({ deviceCode: 'dev-secret-abc', interval: 15 });
-    expect(store.saveToken).not.toHaveBeenCalled();
+  it('a failed exchange is an error', async () => {
+    const { settle } = fakeLogin();
+    const handlers = buildToolHandlers(buildDeps().deps);
+    await handlers.primer_login({});
+    settle({ status: 'failed', message: 'code invalid' });
+    expect(parseErrorPayload(await handlers.primer_login_status({}))).toMatchObject({ code: 'bad_request', message: 'code invalid' });
   });
 
-  it.each(['denied', 'expired'] as const)('on %s: passes through', async (status) => {
-    const { handlers } = await startedHandlers();
-    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({ status });
-    expect(parseSuccessPayload<{ status: string }>(await handlers.primer_login_status({})).status).toBe(status);
-  });
-
-  it('accepts and ignores the deviceCode older prompts still pass', async () => {
+  it('accepts and ignores the deviceCode older prompts still pass', () => {
     const configs: Record<string, { inputSchema: Record<string, z.ZodTypeAny> }> = {};
     const server = { registerTool: (name: string, config: (typeof configs)[string]) => void (configs[name] = config) };
     registerTools(server as never, buildDeps().deps);
     const schema = z.object(configs.primer_login_status!.inputSchema).strict();
     expect(schema.safeParse({ deviceCode: 'dev-secret-abc' }).success).toBe(true);
     expect(schema.safeParse({}).success).toBe(true);
-
-    const { handlers } = await startedHandlers();
-    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({ status: 'pending' });
-    const result = await handlers.primer_login_status({ deviceCode: 'stale' });
-    expect(parseSuccessPayload(result)).toEqual({ status: 'pending' });
-  });
-
-  it('surfaces network failure as isError with code "network"', async () => {
-    const { handlers } = await startedHandlers();
-    vi.spyOn(deviceLogin, 'pollUntil').mockRejectedValue(new PrimerApiError('network', 'fetch failed'));
-    expect(parseErrorPayload(await handlers.primer_login_status({})).code).toBe('network');
   });
 });
 
@@ -249,7 +208,7 @@ describe('primer_logout', () => {
   });
 
   it('with an oauth entry: revokes its refresh and access tokens, then clears', async () => {
-    const revoke = vi.spyOn(deviceLogin, 'revokeOAuthToken').mockResolvedValue(undefined);
+    const revoke = vi.spyOn(login, 'revokeOAuthToken').mockResolvedValue(undefined);
     const store = makeStore({
       entry: {
         kind: 'oauth',

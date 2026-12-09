@@ -47,7 +47,7 @@ later (`documents:create_org`, also in `share`, allows only the first),
 deletion, and `collaborators:manage` changes who can access a document, so grant
 `share` deliberately. OAuth access tokens (`primer_oat_`, used by remote MCP
 clients) carry the scopes approved on the consent page. Minting a key, renaming
-an authorization and device approval always require a browser session, whatever
+an authorization and OAuth consent always require a browser session, whatever
 the token; a bearer may revoke only itself.
 
 **Collaborators and the write bar.** Only the document owner,
