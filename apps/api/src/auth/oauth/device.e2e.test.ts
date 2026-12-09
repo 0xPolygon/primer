@@ -66,7 +66,7 @@ describe('OAuth device grant', () => {
       });
       const html = await page.clone().text();
       expect(html).toContain(email);
-      expect(html).toContain('nverified');
+      expect(html).toContain('not verified');
       expect(html).toContain('my-host');
       expect(html).not.toContain('full_access');
       const approved = await consent(app, page, sid, '/oauth/device/consent', [

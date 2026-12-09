@@ -77,7 +77,7 @@ function codeEntryPage(c: Context, message?: string, status = 200) {
 ${message ? `<p class="note">${esc(message)}</p>` : ''}
 <form method="GET" action="/oauth/device">
 <label>Enter the code shown on your device <input type="text" name="user_code" autocomplete="off" autofocus></label>
-<button type="submit">Continue</button>
+<button class="primary" type="submit">Continue</button>
 </form>`,
     status,
   );
