@@ -38,7 +38,10 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
         clientName: g.clientName,
       })),
     ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const body: AuthorizationsListResponse = { authorizations };
+    // A bearer sees only its own authorization, never its siblings.
+    const self = c.get('authorization');
+    const visible = self ? authorizations.filter((a) => a.kind === self.kind && a.id === self.id) : authorizations;
+    const body: AuthorizationsListResponse = { authorizations: visible };
     return c.json(body, 200);
   });
 

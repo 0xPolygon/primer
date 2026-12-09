@@ -3,6 +3,7 @@
 // and notifies; nothing in this process calls recheckAccess.
 import { describe, it, expect, afterEach } from 'vitest';
 import postgres from 'postgres';
+import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { expandBundles } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
@@ -100,5 +101,17 @@ describe('revocation across replicas', () => {
     } finally {
       await other.end();
     }
+  });
+
+  it('a grant that loses read closes its stream on the next keepalive tick', async () => {
+    process.env.EVENTS_SSE_KEEPALIVE_MS = '200';
+    const { userId } = await seedSession();
+    const { token, grantId } = await grantToken(userId);
+    await withApp(async (app) => {
+      const waitForEnd = await openStream(app, token);
+      expect(await waitForEnd(300)).toBe('timeout');
+      await db.execute(sql`UPDATE oauth_consents SET scopes = ${JSON.stringify(expandBundles(['write']))}::jsonb WHERE id = ${grantId}`);
+      expect(await waitForEnd(2000)).toBe('ended');
+    });
   });
 });

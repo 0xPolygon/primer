@@ -107,7 +107,8 @@ export function authMiddleware(
       }
       return c.json({ error: 'unauthenticated' }, 401);
     }
-    const returnTo = encodeURIComponent(path);
+    // Keep the query: a deep link such as /oauth/device?user_code=… must survive sign-in.
+    const returnTo = encodeURIComponent(`${path}${new URL(c.req.url).search}`);
     return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
   };
 }

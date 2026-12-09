@@ -188,6 +188,11 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
     if (bundles.length === 0) return errorPage(c, 'invalid_scope', 'approve at least one kind of access, or deny');
     const client = await getClient(req.clientId);
     if (!client) return errorPage(c, 'invalid_client', 'Unknown client_id');
+    // A stale second tab must not replace the grant another tab just approved.
+    const stillPending = (await db.execute(sql`
+      SELECT 1 FROM device_authorizations WHERE id = ${req.deviceAuthorizationId} AND status = 'pending' AND expires_at > now()
+    `)) as unknown as unknown[];
+    if (stillPending.length === 0) return errorPage(c, 'expired_token', 'the device code expired or was already used');
 
     const grant = await createGrant({
       userId: session.user.id,
@@ -242,16 +247,20 @@ export async function handleDeviceCodeToken(c: Context, body: URLSearchParams, i
   if (tooFast) return err(c, 'slow_down', `poll at most every ${row.intervalSeconds + SLOW_DOWN_SECONDS} s`);
   if (row.status === 'pending') return err(c, 'authorization_pending', 'waiting for the person to approve');
 
+  if (!row.grantId || !row.userId) return err(c, 'invalid_grant', 'device_code already used or revoked');
+  const { grantId, userId } = row;
   const issued = await db.transaction(async (tx) => {
+    // Grant first, then the device row: the order revocation takes them in
+    // (deleting the grant cascades to this row), so the two never deadlock.
+    const grant = await lockGrant(tx, { grantId, userId, clientId });
+    if (!grant) return null;
     const consumed = (await tx.execute(sql`
       UPDATE device_authorizations SET status = 'consumed'
-      WHERE id = ${row.id} AND status = 'approved' AND expires_at > now()
-      RETURNING user_id AS "userId", grant_id AS "grantId", requested_scopes AS "approved"
-    `)) as unknown as { userId: string; grantId: string | null; approved: string[] }[];
+      WHERE id = ${row.id} AND status = 'approved' AND grant_id = ${grantId} AND expires_at > now()
+      RETURNING requested_scopes AS "approved"
+    `)) as unknown as { approved: string[] }[];
     const done = consumed[0];
-    if (!done?.grantId) return null;
-    const grant = await lockGrant(tx, { grantId: done.grantId, userId: done.userId, clientId });
-    if (!grant) return null;
+    if (!done) return null;
     const approved = done.approved.filter((b): b is ConsentScope => (CONSENT_SCOPES as readonly string[]).includes(b));
     return issueTokens(tx, { grant, scopes: scopesWithin(grant, expandBundles(approved)) });
   });

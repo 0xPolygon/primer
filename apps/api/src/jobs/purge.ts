@@ -108,12 +108,18 @@ export interface RevokedTokenPurgeReport {
   durationMs: number;
 }
 
+/**
+ * A revoked key's row is its tombstone: `provision` refuses a revoked hash, so
+ * deleting the row would let a repeated provisioning spec bring the key back.
+ * Only keys that have also expired go; recreating one of those yields a dead key.
+ */
 export async function purgeRevokedTokens(): Promise<RevokedTokenPurgeReport> {
   const startedAt = Date.now();
   const result = (await db.execute(sql`
     DELETE FROM api_tokens
     WHERE revoked_at IS NOT NULL
       AND revoked_at < now() - make_interval(days => ${REVOKED_TOKEN_GRACE_DAYS})
+      AND expires_at IS NOT NULL AND expires_at < now()
   `)) as unknown;
   const deletedCount = extractDeletedCount(result);
   return { deletedCount, durationMs: Date.now() - startedAt };

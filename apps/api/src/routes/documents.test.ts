@@ -985,6 +985,16 @@ describe('private by default, org on request', () => {
         app.request(`/api/documents/${privateId}`, { method: 'PATCH', headers, body: JSON.stringify({ visibility }) });
       expect((await patch(noShare, 'org')).status).toBe(403);
       expect((await patch(noShare, 'private')).status).toBe(200);
+
+      // `share` alone publishes; it edits nothing else.
+      const shareOnly = bearer(await seedGrant('mock-user-1', 'publisher', ['share']));
+      expect((await patch(shareOnly, 'org')).status).toBe(200);
+      const retitle = await app.request(`/api/documents/${privateId}`, {
+        method: 'PATCH',
+        headers: shareOnly,
+        body: JSON.stringify({ title: 'x' }),
+      });
+      expect(await retitle.json()).toMatchObject({ error: 'insufficient_scope', scope: 'write' });
     });
   });
 });

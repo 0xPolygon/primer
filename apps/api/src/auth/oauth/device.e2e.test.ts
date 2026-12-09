@@ -176,4 +176,21 @@ describe('OAuth device grant', () => {
       expect(row.status).toBe('pending');
     });
   });
+
+  it('a stale second approval tab leaves the first approval intact', async () => {
+    const { sid } = await seedSession();
+    await withApp(async (app) => {
+      const clientId = await deviceClient(app);
+      const auth = await authorizeDevice(app, clientId, 'read write');
+      const open = () => app.request(`/oauth/device?user_code=${auth.user_code}`, { headers: { cookie: `primer_sid=${sid}` } });
+      const [first, second] = [await open(), await open()];
+      expect((await consent(app, first, sid, '/oauth/device/consent', [['decision', 'allow'], ['scope', 'read']])).status).toBe(200);
+      const stale = await consent(app, second, sid, '/oauth/device/consent', [['decision', 'allow'], ['scope', 'read'], ['scope', 'write']]);
+      expect(stale.status).toBe(400);
+      await unthrottle(auth.device_code);
+      const res = await poll(app, clientId, auth.device_code);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { scope: string }).scope).toBe('read');
+    });
+  });
 });

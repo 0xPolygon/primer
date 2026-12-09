@@ -36,6 +36,12 @@ describe('authMiddleware', () => {
     expect(location).toBe('/auth/login?return_to=%2Fd%2F123');
   });
 
+  it('keeps the query through sign-in (the device link carries its code)', async () => {
+    const app = makeApp(async () => null);
+    const res = await app.request('/oauth/device?user_code=ABCD-EFGH');
+    expect(res.headers.get('location')).toBe(`/auth/login?return_to=${encodeURIComponent('/oauth/device?user_code=ABCD-EFGH')}`);
+  });
+
   it('sets c.var.user when resolver returns a user', async () => {
     const app = makeApp(async () => MOCK_USER);
     const res = await app.request('/api/data');
