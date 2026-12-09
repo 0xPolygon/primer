@@ -214,6 +214,7 @@ describe('upgrading a database that already holds credentials', () => {
     const headers = { authorization: `Bearer ${paddKey.token}` };
     const fd = new FormData();
     fd.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'r.html');
+    fd.append('title', 'Created');
     fd.append('visibility', 'org');
     const created = await a.request('/api/upload', { method: 'POST', headers, body: fd });
     expect(created.status).toBe(200);
