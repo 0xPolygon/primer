@@ -148,6 +148,18 @@ describe('primer_create_document — input contract', () => {
       expect(row.description).toBe(description);
     });
   });
+  it('accepts a title over the REST upload limit, as it always has', async () => {
+    await seedUser('tools-owner');
+    await withDeps(async (deps) => {
+      const user = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
+      const title = 't'.repeat(201);
+      const created = await buildMcpToolHandlers(deps).primer_create_document({ title, content: '# hi', format: 'markdown' }, user);
+      expect(created.isError).toBeFalsy();
+      const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
+      const [row] = await db.select({ title: documents.title }).from(documents).where(eq(documents.id, documentId));
+      expect(row.title).toBe(title);
+    });
+  });
 });
 
 describe('primer_get_document — open access path', () => {
