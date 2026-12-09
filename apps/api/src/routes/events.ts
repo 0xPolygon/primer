@@ -313,7 +313,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
       const recheck = async (): Promise<EventReadIdentity | null> => {
         let fresh: Awaited<ReturnType<typeof gate>>;
         try {
-          if (!(await stillResolves(deps.resolver, headers, opened))) {
+          if (!(await stillResolves(deps.resolver, headers, opened, 'documents:read'))) {
             await shutdown();
             return null;
           }

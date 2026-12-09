@@ -224,7 +224,13 @@ export async function resolveAgain(resolver: UserResolver, headers: Headers, ope
   return same ? again : null;
 }
 
-/** True while `headers` still resolve to the credential `opened` was made with. */
-export async function stillResolves(resolver: UserResolver, headers: Headers, opened: OpenedWith): Promise<boolean> {
-  return (await resolveAgain(resolver, headers, opened)) !== null;
+/** True while `headers` still resolve to the credential `opened` was made with, and it still holds `scope`. */
+export async function stillResolves(
+  resolver: UserResolver,
+  headers: Headers,
+  opened: OpenedWith,
+  scope: ApiTokenScope,
+): Promise<boolean> {
+  const again = await resolveAgain(resolver, headers, opened);
+  return again !== null && (again.scopes === undefined || again.scopes.includes(scope));
 }

@@ -7,7 +7,8 @@ import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { describeScopes } from '@polygonlabs/primer-api-types';
 import { normalizeStoredScopes } from '../scopes.ts';
 import { getClient } from './clients.ts';
-import { getGrant, revokeGrant, type GrantRow } from './grants.ts';
+import { deleteGrant, getGrant, type GrantRow } from './grants.ts';
+import { recheckAccess } from '../revocation.ts';
 import { resourcePath } from './resource.ts';
 import { generateAccessToken, generateRefreshToken, hashHex, verifyPkceS256 } from './tokens.ts';
 
@@ -193,8 +194,12 @@ async function handleRefresh(c: Context, body: URLSearchParams, issuer: string) 
     const row = (await refreshByHash(tx, tokenHash, true))[0];
     if (!row) return { error: 'invalid_grant', description: 'authorization was revoked' };
 
-    // A rotated token presented again means it was captured: revoke the grant.
-    if (row.rotatedAt !== null) return { error: 'invalid_grant', description: 'refresh_token reuse detected', reuse: grant.id };
+    // A rotated token presented again means it was captured: revoke the grant
+    // under the lock that detected it, so no concurrent refresh slips through.
+    if (row.rotatedAt !== null) {
+      await deleteGrant(tx, null, grant.id);
+      return { error: 'invalid_grant', description: 'refresh_token reuse detected', reuse: grant.id };
+    }
     if (row.revokedAt !== null || new Date(row.expiresAt).getTime() < Date.now()) {
       return { error: 'invalid_grant', description: 'refresh_token no longer valid' };
     }
@@ -208,7 +213,6 @@ async function handleRefresh(c: Context, body: URLSearchParams, issuer: string) 
   });
 
   if ('ok' in outcome) return c.json(outcome.ok);
-  // After the transaction: revokeGrant needs the lock this one held.
-  if (outcome.reuse) await revokeGrant(null, outcome.reuse);
+  if (outcome.reuse) await recheckAccess({ grantId: outcome.reuse });
   return err(c, outcome.error, outcome.description);
 }

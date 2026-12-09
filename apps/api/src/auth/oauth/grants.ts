@@ -150,20 +150,23 @@ export async function renameGrant(userId: string, id: string, label: string): Pr
  * also removes the pre-grant tokens of the same user and client. `userId` null
  * = no owner check (internal callers). Then closes its open connections.
  */
+/** Deletes the grant and its pre-grant tokens inside `tx`; the caller notifies replicas after commit. */
+export async function deleteGrant(tx: Pick<typeof db, 'execute'>, userId: string | null, id: string): Promise<boolean> {
+  const rows = (await tx.execute(sql`
+    DELETE FROM oauth_consents
+    WHERE id = ${id} AND (${userId}::text IS NULL OR user_id = ${userId})
+    RETURNING user_id AS "userId", client_id AS "clientId"
+  `)) as unknown as { userId: string; clientId: string }[];
+  const row = rows[0];
+  if (!row) return false;
+  for (const table of [sql`oauth_access_tokens`, sql`oauth_refresh_tokens`, sql`oauth_authorization_codes`]) {
+    await tx.execute(sql`DELETE FROM ${table} WHERE grant_id IS NULL AND user_id = ${row.userId} AND client_id = ${row.clientId}`);
+  }
+  return true;
+}
+
 export async function revokeGrant(userId: string | null, id: string): Promise<boolean> {
-  const deleted = await db.transaction(async (tx) => {
-    const rows = (await tx.execute(sql`
-      DELETE FROM oauth_consents
-      WHERE id = ${id} AND (${userId}::text IS NULL OR user_id = ${userId})
-      RETURNING user_id AS "userId", client_id AS "clientId"
-    `)) as unknown as { userId: string; clientId: string }[];
-    const row = rows[0];
-    if (!row) return false;
-    for (const table of [sql`oauth_access_tokens`, sql`oauth_refresh_tokens`, sql`oauth_authorization_codes`]) {
-      await tx.execute(sql`DELETE FROM ${table} WHERE grant_id IS NULL AND user_id = ${row.userId} AND client_id = ${row.clientId}`);
-    }
-    return true;
-  });
+  const deleted = await db.transaction((tx) => deleteGrant(tx, userId, id));
   if (deleted) await recheckAccess({ grantId: id });
   return deleted;
 }

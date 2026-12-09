@@ -36,10 +36,9 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
 
   { method: 'POST', path: '/api/upload', scope: 'documents:write' },
   { method: 'POST', path: '/api/documents/:docId/versions', scope: 'documents:write' },
-  // Title, description and narrowing to private; widening to
-  // `visibility: 'org'` also needs documents:publish (checked in
-  // routes/documents.ts).
-  { method: 'PATCH', path: '/api/documents/:docId', scope: 'documents:write' },
+  // Per field, in routes/documents.ts: title, description and narrowing to
+  // private need documents:write; widening to org needs documents:publish.
+  { method: 'PATCH', path: '/api/documents/:docId', scope: null },
   { method: 'PATCH', path: '/api/versions/:versionId', scope: 'documents:write' },
 
   { method: 'POST', path: '/api/versions/:versionId/threads', scope: 'comments:write' },

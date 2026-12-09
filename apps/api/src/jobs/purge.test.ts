@@ -239,7 +239,7 @@ describe('purgeStaleDeviceAuthorizations', () => {
 });
 
 describe('purgeRevokedTokens', () => {
-  it('deletes tokens revoked >30 days ago; keeps recently revoked and never-revoked tokens', async () => {
+  it('deletes expired tokens revoked >30 days ago; keeps recently revoked, unexpired revoked and live tokens', async () => {
     const userId = `purge-tok-${Math.random().toString(36).slice(2, 8)}`;
     await db.insert(users).values({
       id: userId,
@@ -250,6 +250,8 @@ describe('purgeRevokedTokens', () => {
     const oldRevokedId = uuidv7();
     const recentRevokedId = uuidv7();
     const liveId = uuidv7();
+    const tombstoneId = uuidv7();
+    const tombstoneTok = generateToken();
     const oldTok = generateToken();
     const recentTok = generateToken();
     const liveTok = generateToken();
@@ -261,6 +263,16 @@ describe('purgeRevokedTokens', () => {
         name: 'old-revoked',
         tokenHash: oldTok.tokenHash,
         tokenPrefix: oldTok.tokenPrefix,
+        revokedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+        expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      },
+      {
+        // A revoked key that never expires stays as the tombstone `provision` checks.
+        id: tombstoneId,
+        userId,
+        name: 'old-revoked-no-expiry',
+        tokenHash: tombstoneTok.tokenHash,
+        tokenPrefix: tombstoneTok.tokenPrefix,
         revokedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
       },
       {
@@ -292,6 +304,8 @@ describe('purgeRevokedTokens', () => {
 
     const liveRows = await db.select().from(apiTokens).where(eq(apiTokens.id, liveId));
     expect(liveRows).toHaveLength(1);
+
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.id, tombstoneId))).toHaveLength(1);
 
     // Cleanup. The users row cascades to api_tokens.
     await db.delete(users).where(eq(users.id, userId));

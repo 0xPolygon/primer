@@ -157,15 +157,17 @@ export function registerDocumentRoutes(
         );
       }
       updates.visibility = payload.visibility;
-      // Narrowing to private needs documents:write (the route's scope);
-      // widening to org also needs documents:publish. canManage below still applies.
-      if (payload.visibility === 'org' && !hasScope(c, 'documents:publish')) {
-        return insufficientScope(c, 'documents:publish');
-      }
     }
 
     if (!hasTitle && !hasDescription && !hasVisibility) {
       return c.json({ error: 'invalid_body', message: 'Provide title, description, or visibility.' }, 400);
+    }
+    // The route itself needs no scope: each field names its own. canManage below still applies.
+    if ((hasTitle || hasDescription || updates.visibility === 'private') && !hasScope(c, 'documents:write')) {
+      return insufficientScope(c, 'documents:write');
+    }
+    if (updates.visibility === 'org' && !hasScope(c, 'documents:publish')) {
+      return insufficientScope(c, 'documents:publish');
     }
 
     const [existing] = await db

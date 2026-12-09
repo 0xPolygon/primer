@@ -107,6 +107,17 @@ describe('authorizations', () => {
     });
   });
 
+  it('a bearer lists only its own authorization', async () => {
+    const s = await seed();
+    await withApp(async (app) => {
+      const listed = async (token: string) =>
+        ((await (await app.request('/api/authorizations', { headers: bearer(token) })).json()) as AuthorizationsListResponse)
+          .authorizations.map((a) => [a.kind, a.id]);
+      expect(await listed(s.key)).toEqual([['api_key', s.keyId]]);
+      expect(await listed(s.accessToken)).toEqual([['oauth_grant', s.grantId]]);
+    });
+  });
+
   it('revoking a grant ends its access token; a bearer may revoke only itself', async () => {
     const s = await seed();
     await withApp(async (app) => {
