@@ -255,6 +255,8 @@ describe('purgeRevokedTokens', () => {
     const oldTok = generateToken();
     const recentTok = generateToken();
     const liveTok = generateToken();
+    const expiredId = uuidv7();
+    const expiredTok = generateToken();
 
     await db.insert(apiTokens).values([
       {
@@ -284,6 +286,14 @@ describe('purgeRevokedTokens', () => {
         revokedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
       },
       {
+        id: expiredId,
+        userId,
+        name: 'long-expired',
+        tokenHash: expiredTok.tokenHash,
+        tokenPrefix: expiredTok.tokenPrefix,
+        expiresAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+      },
+      {
         id: liveId,
         userId,
         name: 'live',
@@ -306,6 +316,7 @@ describe('purgeRevokedTokens', () => {
     expect(liveRows).toHaveLength(1);
 
     expect(await db.select().from(apiTokens).where(eq(apiTokens.id, tombstoneId))).toHaveLength(1);
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.id, expiredId))).toHaveLength(0);
 
     // Cleanup. The users row cascades to api_tokens.
     await db.delete(users).where(eq(users.id, userId));
