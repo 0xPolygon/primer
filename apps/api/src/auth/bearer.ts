@@ -1,17 +1,16 @@
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
-import { actorNameOf } from '../lib/actors.ts';
 import { hashToken, TOKEN_PREFIX } from './tokens.ts';
 import type { UserResolver } from './resolver.ts';
-import { parseStoredScopes } from './scopes.ts';
+import { normalizeStoredScopes } from './scopes.ts';
+import { keyProvenance } from '../lib/provenance.ts';
 
 interface BearerLookupRow {
   id: string;
   email: string;
   display_name: string;
-  kind: 'person' | 'agent';
-  via_user_id: string | null;
   token_id: string;
+  token_name: string;
   scopes: string[] | null;
 }
 
@@ -54,7 +53,7 @@ export function makeBearerResolver(): UserResolver {
 
     const tokenHash = hashToken(token);
     const rows = (await db.execute(sql`
-      SELECT u.id, u.email, ${actorNameOf('u')} AS display_name, u.kind, u.via_user_id, t.id AS token_id, t.scopes
+      SELECT u.id, u.email, u.display_name, t.id AS token_id, t.name AS token_name, t.scopes
       FROM api_tokens t
       INNER JOIN users u ON u.id = t.user_id
       WHERE t.token_hash = ${tokenHash}
@@ -67,22 +66,35 @@ export function makeBearerResolver(): UserResolver {
     if (!row) return null;
 
     touchTokenLastUsed(row.token_id);
+    const scopes = normalizeStoredScopes(row.scopes, 'api_key');
+    const via = keyProvenance(row.id, { id: row.token_id, name: row.token_name, scopes });
     c.set('authMethod', 'bearer');
-    const scopes = parseStoredScopes(row.scopes);
-    if (scopes !== null) c.set('tokenScopes', scopes);
-    return { id: row.id, email: row.email, displayName: row.display_name, kind: row.kind, viaUserId: row.via_user_id };
+    c.set('tokenScopes', scopes);
+    c.set('authorization', { kind: 'api_key', id: row.token_id, label: via.label ?? '' });
+    return { id: row.id, email: row.email, displayName: row.display_name, via };
   };
+}
+
+/** A Primer credential (PAT or OAuth access token) in the Authorization header. */
+export function hasPrimerBearer(header: string | undefined | null): boolean {
+  return !!header && /^Bearer\s+primer_/.test(header);
 }
 
 /**
  * Composes resolvers by trying them in order. Returns the first non-null user;
  * short-circuits so later resolvers never run when an earlier one wins.
+ *
+ * A request carrying a Primer bearer resolves through that bearer or not at
+ * all: a revoked or unknown token never falls back to the session cookie
+ * sent alongside it.
  */
 export function composeResolvers(...resolvers: UserResolver[]): UserResolver {
   return async (c) => {
+    const bearerOnly = hasPrimerBearer(c.req.header('authorization'));
     for (const r of resolvers) {
       const u = await r(c);
-      if (u) return u;
+      if (!u) continue;
+      return bearerOnly && c.get('authMethod') !== 'bearer' ? null : u;
     }
     return null;
   };

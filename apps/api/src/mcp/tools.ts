@@ -2,10 +2,8 @@ import { z, type ZodTypeAny } from 'zod';
 import { v7 as uuidv7 } from 'uuid';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Storage } from '../storage/types.ts';
-import type { AuthUser } from '../app.ts';
 import type { Notifier } from '../notifications/notifier.ts';
 import { db } from '../db/client.ts';
-import { actorName, actorNameOf, authorColumns } from '../lib/actors.ts';
 import { documents, versions, threads, threadPlacements, comments, users } from '../db/schema.ts';
 import { replyToThread } from '../routes/comments.ts';
 import { addCollaborator, listCollaborators, lookupUserByEmail } from '../routes/collaborators.ts';
@@ -15,10 +13,10 @@ import { publishDocument } from '../lib/publish.ts';
 import { LIVE_TOOL_CONFIGS, LIVE_TOOL_HANDLERS, LIVE_TOOL_NAMES, LIVE_TOOL_SCOPES, liveToolsEnabled } from './liveTools.ts';
 import { logger } from '../logger.ts';
 import { isCollaboratorRole } from '@polygonlabs/primer-api-types';
-import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, PublishFormat, Refusal } from '@polygonlabs/primer-api-types';
+import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance, PublishFormat, Refusal } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import {
-  canRead, isSelfOrAgentOf, libraryOwnerId, loadEffectiveRole, type Visibility,
+  canRead, loadEffectiveRole, resolveCreateVisibility, type Visibility,
 } from '../lib/permissions.ts';
 import {
   DEFAULT_EVENTS_PAGE_SIZE,
@@ -29,6 +27,7 @@ import {
   insertEventBatch,
   listEvents,
   activeDocumentStatuses,
+  isOwnStatus,
   parseSince,
   setDocumentStatus,
   transactionWithEvents,
@@ -36,6 +35,7 @@ import {
   validateEventFilters,
   validateVersionFilter,
 } from '../lib/events.ts';
+import { actorLabel, viaDTO } from '../lib/provenance.ts';
 
 export type PrimerErrorCode =
   | 'not_authenticated'
@@ -43,11 +43,14 @@ export type PrimerErrorCode =
   | 'not_found'
   | 'bad_request'
   | 'rate_limited'
-  | 'network';
+  | 'network'
+  | 'insufficient_scope';
 
 export interface TextContent { type: 'text'; text: string; }
 export interface ToolResult { isError?: boolean; content: TextContent[]; }
-/** `scopes` are the request token's (null or absent = an unrestricted credential). */
+import type { AuthUser } from '../app.ts';
+export type { AuthUser };
+/** `scopes` is the request's bearer scopes; null (or absent) for a session. */
 export type ToolHandler = (
   args: Record<string, unknown>,
   user: AuthUser,
@@ -87,6 +90,11 @@ function parseFormat(raw: unknown): PublishFormat {
   return raw === 'markdown' || raw === 'text' ? raw : 'html';
 }
 
+/** Display names carry agent and grant labels, which are untrusted text. */
+function escapeMarkdown(s: string): string {
+  return s.replace(/[\\`*_[\]<>]/g, '\\$&');
+}
+
 // Inline port of apps/mcp/src/format.ts — avoids cross-package import.
 function formatCommentsMarkdown(
   threadsResponse: ThreadsListResponse,
@@ -119,7 +127,7 @@ function formatCommentsMarkdown(
     const placement = thread.contextChanged ? ' (context changed)' : '';
     const commentLines = thread.comments.map((c: CommentDTO) => {
       if (c.deletedAt !== null) return '(deleted)';
-      return `**${c.authorDisplayName}** — ${c.body} (${c.createdAt})`;
+      return `**${escapeMarkdown(c.authorDisplayName)}** — ${c.body} (${c.createdAt})`;
     });
     return [`> ${quote}`, `${badge} thread ${thread.id}${placement}`, ...commentLines, ''].join('\n');
   });
@@ -257,7 +265,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           mode: documents.mode,
           createdAt: documents.createdAt,
           deletedAt: documents.deletedAt,
-          uploaderDisplayName: actorName,
+          uploaderDisplayName: users.displayName,
         })
         .from(documents)
         .innerJoin(users, eq(users.id, documents.uploaderId))
@@ -516,12 +524,20 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       return ok({ markdown, threadCount: threadDTOs.length, comments: commentRecords(threadDTOs) });
     },
 
-    primer_create_document: async (args, user) => {
+    primer_create_document: async (args, user, scopes) => {
       const format = parseFormat(args.format);
       const content = typeof args.content === 'string' ? args.content : '';
       if (!content) return err('bad_request', 'content is required');
+      if (args.visibility !== undefined && args.visibility !== 'org' && args.visibility !== 'private') {
+        return err('bad_request', "visibility must be 'org' or 'private'");
+      }
+      const visibility = resolveCreateVisibility(user, scopes ?? null, args.visibility);
+      if (typeof visibility !== 'string') {
+        return err('insufficient_scope', `Making a document visible to the organization needs the "share" scope.`);
+      }
       const result = await publishDocument(deps.storage, {
         actor: user,
+        visibility,
         title: typeof args.title === 'string' ? args.title : '',
         description: typeof args.description === 'string' ? args.description : null,
         content: new TextEncoder().encode(content),
@@ -534,6 +550,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         documentId: result.documentId,
         versionId: result.versionId,
         versionNumber: result.versionNumber,
+        visibility,
         url: `${deps.apiBaseUrl}/d/${result.documentId}`,
       });
     },
@@ -589,16 +606,15 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         cursorCreatedAt = cursorRow.createdAt;
       }
 
-      const me = libraryOwnerId(user);
       const scopePredicate =
-        scope === 'mine' ? isSelfOrAgentOf(documents.uploaderId, me) : undefined;
+        scope === 'mine' ? sql`${documents.uploaderId} = ${user.id}` : undefined;
       const keysetPredicate = cursorCreatedAt
         ? sql`(${documents.createdAt}, ${documents.id}) < (${cursorCreatedAt.toISOString()}::timestamptz, ${cursor}::uuid)`
         : undefined;
       // Library scope: docs the caller has accessed — created, collaborates on,
       // or an org doc they've opened (has a document_views row). Org docs the
       // caller never opened are excluded, mirroring the dashboard library.
-      const accessedPredicate = sql`(${isSelfOrAgentOf(documents.uploaderId, me)} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id IN (${me}, ${user.id})) OR (${documents.visibility} = 'org' AND EXISTS (SELECT 1 FROM document_views dv WHERE dv.document_id = ${documents.id} AND dv.user_id IN (${me}, ${user.id}))))`;
+      const accessedPredicate = sql`(${documents.uploaderId} = ${user.id} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id = ${user.id}) OR (${documents.visibility} = 'org' AND EXISTS (SELECT 1 FROM document_views dv WHERE dv.document_id = ${documents.id} AND dv.user_id = ${user.id})))`;
 
       const rows = await db
         .select({
@@ -609,7 +625,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           visibility: documents.visibility,
           mode: documents.mode,
           createdAt: documents.createdAt,
-          uploaderDisplayName: actorName,
+          uploaderDisplayName: users.displayName,
         })
         .from(documents)
         .innerJoin(users, eq(users.id, documents.uploaderId))
@@ -666,14 +682,13 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const pattern = `%${escaped}%`;
       // Live documents are also matched on their indexed text (live/search.ts).
       const matchPredicate = sql`(${documents.title} ILIKE ${pattern} ESCAPE '\\' OR ${documents.description} ILIKE ${pattern} ESCAPE '\\' OR EXISTS (SELECT 1 FROM document_search_text st WHERE st.document_id = ${documents.id} AND st.body ILIKE ${pattern} ESCAPE '\\'))`;
-      const me = libraryOwnerId(user);
       const scopePredicate =
-        scope === 'mine' ? isSelfOrAgentOf(documents.uploaderId, me) : undefined;
+        scope === 'mine' ? sql`${documents.uploaderId} = ${user.id}` : undefined;
       const keysetPredicate = cursorCreatedAt
         ? sql`(${documents.createdAt}, ${documents.id}) < (${cursorCreatedAt.toISOString()}::timestamptz, ${cursor}::uuid)`
         : undefined;
       // canRead filter: exclude private docs the caller cannot read.
-      const canReadPredicate = sql`(${documents.visibility} = 'org' OR ${isSelfOrAgentOf(documents.uploaderId, me)} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id IN (${me}, ${user.id})))`;
+      const canReadPredicate = sql`(${documents.visibility} = 'org' OR ${documents.uploaderId} = ${user.id} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id = ${user.id}))`;
 
       const rows = await db
         .select({
@@ -684,7 +699,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           visibility: documents.visibility,
           mode: documents.mode,
           createdAt: documents.createdAt,
-          uploaderDisplayName: actorName,
+          uploaderDisplayName: users.displayName,
         })
         .from(documents)
         .innerJoin(users, eq(users.id, documents.uploaderId))
@@ -823,6 +838,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         updatedAt: Date | string | null;
         deletedAt: Date | string | null;
         threadResolvedAt: Date | string | null;
+        via: Provenance | null;
       }
       const toIso = (v: Date | string): string =>
         v instanceof Date ? v.toISOString() : new Date(v).toISOString();
@@ -832,8 +848,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         : sql``;
       const scopeFilter = scope === 'mine' ? sql`AND c.author_id = ${user.id}` : sql``;
       // canRead filter: exclude comments on private docs the caller can't read.
-      const me = libraryOwnerId(user);
-      const canReadFilter = sql`AND (d.visibility = 'org' OR ${isSelfOrAgentOf(sql`d.uploader_id`, me)} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = d.id AND dc.user_id IN (${me}, ${user.id})))`;
+      const canReadFilter = sql`AND (d.visibility = 'org' OR d.uploader_id = ${user.id} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = d.id AND dc.user_id = ${user.id}))`;
 
       const rows = (await db.execute(sql`
         SELECT c.id AS "id",
@@ -843,13 +858,14 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
                v.document_id AS "documentId",
                d.title AS "documentTitle",
                c.author_id AS "authorId",
-               ${actorNameOf('u')} AS "authorDisplayName",
+               u.display_name AS "authorDisplayName",
                c.body AS "body",
                c.mentions AS "mentions",
                c.created_at AS "createdAt",
                c.updated_at AS "updatedAt",
                c.deleted_at AS "deletedAt",
-               t.resolved_at AS "threadResolvedAt"
+               t.resolved_at AS "threadResolvedAt",
+               c.via AS "via"
         FROM comments c
         INNER JOIN threads t ON t.id = c.thread_id
         INNER JOIN versions v ON v.id = t.version_id
@@ -874,7 +890,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         documentId: r.documentId,
         documentTitle: r.documentTitle,
         authorId: r.authorId,
-        authorDisplayName: r.authorDisplayName,
+        authorDisplayName: actorLabel(r.authorDisplayName, r.via),
         body: r.deletedAt !== null ? '' : r.body,
         mentions: r.mentions,
         createdAt: toIso(r.createdAt),
@@ -955,12 +971,12 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         return err('bad_request', `versionId does not belong to this document: ${foreign[0]}`);
       }
 
-      const rows = await insertEventBatch(documentId, user.id, validated.events);
+      const rows = await insertEventBatch(documentId, user, validated.events);
       return ok({ events: rows });
     },
 
     // Same rules as POST /api/documents/:id/status (routes/events.ts).
-    primer_set_status: async (args, user) => {
+    primer_set_status: async (args, user, scopes) => {
       const documentId = typeof args.document_id === 'string' ? args.document_id : '';
       if (!documentId) return err('bad_request', '`document_id` is required.');
       if (args.state !== 'working' && args.state !== 'idle') {
@@ -971,8 +987,11 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       if (!g.mayWrite) {
         return err('forbidden', 'only the document owner, editors and responders may set a status');
       }
-      await setDocumentStatus(documentId, user.id, args.state);
-      return ok({ statuses: await activeDocumentStatuses(documentId) });
+      await setDocumentStatus(documentId, user, args.state);
+      // Without documents:read the caller sees only its own status.
+      const statuses = await activeDocumentStatuses(documentId);
+      const mayRead = scopes == null || scopes.includes('documents:read');
+      return ok({ statuses: mayRead ? statuses : statuses.filter((s) => isOwnStatus(s, user.via)) });
     },
 
     // ── Thread replies (same core and rules as the REST routes) ─────
@@ -1016,7 +1035,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       }
       // Resolving an email is a user lookup: it needs the same scope as primer_lookup_user.
       if (email !== undefined && scopes != null && !scopes.includes('users:read')) {
-        return err('forbidden', 'adding by email needs the users:read scope; pass userId instead');
+        return err('insufficient_scope', 'adding by email needs the users:read scope; pass userId instead');
       }
       const out = await addCollaborator(user, doc.id, { userId, email, role: args.role }, deps.notifier);
       return out.ok ? ok(out.value) : refusalErr({ code: out.error, message: out.message ?? out.error, fix: out.fix });
@@ -1048,6 +1067,7 @@ async function loadThreads(
     resolvedAt: Date | null;
     resolvedBy: string | null;
     resolvedByDisplayName: string | null;
+    resolvedVia: Provenance | null;
     createdAt: Date;
   }
   interface CommentRow {
@@ -1055,13 +1075,12 @@ async function loadThreads(
     threadId: string;
     authorId: string;
     authorDisplayName: string;
-    authorKind: 'person' | 'agent';
-    authorVia: string | null;
     body: string;
     mentions: string[];
     createdAt: Date;
     updatedAt: Date | null;
     deletedAt: Date | null;
+    via: Provenance | null;
   }
 
   const columns = {
@@ -1071,7 +1090,8 @@ async function loadThreads(
     anchor: threads.anchor,
     resolvedAt: threads.resolvedAt,
     resolvedBy: threads.resolvedBy,
-    resolvedByDisplayName: actorName,
+    resolvedByDisplayName: users.displayName,
+    resolvedVia: threads.resolvedVia,
     createdAt: threads.createdAt,
   };
   const threadRows = (
@@ -1101,12 +1121,13 @@ async function loadThreads(
             id: comments.id,
             threadId: comments.threadId,
             authorId: comments.authorId,
-            ...authorColumns,
+            authorDisplayName: users.displayName,
             body: comments.body,
             mentions: comments.mentions,
             createdAt: comments.createdAt,
             updatedAt: comments.updatedAt,
             deletedAt: comments.deletedAt,
+            via: comments.via,
           })
           .from(comments)
           .innerJoin(users, eq(users.id, comments.authorId))
@@ -1133,20 +1154,21 @@ async function loadThreads(
     contextChanged: t.placementAnchor === null,
     resolvedAt: t.resolvedAt?.toISOString() ?? null,
     resolvedBy: t.resolvedBy,
-    resolvedByDisplayName: t.resolvedByDisplayName,
+    resolvedByDisplayName:
+      t.resolvedByDisplayName === null ? null : actorLabel(t.resolvedByDisplayName, t.resolvedVia),
+    resolvedVia: viaDTO(t.resolvedVia),
     createdAt: t.createdAt.toISOString(),
     comments: (commentsByThread.get(t.id) ?? []).map((c) => ({
       id: c.id,
       threadId: c.threadId,
       authorId: c.authorId,
-      authorDisplayName: c.authorDisplayName,
-      authorKind: c.authorKind,
-      authorVia: c.authorVia,
+      authorDisplayName: actorLabel(c.authorDisplayName, c.via),
       body: c.deletedAt !== null ? '' : c.body,
       createdAt: c.createdAt.toISOString(),
       updatedAt: c.updatedAt?.toISOString() ?? null,
       deletedAt: c.deletedAt?.toISOString() ?? null,
       mentions: c.mentions,
+      via: viaDTO(c.via),
     })),
   }));
 }
@@ -1212,13 +1234,15 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
     inputSchema: { versionId: z.string().optional(), documentId: z.string().optional() },
   },
   primer_create_document: {
-    description: "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default for markdown; html is immutable for now) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards.",
+    description:
+      "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default for markdown; html is immutable for now) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards. It is private to you unless visibility is 'org' (everyone in the organization can open it), which needs the share scope; choose org where the document is meant for others or when asked.",
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),
       content: z.string(),
       format: z.enum(['html', 'markdown', 'text']),
       mode: z.enum(['live', 'immutable']).optional(),
+      visibility: z.enum(['org', 'private']).optional(),
     },
   },
   primer_add_version: {
@@ -1285,7 +1309,7 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
   },
   primer_resolve_thread: {
     description:
-      'Resolve a comment thread. Only the document owner or the person who started the thread can resolve it, and an agent never resolves a thread a person wrote in (reply instead and ask a person to resolve it). Returns { thread_id, resolved }.',
+      'Resolve a comment thread. Only the document owner or the person who started the thread can resolve it. Returns { thread_id, resolved }.',
     inputSchema: { thread_id: z.string() },
   },
   primer_lookup_user: {
@@ -1295,7 +1319,7 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
   },
   primer_add_collaborator: {
     description:
-      "Share a document you created with the person who asked for it (or other named reviewers). Pass documentId or a Primer url, the person's email or userId, and a role: commenter (read and comment; private documents only), responder (also submits events) or editor (also publishes versions). Only the document's owner may add people (for an agent, documents it created), and never at a role above your own. This only adds: you cannot change a role, remove anyone or change visibility. The person is notified. Returns the collaborator row; errors: forbidden, user_not_found, collaborator_exists, owner_not_collaborator, invalid_role_for_visibility.",
+      "Share a document you created with the person who asked for it (or other named reviewers). Pass documentId or a Primer url, the person's email or userId, and a role: commenter (read and comment; private documents only), responder (also submits events) or editor (also publishes versions). Only the document's owner may add people. This only adds: you cannot change a role, remove anyone or change visibility. The person is notified. Returns the collaborator row; errors: forbidden, insufficient_scope, user_not_found, collaborator_exists, owner_not_collaborator, invalid_role_for_visibility.",
     inputSchema: {
       documentId: z.string().optional(),
       url: z.string().optional(),
@@ -1306,7 +1330,7 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
   },
   primer_list_collaborators: {
     description:
-      "List who a document is shared with: the people you have added, their roles and who granted each. Pass documentId or a Primer url. Only the document's owner may list (for an agent, documents it created). Returns { collaborators }.",
+      "List who a document is shared with: the people you have added, their roles and who granted each. Pass documentId or a Primer url. Only the document's owner may list. Returns { collaborators }.",
     inputSchema: { documentId: z.string().optional(), url: z.string().optional() },
   },
   primer_send_events: {

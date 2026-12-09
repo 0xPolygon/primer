@@ -92,7 +92,12 @@ function anchorQuote(anchor: ThreadDTO['anchor']): string {
   return anchor.quote;
 }
 
+/** Author labels carry grant and agent names: untrusted text inside `**…**`. */
+function escapeMarkdown(s: string): string {
+  return s.replace(/[\\`*_[\]<>]/g, '\\$&');
+}
+
 function renderComment(comment: CommentDTO): string {
   if (comment.deletedAt !== null) return '(deleted)';
-  return `**${comment.authorDisplayName}** — ${comment.body} (${comment.createdAt})`;
+  return `**${escapeMarkdown(comment.authorDisplayName)}** — ${comment.body} (${comment.createdAt})`;
 }

@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { v7 as uuidv7 } from 'uuid';
-import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { AppVariables } from '../../app.ts';
 import { db } from '../../db/client.ts';
@@ -18,7 +17,7 @@ async function withApp<T>(fn: (app: Hono<{ Variables: AppVariables }>) => Promis
   const resolver = makeOAuthBearerResolver();
   app.use('*', async (c, next) => {
     const user = await resolver(c);
-    if (user) c.set('user', user);
+    if (user) c.set('user', { ...user, via: user.via! });
     await next();
   });
   app.get('/probe', (c) => {
@@ -34,7 +33,7 @@ beforeEach(async () => {
 });
 
 describe('makeOAuthBearerResolver', () => {
-  it("resolves a valid primer_oat_ token to the client's agent for its user", async () => {
+  it('resolves a valid primer_oat_ token to its user', async () => {
     await seedUser('user-1');
     const client = await createClient({
       clientName: 'test',
@@ -54,10 +53,7 @@ describe('makeOAuthBearerResolver', () => {
     await withApp(async (app) => {
       const res = await app.request('/probe', { headers: { authorization: `Bearer ${token}` } });
       expect(res.status).toBe(200);
-      const { id } = (await res.json()) as { id: string };
-      expect(id).toMatch(/^agent_oauth_[0-9a-f]{24}$/);
-      const [agent] = await db.select().from(users).where(eq(users.id, id));
-      expect(agent).toMatchObject({ kind: 'agent', viaUserId: 'user-1', displayName: 'test' });
+      expect(await res.json()).toEqual({ id: 'user-1' });
     });
   });
 

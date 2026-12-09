@@ -21,7 +21,9 @@
 
 **Spec:** [`collaboration.md`](collaboration.md). The plan also folds in these design decisions: Markdown fidelity, BlockNote-first, output equal to input, the agent skill, the `xl-ai` ideas, the BlockNote survey, and an independent Codex review of an earlier draft (not in the repo), all adopted. Executors read the spec, this plan, and Primer's `CLAUDE.md`. Primer has no `AGENTS.md`, and `docs/` has no contributor guide beyond `docs/development/events-loop.md`. Conventions below come from the code and CI.
 
-Base branch: `live-events`, which is PR #143 with #142 merged into it. PR #141 (`proxy-auth`) is independent; see Contract C1.
+Base branch: `live-events`, which is PR #143 with #142 merged into it.
+
+> **Superseded in part (2026-12-09).** Agent rows (`users.kind`, `viaUserId`, `actorName`, `ensureOAuthAgent`, the agent role cap and thread rule) and proxy sign-in (#141, `AUTH_MODE=proxy`) were replaced by identity as authorizations: `docs/superpowers/specs/2026-12-09-identity-authorizations-design.md`. Read the agent and proxy parts below as history.
 
 ## Global Constraints
 
@@ -99,7 +101,7 @@ Milestones are built by different agents, some in parallel. These names are fixe
 - **Role.** `loadEffectiveRole(doc: {id; uploaderId; visibility}, actor: AuthUser): Promise<EffectiveRole>` in `apps/api/src/lib/permissions.ts`.
   - An agent gets max(its own role, its via person's role capped at `editor`).
   - A person is `owner` of documents uploaded by their own agents. Those documents appear in the person's library and in `scope: 'mine'`.
-- **Resolver chain.** Composition stays in `apps/api/src/index.ts`, so #141's proxy resolver joins whichever PR merges first.
+- **Resolver chain.** Composition stays in `apps/api/src/index.ts`.
 
 **C2 Versions (owner M1/M2a).** Three distinct values, never mixed:
 - `versionNumber` (int): the checkpoint number. The publish precondition is `baseVersionNumber`.
@@ -477,10 +479,10 @@ Wave W3 lane A may not edit these files.
 **Interfaces:**
 - `resolveFromHeaders(resolver: UserResolver, headers: Headers): Promise<{ user: AuthUser; authMethod: 'bearer'|'cookie'|'mock'; scopes?: readonly ApiTokenScope[] } | null>` (`live/auth.ts`): runs the existing resolvers against a minimal context shim (`req.header`, `set`, `get`).
 - `createHub(deps: { resolver: UserResolver; appOrigin: string }): { hocuspocus: Hocuspocus; handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void; recheckDocument(documentId: string): Promise<void> }` (`live/hub.ts`). Uses the `Hocuspocus` class plus `crossws/adapters/node` exactly as Hocuspocus's own `Server.ts` does, but on the API's server: `server.on('upgrade')` for path `/collab` only.
-- Auth rules in `onAuthenticate`: session, PAT and OAuth all authenticate (spec); bearer connections are always `readOnly` (agents write only through ops) and need `documents:read` when scoped; cookie/mock/proxy → require `Origin === appOrigin` (`AUTH_BASE_URL` origin; dev `http://localhost:5173`); document name must be `doc:<uuid>` of a live, non-deleted doc; role via `loadEffectiveRole`: stranger → reject; `owner|editor` → read-write; anyone else → `connectionConfig.readOnly = true`. Context `{ user, documentId }`.
+- Auth rules in `onAuthenticate`: session, PAT and OAuth all authenticate (spec); bearer connections are always `readOnly` (agents write only through ops) and need `documents:read` when scoped; cookie/mock → require `Origin === appOrigin` (`AUTH_BASE_URL` origin; dev `http://localhost:5173`); document name must be `doc:<uuid>` of a live, non-deleted doc; role via `loadEffectiveRole`: stranger → reject; `owner|editor` → read-write; anyone else → `connectionConfig.readOnly = true`. Context `{ user, documentId }`.
 - `recheckDocument(documentId)` re-evaluates each connection's role and closes those that lost read, flips write → read-only; called after collaborator removal, visibility change and soft delete; plus a 60 s interval recheck.
 - Persistence failure (an insert throws) closes that document's connections with code `4500 save_failed`.
-- [ ] **Step 1: Failing tests** (real ws via `@hocuspocus/provider` against an in-test server): `editor syncs and the update persists`; `commenter connection is read-only` (its edit doesn't persist); `rejects cookie auth from a foreign Origin`; `bearer connections are read-only`; `closes connections when access is revoked` (remove collaborator → socket closed, later updates not stored); `save failure closes with save_failed`; `proxy-auth headers authenticate` (skip until #141 merges; uses `makeProxyResolver`).
+- [ ] **Step 1: Failing tests** (real ws via `@hocuspocus/provider` against an in-test server): `editor syncs and the update persists`; `commenter connection is read-only` (its edit doesn't persist); `rejects cookie auth from a foreign Origin`; `bearer connections are read-only`; `closes connections when access is revoked` (remove collaborator → socket closed, later updates not stored); `save failure closes with save_failed`.
 - [ ] **Step 2–4.** **Step 5: Commit** `feat(api): Hocuspocus live sync inside the API with session auth`.
 
 ---

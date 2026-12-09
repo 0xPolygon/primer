@@ -76,6 +76,7 @@ function thread(): ThreadDTO {
     resolvedAt: null,
     resolvedBy: null,
     resolvedByDisplayName: null,
+    resolvedVia: null,
     createdAt: '2026-11-01T00:00:00.000Z',
     comments: [
       {
@@ -83,13 +84,12 @@ function thread(): ThreadDTO {
         threadId: 't-1',
         authorId: ME,
         authorDisplayName: 'Me',
-        authorKind: 'person',
-        authorVia: null,
         body: 'original',
         createdAt: '2026-11-01T00:00:00.000Z',
         updatedAt: null,
         deletedAt: null,
         mentions: [],
+        via: null,
       },
     ],
   };

@@ -69,6 +69,7 @@ export interface CreateDocumentInput {
   format: DocumentFormat;
   /** 'live' (the server's default) or 'immutable'. Fixed at creation. */
   mode?: 'live' | 'immutable';
+  visibility?: 'org' | 'private';
 }
 
 export interface AddVersionInput {
@@ -199,6 +200,9 @@ export class PrimerClient {
     }
     if (input.mode !== undefined) {
       fd.append('mode', input.mode);
+    }
+    if (input.visibility !== undefined) {
+      fd.append('visibility', input.visibility);
     }
     return this.request<UploadResponse>({
       method: 'POST',

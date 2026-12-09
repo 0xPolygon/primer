@@ -1,9 +1,13 @@
 import type { Context } from 'hono';
-import type { AppVariables } from '../app.ts';
+import type { Provenance } from '@polygonlabs/primer-api-types';
+import type { AppVariables, AuthUser } from '../app.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 import { parseCookie } from './cookies.ts';
 import { lookupSession, refreshSessionIfStale } from './session.ts';
 
-export type ResolvedUser = AppVariables['user'];
+/** What a resolver returns. Bearer resolvers always set `via`; for any other
+ *  method authMiddleware fills in session provenance. */
+export type ResolvedUser = Omit<AuthUser, 'via'> & { via?: Provenance };
 
 export type UserResolver = (
   c: Context<{ Variables: AppVariables }>
@@ -13,8 +17,6 @@ export const MOCK_USER: ResolvedUser = {
   id: 'mock-user-1',
   email: 'mock@polygon.technology',
   displayName: 'Mock User',
-  kind: 'person',
-  viaUserId: null,
 };
 
 /** The dev personas available under AUTH_MODE=mock. Each must have a seeded
@@ -28,8 +30,6 @@ export const MOCK_USERS: ResolvedUser[] = [
     id: 'mock-user-2',
     email: 'mock-reviewer@polygon.technology',
     displayName: 'Mock Reviewer',
-    kind: 'person',
-    viaUserId: null,
   },
 ];
 
@@ -62,7 +62,7 @@ export const mockMultiResolver: UserResolver = async (c) => {
   // The middleware needs the FULL user (email + displayName). For tests we
   // don't read these from the DB — they're synthesized from the id.
   if (id === MOCK_USER.id) return MOCK_USER;
-  return { id, email: `${id}@polygon.technology`, displayName: id, kind: 'person', viaUserId: null };
+  return { id, email: `${id}@polygon.technology`, displayName: id };
 };
 
 export interface OktaResolverOptions {
@@ -77,8 +77,8 @@ export function makeOktaResolver(opts: OktaResolverOptions): UserResolver {
     if (!found) return null;
     // Sliding refresh — fire and forget; refresh failures don't break the request.
     // Not for a recheck of an open connection (auth/revocation.ts): that only validates.
-    if (!(c.get as (key: string) => unknown)('validateOnly')) void refreshSessionIfStale(sid).catch(() => undefined);
+    if (!c.get('validateOnly')) void refreshSessionIfStale(sid).catch(() => undefined);
     c.set('authMethod', 'cookie');
-    return found.user;
+    return { ...found.user, via: sessionProvenance(found.user.id) };
   };
 }

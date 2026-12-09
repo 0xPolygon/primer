@@ -60,7 +60,6 @@ const hub = await createYHub({
     primerUrl: required('PRIMER_INTERNAL_URL'),
     secret: required('PRIMER_INTERNAL_SECRET'),
     org,
-    identityHeader: env.PROXY_AUTH_HEADER || undefined,
   }),
   server: role === 'worker' ? null : { port: Number(env.PORT || 4400), api: [recheckAuth] },
   worker: role === 'server' ? null : { taskConcurrency: Number(env.WORKER_TASK_CONCURRENCY || 5) },

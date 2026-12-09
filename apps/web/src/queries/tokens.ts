@@ -1,9 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AgentsListResponse,
   ApiTokensListResponse,
-  CreateAgentRequest,
-  CreateAgentResponse,
+  AuthorizationsListResponse,
+  AuthorizationSummary,
   CreateTokenRequest,
   CreateTokenResponse,
 } from '@polygonlabs/primer-api-types';
@@ -30,13 +29,14 @@ async function revokeToken(path: string): Promise<void> {
   }
 }
 
-export function useApiTokens() {
+/** API keys and OAuth grants for the signed-in person, as one list. */
+export function useAuthorizations() {
   return useQuery({
-    queryKey: ['tokens'],
-    queryFn: async (): Promise<ApiTokensListResponse> => {
-      const res = await api('/api/tokens');
-      if (!res.ok) throw new Error(`tokens fetch failed: ${res.status}`);
-      return (await res.json()) as ApiTokensListResponse;
+    queryKey: ['authorizations'],
+    queryFn: async (): Promise<AuthorizationsListResponse> => {
+      const res = await api('/api/authorizations');
+      if (!res.ok) throw new Error(`authorizations fetch failed: ${res.status}`);
+      return (await res.json()) as AuthorizationsListResponse;
     },
     refetchOnWindowFocus: false,
   });
@@ -47,74 +47,72 @@ export function useCreateToken() {
   return useMutation({
     mutationFn: (req: CreateTokenRequest) => createToken('/api/tokens', req),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tokens'] });
+      qc.invalidateQueries({ queryKey: ['authorizations'] });
     },
   });
 }
 
-export function useRevokeToken() {
+type AuthorizationRef = Pick<AuthorizationSummary, 'kind' | 'id'>;
+const authorizationPath = (a: AuthorizationRef) => `/api/authorizations/${a.kind}/${encodeURIComponent(a.id)}`;
+
+export function useRevokeAuthorization() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => revokeToken(`/api/tokens/${encodeURIComponent(id)}`),
+    mutationFn: (a: AuthorizationRef) => revokeToken(authorizationPath(a)),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tokens'] });
+      qc.invalidateQueries({ queryKey: ['authorizations'] });
     },
   });
 }
 
-// Agents: identities the signed-in person creates; each acts via them with
-// its own scoped tokens (GET/POST /api/agents, /api/agents/:id/tokens).
-export function useAgents() {
-  return useQuery({
-    queryKey: ['agents'],
-    queryFn: async (): Promise<AgentsListResponse> => {
-      const res = await api('/api/agents');
-      if (!res.ok) throw new Error(`agents fetch failed: ${res.status}`);
-      return (await res.json()) as AgentsListResponse;
+export function useRenameAuthorization() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ label, ...a }: AuthorizationRef & { label: string }) => {
+      const res = await api(authorizationPath(a), {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label }),
+      });
+      if (!res.ok) throw new Error(`rename failed: ${res.status}`);
     },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['authorizations'] });
+    },
+  });
+}
+
+// Service-account (Claude) tokens — admin only. Pass `enabled: me.isAdmin`
+// so non-admins never fire a request that would 403.
+export function useServiceTokens(enabled: boolean) {
+  return useQuery({
+    queryKey: ['service-tokens'],
+    queryFn: async (): Promise<ApiTokensListResponse> => {
+      const res = await api('/api/service-tokens');
+      if (!res.ok) throw new Error(`service tokens fetch failed: ${res.status}`);
+      return (await res.json()) as ApiTokensListResponse;
+    },
+    enabled,
     refetchOnWindowFocus: false,
   });
 }
 
-export function useCreateAgent() {
+export function useCreateServiceToken() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (req: CreateAgentRequest): Promise<CreateAgentResponse> => {
-      const res = await api('/api/agents', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(req),
-      });
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(`create failed: ${res.status} ${text}`);
-      }
-      return (await res.json()) as CreateAgentResponse;
-    },
+    mutationFn: (req: CreateTokenRequest) => createToken('/api/service-tokens', req),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['agents'] });
+      qc.invalidateQueries({ queryKey: ['service-tokens'] });
     },
   });
 }
 
-export function useCreateAgentToken(agentId: string) {
+export function useRevokeServiceToken() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (req: CreateTokenRequest) =>
-      createToken(`/api/agents/${encodeURIComponent(agentId)}/tokens`, req),
+    mutationFn: (id: string) => revokeToken(`/api/service-tokens/${encodeURIComponent(id)}`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['agents'] });
-    },
-  });
-}
-
-export function useRevokeAgentToken(agentId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (tokenId: string) =>
-      revokeToken(`/api/agents/${encodeURIComponent(agentId)}/tokens/${encodeURIComponent(tokenId)}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['agents'] });
+      qc.invalidateQueries({ queryKey: ['service-tokens'] });
     },
   });
 }

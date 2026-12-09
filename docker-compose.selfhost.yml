@@ -28,11 +28,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # Published on loopback only: put your sign-in proxy in front of it.
+    # Published on loopback only: put your TLS-terminating reverse proxy in front of it.
     ports:
       - "127.0.0.1:${PRIMER_PORT:-3000}:3000"
     environment:
-      AUTH_MODE: ${AUTH_MODE:-proxy}
+      AUTH_MODE: okta
       # The password goes in on its own (the driver reads PGPASSWORD) so any
       # character is safe: a URL would need it percent-encoded.
       DATABASE_URL: postgres://primer@postgres:5432/primer
@@ -41,12 +41,10 @@ services:
       STORAGE_ROOT: /data/blobs
       AUTH_BASE_URL: ${AUTH_BASE_URL:?set AUTH_BASE_URL (the public https URL) in .env}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
-      PROXY_AUTH_HEADER: ${PROXY_AUTH_HEADER:-}
-      PROXY_AUTH_PUBLIC_KEY: ${PROXY_AUTH_PUBLIC_KEY:-}
-      PROXY_AUTH_JWKS_URL: ${PROXY_AUTH_JWKS_URL:-}
-      PROXY_AUTH_ISSUER: ${PROXY_AUTH_ISSUER:-}
-      PROXY_AUTH_AUDIENCE: ${PROXY_AUTH_AUDIENCE:-}
-      PROXY_AUTH_MAX_TOKEN_AGE_SEC: ${PROXY_AUTH_MAX_TOKEN_AGE_SEC:-300}
+      # Sign-in is OIDC with any issuer (the variables keep their Okta names).
+      OKTA_ISSUER: ${OKTA_ISSUER:?set OKTA_ISSUER (your OIDC issuer URL) in .env}
+      OKTA_CLIENT_ID: ${OKTA_CLIENT_ID:?set OKTA_CLIENT_ID in .env}
+      OKTA_CLIENT_SECRET: ${OKTA_CLIENT_SECRET:?set OKTA_CLIENT_SECRET in .env}
       MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
       MAILGUN_DOMAIN: ${MAILGUN_DOMAIN:-}
       MAILGUN_API_BASE_URL: ${MAILGUN_API_BASE_URL:-}
@@ -90,7 +88,6 @@ services:
       POSTGRES: postgres://primer:${POSTGRES_PASSWORD}@postgres:5432/yhub
       PRIMER_INTERNAL_URL: http://primer:3000
       PRIMER_INTERNAL_SECRET: ${PRIMER_INTERNAL_SECRET}
-      PROXY_AUTH_HEADER: ${PROXY_AUTH_HEADER:-}
     stop_grace_period: 30s
 
 volumes:

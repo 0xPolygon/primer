@@ -1,52 +1,34 @@
-import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import type { AuthUser } from '../../app.ts';
+import { grantProvenance } from '../../lib/provenance.ts';
 import type { UserResolver } from '../resolver.ts';
-import { agentEmail } from '../agents.ts';
-import { actorNameOf, sanitizeAgentName } from '../../lib/actors.ts';
+import { normalizeStoredScopes } from '../scopes.ts';
+import { grantLabel, LEGACY_GRANT_SCOPES, touchGrant } from './grants.ts';
 import { ACCESS_TOKEN_PREFIX, hashHex } from './tokens.ts';
 
 interface OAuthBearerRow {
-  user_id: string;
-  client_id: string;
+  id: string;
+  email: string;
+  display_name: string;
+  token_scopes: unknown;
+  grant_id: string | null;
+  grant_scopes: unknown;
+  grant_label: string | null;
+  resource_path: string | null;
   client_name: string;
 }
 
 /**
- * The agent an OAuth MCP client acts as for one person: one per (client,
- * person), named after the client (sanitized), acting via the person.
- * Created on first use; the client's later name changes follow. The returned
- * displayName carries the "(via <person>)" label (lib/actors.ts).
- */
-export async function ensureOAuthAgent(clientId: string, clientName: string, userId: string): Promise<AuthUser> {
-  const id = `agent_oauth_${createHash('sha256').update(`${clientId}:${userId}`).digest('hex').slice(0, 24)}`;
-  const name = sanitizeAgentName(clientName) || 'MCP client';
-  await db.execute(sql`
-    INSERT INTO users (id, email, display_name, kind, via_user_id)
-    VALUES (${id}, ${agentEmail(id)}, ${name}, 'agent', ${userId})
-    ON CONFLICT (id) DO UPDATE SET display_name = excluded.display_name
-      WHERE users.display_name IS DISTINCT FROM excluded.display_name
-  `);
-  const [row] = (await db.execute(sql`
-    SELECT ${actorNameOf('u')} AS "displayName" FROM users u WHERE u.id = ${id}
-  `)) as unknown as { displayName: string }[];
-  return { id, email: agentEmail(id), displayName: row.displayName, kind: 'agent', viaUserId: userId };
-}
-
-/**
- * Resolves `Authorization: Bearer primer_oat_<...>` to the client's agent for
- * the person who authorized it (see ensureOAuthAgent). Token rows stay keyed
- * to the person; only the resolved identity is the agent.
+ * Resolves `Authorization: Bearer primer_oat_<...>` to a user.
  *
  * Falls through (returns null) when:
  *   - the header is missing or not `Bearer <...>`,
  *   - the token doesn't carry the `primer_oat_` prefix,
  *   - the hashed token matches no live row.
  *
- * This resolver is inserted BEFORE the PAT bearer resolver in the chain, so
- * OAuth-issued tokens win when their prefix matches, and PAT tokens continue
- * to work when they don't.
+ * The token acts with its grant's scopes narrowed by its own. A token minted
+ * before grants existed (no grant_id; drains at its 1 h TTL) holds read +
+ * write + share.
  */
 export function makeOAuthBearerResolver(): UserResolver {
   return async (c) => {
@@ -58,9 +40,13 @@ export function makeOAuthBearerResolver(): UserResolver {
 
     const tokenHash = hashHex(token);
     const rows = (await db.execute(sql`
-      SELECT t.user_id, t.client_id, oc.client_name
+      SELECT u.id, u.email, u.display_name, t.scopes AS token_scopes, t.grant_id,
+             g.scopes AS grant_scopes, g.label AS grant_label,
+             COALESCE(g.resource_path, t.resource_path) AS resource_path, cl.client_name
       FROM oauth_access_tokens t
-      INNER JOIN oauth_clients oc ON oc.client_id = t.client_id
+      INNER JOIN users u ON u.id = t.user_id
+      INNER JOIN oauth_clients cl ON cl.client_id = t.client_id
+      LEFT JOIN oauth_consents g ON g.id = t.grant_id
       WHERE t.token_hash = ${tokenHash}
         AND t.expires_at > now()
       LIMIT 1
@@ -69,11 +55,23 @@ export function makeOAuthBearerResolver(): UserResolver {
     const row = rows[0];
     if (!row) return null;
 
+    const tokenScopes = normalizeStoredScopes(row.token_scopes, 'oauth');
+    const scopes =
+      row.grant_id === null
+        ? [...LEGACY_GRANT_SCOPES]
+        : normalizeStoredScopes(row.grant_scopes, 'oauth').filter((s) => tokenScopes.includes(s));
+    const label = grantLabel({ label: row.grant_label ?? '', clientName: row.client_name });
+    const via = grantProvenance(row.id, { id: row.grant_id, label, scopes });
+
+    if (row.grant_id !== null) touchGrant(row.grant_id);
     c.set('authMethod', 'bearer');
-    // OAuth tokens carry no scopes, so `tokenScopes` stays unset and the
-    // route-scope table in auth/scopes.ts doesn't apply. The resulting agent is
-    // instead held to the NOT_GRANTABLE routes (delete, external sharing) and
-    // may only narrow visibility to private; its new documents start private.
-    return ensureOAuthAgent(row.client_id, row.client_name, row.user_id);
+    c.set('tokenScopes', scopes);
+    c.set('authorization', {
+      kind: 'oauth_grant',
+      id: row.grant_id,
+      label,
+      resourcePath: row.resource_path === '/' ? '/' : '/mcp',
+    });
+    return { id: row.id, email: row.email, displayName: row.display_name, via };
   };
 }

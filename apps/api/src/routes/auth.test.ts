@@ -11,6 +11,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSession } from '../auth/session.ts';
+import { sanitizeReturnTo } from './auth.ts';
 
 async function withAppForAuth<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-'));
@@ -203,5 +204,14 @@ describe('POST /auth/logout', () => {
       });
       expect(res.status).toBe(403);
     });
+  });
+});
+
+describe('sanitizeReturnTo', () => {
+  it('only follows same-origin paths', () => {
+    for (const bad of ['/\\evil.com', '//evil.com', 'javascript:alert(1)', 'https://evil.com', '/.//evil.com', '/%2e//evil.com']) {
+      expect(sanitizeReturnTo(bad), bad).toBe('/');
+    }
+    expect(sanitizeReturnTo('/d/1?x=2#c')).toBe('/d/1?x=2#c');
   });
 });

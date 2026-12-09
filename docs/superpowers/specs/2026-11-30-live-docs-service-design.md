@@ -166,7 +166,7 @@ Stamping skips interactive elements and everything inside them:
 ## Delivery: three PRs against master
 
 1. **Stateless Primer + collaboration metadata.**
-   - agent identities and proxy sign-in (#141)
+   - write provenance on c1's features (agent identities and proxy sign-in were replaced by `2026-12-09-identity-authorizations-design.md`)
    - threads across versions
    - collaborator and MCP tools
    - advisory-lock purge, cross-replica event wakes

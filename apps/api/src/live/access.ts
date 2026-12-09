@@ -59,14 +59,15 @@ export async function liveAccess(
  * and never patch, rollback, prune or delete, which stay Primer's.
  * Deterministic per input, as y/hub's recheck compares answers.
  */
-export function hubPermissions(access: LiveAccess): object | null {
+export function hubPermissions(access: LiveAccess, bearer = false): object | null {
   if (access === 'none') return null;
   const write = access === 'write';
   return {
     type: 'permissions:document:v1',
     ydoc: write ? '-ru-' : '-r--',
-    // Everyone who can read may show a cursor.
-    awareness: '-ru-',
+    // Every person who can read may show a cursor; a bearer credential
+    // (software) only reads, its presence included.
+    awareness: bearer ? '-r--' : '-ru-',
     // Named versions are metadata: editors name and rename them.
     history: { from: 0, version: write ? 'crud' : '-r--' },
     endpoint: {

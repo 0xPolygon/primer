@@ -1,9 +1,10 @@
 # Self-hosting Primer
 
 Primer runs as four containers: the app (the API, which also serves the web
-app), Postgres, and y/hub with Redis for live documents (below). Documents are stored on a volume. Sign-in is delegated to a
-reverse proxy you already run (AUTH_MODE=proxy), so Primer needs no identity
-provider of its own.
+app), Postgres, and y/hub with Redis for live documents (below). Documents are
+stored on a volume. People sign in through your OpenID Connect provider;
+software acting for them (MCP clients, CLIs, scripts) uses OAuth grants or
+scoped API keys.
 
 ## Quick start
 
@@ -12,10 +13,11 @@ cp .env.selfhost.example .env      # edit it
 docker compose -f docker-compose.selfhost.yml up -d --build
 ```
 
-The app listens on `127.0.0.1:3000` (`PRIMER_PORT` to change). Database
-migrations run each time the app container starts, and a failed migration
-fails the container. `/api/health` is liveness, `/api/ready` checks the
-database. Back up the `primer-pg` and `primer-blobs` volumes.
+The app listens on `127.0.0.1:3000` (`PRIMER_PORT` to change); put your
+TLS-terminating reverse proxy in front of it. Database migrations run each
+time the app container starts, and a failed migration fails the container.
+`/api/health` is liveness, `/api/ready` checks the database. Back up the
+`primer-pg` and `primer-blobs` volumes.
 
 ## Environment variables
 
@@ -23,124 +25,46 @@ database. Back up the `primer-pg` and `primer-blobs` volumes.
 |---|---|---|
 | `POSTGRES_PASSWORD` | yes | Password for the bundled Postgres (URL-safe characters: y/hub takes it in a URL) |
 | `PRIMER_INTERNAL_SECRET` | yes | Shared by the API and y/hub (live documents) |
-| `AUTH_BASE_URL` | yes | Public URL of the instance (secure cookies, links in emails, OAuth issuer for MCP) |
-| `AUTH_MODE` | yes | `proxy` for this guide (also `okta`, or `mock` for local dev) |
-| `ADMIN_EMAILS` | no | Comma-separated admin emails (shows the usage stats page in the UI; the flag is not an access control) |
-| `PROXY_AUTH_HEADER` | proxy mode | Request header carrying the identity JWT (e.g. `x-identity`) |
-| `PROXY_AUTH_PUBLIC_KEY` | one of | PEM public key (SPKI) that verifies the JWT: Ed25519, RSA or EC. `\n` escapes are accepted |
-| `PROXY_AUTH_JWKS_URL` | one of | URL of a JWKS the proxy publishes (cached, keys rotate). Must be `https://` (`http://` only for localhost) |
-| `PROXY_AUTH_ISSUER` | proxy mode | Required `iss` |
-| `PROXY_AUTH_AUDIENCE` | proxy mode | Required `aud` |
-| `PROXY_AUTH_MAX_TOKEN_AGE_SEC` | no | Oldest accepted token by `iat`, in seconds (default 300). Raise it for a proxy that reuses one token for a whole session (Cloudflare Access: up to your session length) |
+| `AUTH_BASE_URL` | yes | Public URL of the instance (sign-in redirects, secure cookies, links in emails, OAuth issuer for MCP) |
+| `OKTA_ISSUER` | yes | Your OIDC issuer URL. Any standard OpenID Connect provider works; the variable names say Okta for historical reasons |
+| `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | yes | The OIDC client Primer signs in with |
+| `ADMIN_EMAILS` | no | Comma-separated admin emails (the usage stats page and the service-token section of `/settings/tokens`) |
 | `MAILGUN_API_KEY`, `EMAIL_FROM` | no | Email notifications. Without them nothing is emailed, and external-share one-time codes (which are emailed) are unavailable. `MAILGUN_DOMAIN`, `MAILGUN_API_BASE_URL` optional |
 
 Everything else in the [README configuration table](../README.md#configuration)
-applies too.
+applies too. The compose file sets `AUTH_MODE=okta`.
 
-## Proxy sign-in (AUTH_MODE=proxy)
+## Sign-in (OIDC)
 
-Put a reverse proxy in front of Primer that authenticates people however you
-like (SSO, mTLS, a Cloudflare Access policy, oauth2-proxy...) and forwards a
-short-lived signed JWT in a header. Primer verifies it on every request:
-signature, `iss`, `aud`, `exp` and `iat` (30 s clock skew; a token issued
-more than `PROXY_AUTH_MAX_TOKEN_AGE_SEC`, default 5 minutes, ago is refused). Tokens with `alg: none` or
-symmetric algorithms are rejected.
+Register an OIDC client with your provider:
 
-Claims:
+- redirect URI `<AUTH_BASE_URL>/auth/callback`;
+- scopes `openid profile email` (Primer uses standard discovery);
+- the authorization-code flow with a client secret sent in the token request body (`client_secret_post`).
 
-- `iat` (required): when the token was issued.
-- `sub` (required): the stable user id. People are keyed by it. The Primer user id is `proxy:<sub>`, so a token can never collide with (or overwrite) the built-in service user or users from another auth mode.
-- `email` (optional): shown to collaborators and matched against `ADMIN_EMAILS`.
-  Defaults to `<sub>@proxy.invalid`.
-- `name` (optional): display name. Defaults to `sub`.
+A person's Primer user id is the provider's `sub`, created or updated on first
+sign-in. Keep `sub` stable: a new `sub` is a new user.
 
-The user row is created or updated on first sight. Behaviour you can rely on:
+`AUTH_MODE=proxy` (sign-in through a reverse proxy's signed header) was
+removed; the app refuses to start with it. An install that used it keeps its
+users: point an OIDC issuer at the same people and have it emit their existing
+Primer ids (`proxy:<sub>`) as `sub`, so nobody gets a second account.
 
-- Permissions are unchanged: document visibility, collaborator roles, owner and
-  admin checks are all enforced by Primer for the user the token names.
-- Browser requests keep CSRF protection (`X-Primer-Csrf`, which the web app
-  sends). A request with no valid token gets 401; browsers see a plain
-  "Sign-in required" page rather than an OIDC redirect.
-- `Authorization: Bearer primer_pat_...` service/API tokens and OAuth tokens
-  (used by agents and the MCP server) keep working without an identity header,
-  so the proxy must let those requests through to Primer.
-- The proxy must strip any client-supplied copy of the identity header and set
-  its own. Primer should only be reachable through the proxy (the compose file
-  publishes it on loopback only).
+## Agents, scripts and service accounts
 
-Example with Cloudflare Access (header `Cf-Access-Jwt-Assertion`, JWKS at the
-team domain, `aud` is the application's AUD tag):
+Software never signs in as a person. It acts through an authorization the
+person approved:
 
-```
-AUTH_MODE=proxy
-PROXY_AUTH_HEADER=cf-access-jwt-assertion
-PROXY_AUTH_JWKS_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
-PROXY_AUTH_ISSUER=https://<team>.cloudflareaccess.com
-PROXY_AUTH_AUDIENCE=<application AUD tag>
-# Cloudflare reuses one assertion for the whole session, so allow its age:
-PROXY_AUTH_MAX_TOKEN_AGE_SEC=86400
-```
+- **MCP clients** (claude.ai, the `@polygonlabs/primer-mcp` CLI) connect with
+  OAuth. The person approves a named grant with the scopes it may use.
+- **Scripts and CLIs** use API keys minted under Settings → API tokens, each
+  with explicit scopes.
+- **Service accounts and keys from configuration** come from
+  `primer provision` (see [docs/operations/provision.md](operations/provision.md)),
+  which is safe to run on every start.
 
-Example minting a token yourself (Node, with `jose`), e.g. from a small auth
-sidecar. Generate an Ed25519 key pair once and give Primer the public half:
-
-```js
-import { SignJWT } from 'jose';
-const jwt = await new SignJWT({ email: 'ada@example.com', name: 'Ada' })
-  .setProtectedHeader({ alg: 'EdDSA' })
-  .setSubject('user-123')
-  .setIssuer('https://sso.example.com')
-  .setAudience('primer')
-  .setIssuedAt()
-  .setExpirationTime('5m')
-  .sign(privateKey);
-// proxy forwards:  x-identity: <jwt>
-```
-
-## Switching an existing Okta install to proxy mode
-
-Okta users are stored under their Okta `sub`; proxy users are stored as
-`proxy:<sub>`. After the switch the same person is a **new user**: documents
-they own, their collaborator memberships, comments and tokens stay with the old
-id. Re-key the old users before anyone signs in through the proxy (if a person
-has already signed in, delete their new `proxy:` row first, or the update below
-collides on it). Back up the database first, then fill in the mapping and run it
-with `psql` (the bundled Postgres user is a superuser, which `session_replication_role`
-needs). It rewrites every column that references `users(id)`:
-
-```sql
-BEGIN;
-SET LOCAL session_replication_role = replica;  -- skip FK checks while ids are rewritten
-CREATE TEMP TABLE id_map (old_id text PRIMARY KEY, new_id text NOT NULL);
--- old Okta sub  ->  proxy:<the sub your proxy will send>
-INSERT INTO id_map VALUES ('00u1abcdEXAMPLE', 'proxy:ada@example.com');
-DO $$
-DECLARE r record;
-BEGIN
-  FOR r IN
-    SELECT k.conrelid::regclass AS tbl, a.attname AS col
-    FROM pg_constraint k
-    JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
-    WHERE k.contype = 'f' AND k.confrelid = 'users'::regclass
-  LOOP
-    EXECUTE format('UPDATE %s SET %I = m.new_id FROM id_map m WHERE %I = m.old_id', r.tbl, r.col, r.col);
-  END LOOP;
-  UPDATE users u SET id = m.new_id FROM id_map m WHERE u.id = m.old_id;
-END $$;
-COMMIT;
-```
-
-Find each person's old id with `SELECT id, email FROM users;`. Mapping by email
-is fine when your proxy's `sub` is the email address; otherwise use whatever
-`sub` it issues.
-
-## Signing out
-
-`POST /auth/logout` only clears Primer's own session cookie. In proxy mode the
-identity comes from the proxy on every request, so that does not end the
-upstream session and the user is still signed in. Users sign out at the proxy,
-for example `https://<team>.cloudflareaccess.com/cdn-cgi/access/logout` for
-Cloudflare Access or `/oauth2/sign_out` on oauth2-proxy.
+Every write records which grant or key made it, and Settings lists and revokes
+them.
 
 ## Optional: email
 
@@ -195,7 +119,6 @@ stripped and the `Host` header kept, and forward **only**:
 
 Route `POST /hub/api/rollback/v1/…` (restoring a version) to the **Primer API**, path
 unchanged: Primer lets owners and editors restore by time range only and forwards it.
-Under `AUTH_MODE=proxy`, add the identity header on `/hub/` too (y/hub forwards it to Primer).
 Refuse everything else (patch, prune, delete, updated, recheckAuth), and strip
 the `x-primer-internal` and `x-primer-actor` request headers. y/hub's permission objects
 refuse those routes to browsers anyway; the proxy is the second layer. In development

@@ -36,6 +36,9 @@ export interface PublishInput {
   actor: AuthUser;
   /** Absent: create a new document (needs `title`). Present: add a version. */
   documentId?: string;
+  /** A new document's visibility, already resolved by the caller
+   *  (resolveCreateVisibility). Defaults to private. */
+  visibility?: Visibility;
   title?: string;
   description?: string | null;
   content: Uint8Array;
@@ -176,16 +179,14 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     versionNumber = await transactionWithEvents(async (tx, emit) => {
       let next = 1;
       if (existingId === undefined) {
-        // An agent's new document starts private (the PATCH guard in routes/documents.ts
-        // likewise stops agents widening to org). The person behind the agent owns it
-        // (loadEffectiveRole) and chooses who else sees it.
         await tx.insert(documents).values({
           id: documentId,
           title: title!,
           description,
           uploaderId: actor.id,
           mode,
-          ...(actor.kind === 'agent' ? { visibility: 'private' as const } : {}),
+          visibility: input.visibility ?? 'private',
+          createdVia: actor.via,
         });
       } else {
         // NO KEY UPDATE still serialises version allocation but does not conflict with the KEY SHARE
@@ -207,6 +208,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
         versionNote,
         originalKey,
         sourceFormat: input.format,
+        createdVia: actor.via,
       });
       if (existingId !== undefined && !input.liveExport) {
         await carryOpenThreads(tx, storage, { documentId, versionId, html: rendered.html, origins });
@@ -214,7 +216,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
       emit({
         documentId,
         versionId,
-        actorId: actor.id,
+        actor,
         type: 'version.published',
         payload: { document_id: documentId, version_id: versionId, number: next, author_id: actor.id },
       });

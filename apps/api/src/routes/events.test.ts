@@ -13,7 +13,8 @@ import { createApp } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
-import { documents, documentCollaborators, events, users, versions } from '../db/schema.ts';
+import { apiTokens, documents, documentCollaborators, events, users, versions } from '../db/schema.ts';
+import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import type { Notifier } from '../notifications/notifier.ts';
 import type {
   CollaboratorRole,
@@ -891,6 +892,36 @@ describe('publish flow primitives (issue #78 identity requirements)', () => {
       ]);
       expect(write.status).toBe(201);
       expect(write.body.events[0].authorId).toBe(reviewerId);
+    });
+  });
+});
+
+describe('own_act on the events API', () => {
+  it('records the session or authorization that wrote each event', async () => {
+    await withCredentialApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const post = async (headers: Record<string, string>): Promise<EventRowDTO> => {
+        const res = await app.request(`/api/documents/${documentId}/events`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ events: [ev()] }),
+        });
+        expect(res.status).toBe(201);
+        return ((await res.json()) as SendEventsResponse).events[0];
+      };
+
+      expect((await post(asUserJson(OWNER))).via?.ownAct).toBe(true);
+
+      const key = await seedKey(OWNER, 'padd', ['events:write']);
+      const viaKey = await post(bearer(key.token));
+      expect(viaKey.via).toMatchObject({ kind: 'api_key', ownAct: false, authId: key.id, label: 'padd' });
+
+      const decider = await seedKey(OWNER, 'aiden', ['events:write', 'decide']);
+      expect((await post(bearer(decider.token))).via?.ownAct).toBe(true);
+
+      await db.update(apiTokens).set({ name: 'renamed' }).where(eq(apiTokens.id, key.id));
+      const listed = await listAll(app, documentId, OWNER);
+      expect(listed.events.find((e) => e.id === viaKey.id)?.via?.label).toBe('padd');
     });
   });
 });

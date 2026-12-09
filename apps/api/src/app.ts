@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { logger as appLogger } from './logger.ts';
 import { authMiddleware } from './middleware/auth.ts';
 import { csrfMiddleware } from './auth/csrf.ts';
-import { proxyUnauthorizedPage } from './auth/proxy.ts';
 import { scopeMiddleware } from './auth/scopes.ts';
 import { mockResolver, type UserResolver } from './auth/resolver.ts';
 import { registerUploadRoute } from './routes/upload.ts';
@@ -27,7 +26,7 @@ import { registerMeRoute } from './routes/me.ts';
 import { registerUserRoutes } from './routes/users.ts';
 import { registerDeviceRoutes } from './routes/device.ts';
 import { registerTokenRoutes } from './routes/tokens.ts';
-import { registerAgentRoutes } from './routes/agents.ts';
+import { registerServiceTokenRoutes } from './routes/serviceTokens.ts';
 import { parseAdminEmails } from './auth/admin.ts';
 import { registerCollaboratorRoutes } from './routes/collaborators.ts';
 import { registerExternalShareAdminRoutes } from './routes/externalShareAdmin.ts';
@@ -40,33 +39,37 @@ import { registerLiveRoutes } from './routes/live.ts';
 import { registerHealthRoutes, type DatabaseCheck } from './routes/health.ts';
 import type { Storage } from './storage/types.ts';
 import type { Notifier } from './notifications/notifier.ts';
-import type { OktaAdapter } from './auth/okta.ts';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import type { OidcAdapter } from './auth/okta.ts';
+import { registerAuthorizationRoutes } from './routes/authorizations.ts';
+import { agentHeaderMiddleware } from './middleware/agentHeader.ts';
+import type { ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
 
-/** Who is making a request. An agent acts via a person (`viaUserId`); see
- *  lib/permissions.ts for how its role is derived. */
-export type AuthUser = {
-  id: string;
-  email: string;
-  displayName: string;
-  kind: 'person' | 'agent';
-  viaUserId: string | null;
-};
+/** The principal a request acts for, and how it reached Primer. */
+export type AuthUser = { id: string; email: string; displayName: string; via: Provenance };
 
 export type AppVariables = {
   user: AuthUser;
   authMethod?: 'bearer' | 'cookie' | 'mock';
-  /** Set only for scoped API tokens; absent = unrestricted. See auth/scopes.ts. */
+  /** Always set for a bearer (every key and grant is scoped); absent for a
+   *  session. See auth/scopes.ts. */
   tokenScopes?: readonly ApiTokenScope[];
+  /** The bearer's credential; absent for a session. `id` is api_tokens.id or
+   *  the grant id (null for an OAuth token minted before grants existed). */
+  authorization?: {
+    kind: 'api_key' | 'oauth_grant';
+    id: string | null;
+    label: string;
+    resourcePath?: '/' | '/mcp';
+  };
+  /** Set on a recheck of an open connection: resolve, don't slide the session. */
+  validateOnly?: boolean;
 };
 
 export interface AppDeps {
   storage: Storage;
   notifier: Notifier;
   userResolver?: UserResolver;     // defaults to mockResolver (tests + dev)
-  oktaAdapter?: OktaAdapter;            // NEW
-  proxySignIn?: UserResolver;           // AUTH_MODE=proxy: the proxy-only resolver (no bearer), for OAuth authorize/consent
-  proxyAuth?: boolean;                  // AUTH_MODE=proxy: no login flow, 401 page instead
+  oktaAdapter?: OidcAdapter;            // NEW
   authCookieName?: string;              // NEW; defaults to 'primer_sid'
   authStateCookieName?: string;         // NEW; defaults to 'primer_auth_state'
   authBaseUrl?: string;                 // NEW; base URL used in device verification links
@@ -85,13 +88,8 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   ).replace(/\/$/, '');
 
   const resolver = deps.userResolver ?? mockResolver;
-  app.use(
-    '*',
-    authMiddleware(resolver, {
-      ...(issuer.length > 0 ? { issuer } : {}),
-      ...(deps.proxyAuth ? { unauthenticatedPage: proxyUnauthorizedPage } : {}),
-    }),
-  );
+  app.use('*', authMiddleware(resolver, issuer.length > 0 ? { issuer } : undefined));
+  app.use('*', agentHeaderMiddleware);
   app.use('*', scopeMiddleware);
   app.use('*', csrfMiddleware);
 
@@ -134,26 +132,14 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerUserRoutes(app);
   registerDeviceRoutes(app, { baseUrl: deps.authBaseUrl ?? process.env.AUTH_BASE_URL ?? '' });
   registerTokenRoutes(app);
-  registerAgentRoutes(app);
   registerLiveRoutes(app, { resolver });
+  registerAuthorizationRoutes(app);
+  registerServiceTokenRoutes(app, { adminEmails });
 
   if (issuer.length > 0) {
     registerOAuthRoutes(app, {
       issuer,
       sessionCookieName: deps.authCookieName ?? 'primer_sid',
-      // Proxy deployments have no session cookie: the verified proxy identity
-      // (never a bearer token) signs the person in for authorize and consent.
-      ...(deps.proxySignIn
-        ? {
-            proxy: {
-              origin: new URL(issuer).origin,
-              user: async (c) => {
-                const u = await deps.proxySignIn!(c);
-                return u?.kind === 'person' ? u : null;
-              },
-            },
-          }
-        : {}),
     });
     registerMcpRoute(app, {
       storage: deps.storage,

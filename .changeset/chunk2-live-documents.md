@@ -11,7 +11,11 @@ who can comment, including read-only viewers), and agent edits through new MCP
 block tools (`primer_get_live_doc`, `primer_apply_ops`). A document's type
 (live or immutable) is chosen at creation and never changes; existing documents
 are immutable. Sharing a live document externally publishes a frozen copy.
-Search indexes live text, including what people type.
+Search indexes live text, including what people type. Live edits record which
+authorization made them (and the agent named by `Primer-Agent`); an edit is the
+person's own only through a session or a credential holding `decide`.
+Software reaches a live document's socket read-only, its presence included, and
+revoking an OAuth grant closes the sockets its tokens opened.
 
 Self-hosting: live documents need two new services, y/hub (`packages/yhub-auth`)
 and Redis; see docs/self-host.md. Without them every document is immutable.

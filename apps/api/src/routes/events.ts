@@ -44,11 +44,10 @@
 import type { Context, Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { bodyLimit } from 'hono/body-limit';
-import { createHash } from 'node:crypto';
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
-import { stillResolves, watchAccess, type AccessKey } from '../auth/revocation.ts';
-import { libraryOwnerId } from '../lib/permissions.ts';
+import { credentialHashOf, stillResolves, watchAccess, type AccessKey } from '../auth/revocation.ts';
+import { hasScope } from '../auth/scopes.ts';
 import {
   type DocumentStatusResponse,
   type EventRowDTO,
@@ -62,6 +61,7 @@ import {
   MAX_EVENTS_PAGE_SIZE,
   decodePageToken,
   activeDocumentStatuses,
+  isOwnStatus,
   findForeignVersionIds,
   gateEventAccess as gate,
   insertEventBatch,
@@ -100,7 +100,7 @@ export function registerEventRoutes(
       userId: c.get('user').id,
       authMethod: c.get('authMethod') ?? 'cookie',
       credentialHash: accessKey(c).credentialHash,
-    });
+    }, 'documents:read');
 
   // ── Write: atomic batch ────────────────────────────────────────────
   // Body is uniformly { events: [event…] } — a single send is a batch of
@@ -149,7 +149,7 @@ export function registerEventRoutes(
       );
     }
 
-    const rows = await insertEventBatch(documentId, user.id, validated.events);
+    const rows = await insertEventBatch(documentId, user, validated.events);
     const body: SendEventsResponse = { events: rows };
     return c.json(body, 201);
   });
@@ -264,8 +264,7 @@ export function registerEventRoutes(
     const parsed = parseStreamParams(c);
     if (!parsed.ok) return c.json({ error: 'bad_request', message: parsed.message }, 400);
     const { filters } = parsed;
-    // An agent follows its person's owner stream (lib/permissions.ts).
-    const ownerId = libraryOwnerId(user);
+    const ownerId = user.id;
     const reader = (afterId: number) =>
       listOwnedEvents({ userId: ownerId, filters, afterId, limit: DEFAULT_EVENTS_PAGE_SIZE });
     const subscribe = (wake: () => void) => subscribeOwnerWakes(ownerId, wake);
@@ -300,8 +299,12 @@ export function registerEventRoutes(
     if (state !== 'working' && state !== 'idle') {
       return c.json({ error: 'bad_request', message: 'state must be "working" or "idle"' }, 400);
     }
-    await setDocumentStatus(documentId, user.id, state);
-    const body: DocumentStatusResponse = { statuses: await activeDocumentStatuses(documentId) };
+    await setDocumentStatus(documentId, user, state);
+    // Without documents:read the caller sees only its own status, as GET would refuse it the list.
+    const statuses = await activeDocumentStatuses(documentId);
+    const body: DocumentStatusResponse = {
+      statuses: hasScope(c, 'documents:read') ? statuses : statuses.filter((s) => isOwnStatus(s, user.via)),
+    };
     return c.json(body, 200);
   });
 
@@ -339,13 +342,16 @@ function parseStreamParams(c: Context<{ Variables: AppVariables }>): StreamParam
   return { ok: true, filters: filterParsed.filters, resumeFrom };
 }
 
-/** What a stream is found by when access changes (auth/revocation.ts). */
+/** What a stream is found by when access changes (auth/revocation.ts): its
+ *  user, its bearer credential, and the OAuth grant that credential belongs to. */
 function accessKey(c: Context<{ Variables: AppVariables }>): AccessKey {
-  const bearer = c.get('authMethod') === 'bearer' ? c.req.header('authorization') : undefined;
   const key: AccessKey = { userId: c.get('user').id };
-  if (bearer?.startsWith('Bearer ')) {
-    key.credentialHash = createHash('sha256').update(bearer.slice('Bearer '.length).trim(), 'utf8').digest('hex');
+  if (c.get('authMethod') === 'bearer') {
+    const hash = credentialHashOf(c.req.header('authorization'));
+    if (hash) key.credentialHash = hash;
   }
+  const authorization = c.get('authorization');
+  if (authorization?.kind === 'oauth_grant' && authorization.id) key.grantId = authorization.id;
   return key;
 }
 

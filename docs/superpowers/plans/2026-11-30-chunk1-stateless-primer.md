@@ -2,11 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Land the first of three PRs against `0xPolygon/primer` master. It brings in everything from #162 that is not live editing (threads across versions, document events, agent identities, one publish path, collaborator tools, proxy sign-in) with every review fix, and makes the Primer API safe to run as several replicas.
+**Goal:** Land the first of three PRs against `0xPolygon/primer` master. It brings in everything from #162 that is not live editing (threads across versions, document events, one publish path, collaborator tools) with every review fix, and makes the Primer API safe to run as several replicas.
 
 **Architecture:**
 - **Start:** the old stack's layer branches 01–04 (`origin/stack/04-m10e-collaborators`, about 15k lines, with no Yjs, BlockNote or `live/` code).
-- **Bring forward:** each chunk-1 file to its final reviewed state in the full tip (a net diff, not commit by commit), plus #141's final patch.
+- **Bring forward:** each chunk-1 file to its final reviewed state in the full tip (a net diff, not commit by commit), without #141's proxy sign-in.
+
+> **Superseded in part (2026-12-09).** Agent identities and proxy sign-in left chunk 1: identity is now authorizations (grants and scoped keys with write provenance), landed beneath this PR by `docs/superpowers/plans/2026-12-09-identity-authorizations.md` (Part 2 adapts this chunk). Sign-in is OIDC only; `AUTH_MODE=proxy` is gone. The migrations are now `0016_threads_across_versions` and `0017_version_originals`, above `0015_identity_authorizations`.
 - **Remove the last process-local state:** the purge timer, and the SSE wake fan-out.
 
 **Tech Stack:** TypeScript, Hono, Drizzle + Postgres, vitest, pnpm monorepo (`apps/api`, `apps/web`, `apps/mcp`, `packages/api-types`).
@@ -21,7 +23,7 @@
   - Push with `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push`.
 - **Scope:** no `yjs`, `@blocknote/*`, `@hocuspocus/*` or `y-*` dependency, and no file under `apps/*/src/live/`, may enter this branch.
 - **Migrations:**
-  - Migrations stay `0015_threads_across_versions`, `0016_version_originals`, `0017_agent_identities`. Renumber only if master has gained a migration since.
+  - Migrations are `0016_threads_across_versions` and `0017_version_originals`, above the identity PR's `0015_identity_authorizations` (they were 0015-0017, with `0017_agent_identities`, before 2026-12-09).
   - Regenerate `drizzle/meta` with `pnpm --filter @primer/api db:generate`; never hand-edit it.
 - **Replicas:** the API must run with **2+ replicas and a rolling update**. No correctness may depend on being the only process.
 - **Tests:**
@@ -35,8 +37,7 @@
 1. **Two API replicas, one expired-document purge.** Exactly one replica deletes each document, and none errors.
 2. **An event written on replica A reaches an SSE client connected to replica B** within about 2 s, with no gaps or duplicates after a reconnect with `Last-Event-ID`.
 3. **The upgrade of a prod database with existing threads.** Migration 0015 backfills `threads.document_id` and `thread_placements` for every existing thread, and the old comments still render on their version.
-4. **Existing PATs and OAuth tokens after 0017.** Tokens minted before agent identities still authenticate as the same person, with the same rights.
-5. **Proxy sign-in (`AUTH_MODE=proxy`) behind a spoofable header.** A request without the trusted proxy's signature or address is refused, and never treated as signed in.
+4. **Existing PATs and OAuth tokens after the migrations.** Tokens minted before keep working as the same person; the identity plan's capability test pins the declared differences.
 
 ---
 
@@ -73,20 +74,9 @@
   git commit -m "fix: final reviewed state of threads, events, identities and collaborators"
   ```
 
-### Task 2: Proxy sign-in (#141)
+### Task 2: Proxy sign-in (#141): dropped
 
-AidenHQ's self-hosted Primer depends on this, so it stays in chunk 1.
-
-**Files:**
-- Modify: the 18 files in `git diff c161d06^1 c161d06` (#141's final patch), excluding `apps/*/src/live/` and the `/collab` upgrade path
-
-- [ ] **Step 1: Apply #141's patch.** Run `git diff c161d06^1 c161d06 -- . ':!apps/*/src/live' | git apply --3way`. Resolve the result, keeping #141's signed-token tests.
-- [ ] **Step 2: Add the spoofing test.** In `apps/api/src/auth/proxy.test.ts`, add `it('refuses identity headers from an untrusted peer')`: a request with the identity header from a non-configured peer gets `401` (Review Focus 5).
-- [ ] **Step 3: Run the auth tests.** `pnpm --filter @primer/api test -- auth`. Expected: PASS.
-- [ ] **Step 4: Commit.**
-  ```bash
-  git commit -m "feat(auth): proxy sign-in mode"
-  ```
+Proxy sign-in is no longer in chunk 1; sign-in is OIDC only. See `docs/superpowers/plans/2026-12-09-identity-authorizations.md` (Task 15).
 
 ### Task 3: Expired-document purge under a Postgres advisory lock
 

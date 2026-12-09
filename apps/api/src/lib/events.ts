@@ -19,7 +19,8 @@ import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
-import { actorNameOf } from './actors.ts';
+import type { Provenance } from '@polygonlabs/primer-api-types';
+import { actorLabel, viaDTO } from './provenance.ts';
 import {
   DOCUMENT_STATUS_TTL_MS,
   EVENT_NAMESPACE_RE,
@@ -41,7 +42,6 @@ import {
 } from '@polygonlabs/primer-api-types';
 import {
   canRead,
-  isSelfOrAgentOf,
   loadEffectiveRole,
   type EffectiveRole,
   type Visibility,
@@ -119,20 +119,12 @@ export async function gateEventAccess(documentId: string, actor: AuthUser): Prom
   if (!doc) return { status: 'not_found' };
   const eff = await loadEffectiveRole(doc, actor);
   if (!canRead(doc.visibility, eff)) return { status: 'not_found' };
-  // An agent reads its person's documents as the owner does (every audience),
-  // though it acts there with at most editor rights.
-  const readsAsOwner =
-    eff === 'owner' ||
-    (actor.kind === 'agent' &&
-      actor.viaUserId !== null &&
-      (await loadEffectiveRole(doc, { id: actor.viaUserId, email: '', displayName: '', kind: 'person', viaUserId: null })) ===
-        'owner');
   return {
     status: 'ok',
     doc,
     identity: {
       userId: actor.id,
-      isOwner: readsAsOwner,
+      isOwner: eff === 'owner',
       isCollaborator: eff !== 'owner' && eff !== 'stranger',
     },
     mayWrite: canWriteEvents(eff),
@@ -295,6 +287,7 @@ interface EventDbRow {
   type: string;
   payload: unknown;
   createdAt: Date | string;
+  via: Provenance | null;
 }
 
 function rowToDTO(r: EventDbRow): EventRowDTO {
@@ -307,6 +300,7 @@ function rowToDTO(r: EventDbRow): EventRowDTO {
     type: r.type,
     payload: r.payload,
     createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : new Date(r.createdAt).toISOString(),
+    via: viaDTO(r.via),
   };
   // Emitted only when the writer declared it (matches the wire contract's
   // optional field — consumers key on id, never on this).
@@ -317,7 +311,7 @@ function rowToDTO(r: EventDbRow): EventRowDTO {
 const SELECT_COLUMNS = sql`
   id, document_id AS "documentId", version_id AS "versionId",
   author_id AS "authorId", audience, namespace, type, payload,
-  created_at AS "createdAt"
+  created_at AS "createdAt", via
 `;
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -330,6 +324,7 @@ interface EventInsert {
   namespace: string;
   type: string;
   payloadJson: string;
+  via: Provenance;
 }
 
 // Every event write takes this transaction-scoped lock right before it draws
@@ -350,23 +345,19 @@ async function insertEventsLocked(
 ): Promise<{ rows: EventRowDTO[]; touched: Touched }> {
   // Read before taking the lock, so the lock still covers only the inserts.
   const docIds = [...new Set(rows.map((r) => r.documentId))];
-  // A document's owner stream is its uploader's and, when the uploader is an
-  // agent, its person's (a person owns what their agents create).
+  // A document's owner stream is its uploader's.
   const touched = (await tx.execute(sql`
-    SELECT d.id AS "documentId", o.owner AS "ownerId"
+    SELECT d.id AS "documentId", d.uploader_id AS "ownerId"
     FROM documents d
-    JOIN users u ON u.id = d.uploader_id
-    CROSS JOIN LATERAL (VALUES (d.uploader_id), (u.via_user_id)) AS o(owner)
     WHERE d.id IN (${sql.join(docIds.map((id) => sql`${id}::uuid`), sql`, `)})
-      AND o.owner IS NOT NULL
   `)) as unknown as Touched;
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${EVENT_ORDER_LOCK_KEY})`);
   const out: EventRowDTO[] = [];
   for (const r of rows) {
     const [row] = (await tx.execute(sql`
-      INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload)
+      INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
       VALUES (${r.documentId}, ${r.versionId}, ${r.authorId}, ${r.audience},
-              ${r.namespace}, ${r.type}, ${r.payloadJson}::jsonb)
+              ${r.namespace}, ${r.type}, ${r.payloadJson}::jsonb, ${JSON.stringify(r.via)}::jsonb)
       RETURNING ${SELECT_COLUMNS}
     `)) as unknown as EventDbRow[];
     out.push(rowToDTO(row));
@@ -380,7 +371,7 @@ async function insertEventsLocked(
  *  losing all-or-nothing. Wakes open streams after commit. */
 export async function insertEventBatch(
   documentId: string,
-  authorId: string,
+  author: AuthUser,
   batch: ValidatedEvent[],
 ): Promise<EventRowDTO[]> {
   const { rows, touched } = await db.transaction((tx) =>
@@ -389,11 +380,12 @@ export async function insertEventBatch(
       batch.map((ev) => ({
         documentId,
         versionId: ev.versionId,
-        authorId,
+        authorId: author.id,
         audience: ev.audience,
         namespace: ev.namespace,
         type: ev.type,
         payloadJson: ev.payloadJson,
+        via: author.via,
       })),
     ),
   );
@@ -410,8 +402,8 @@ export interface LifecycleEvent<T extends PrimerEventType = PrimerEventType> {
   documentId: string;
   /** Provenance column (the version the event concerns), when there is one. */
   versionId?: string;
-  /** Who caused it — the row's authorId. */
-  actorId: string;
+  /** Who caused it, and how: the row's authorId and via. */
+  actor: { id: string; via: Provenance };
   type: T;
   payload: PrimerEventPayloads[T];
 }
@@ -438,11 +430,12 @@ export async function transactionWithEvents<T>(
         emitted.map((e) => ({
           documentId: e.documentId,
           versionId: e.versionId ?? null,
-          authorId: e.actorId,
+          authorId: e.actor.id,
           audience: 'readers',
           namespace: PRIMER_EVENT_NAMESPACE,
           type: e.type,
           payloadJson: JSON.stringify(e.payload),
+          via: e.actor.via,
         })),
       ));
     }
@@ -599,8 +592,7 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
 }
 
 /** One bounded page of ascending-id rows across every live document
- *  `userId` owns, their agents' uploads included (owners read every audience
- *  on their own documents). An agent passes its person (libraryOwnerId). The
+ *  `userId` owns (owners read every audience on their own documents). The
  *  ownership join runs on every read, so a deleted document drops out at
  *  once. Backs `GET /api/events/stream?scope=me`. */
 export async function listOwnedEvents(args: {
@@ -612,14 +604,14 @@ export async function listOwnedEvents(args: {
   const { userId, filters, afterId, limit } = args;
   const conditions = [
     sql`e.id > ${afterId}`,
-    isSelfOrAgentOf(sql`d.uploader_id`, userId),
+    sql`d.uploader_id = ${userId}`,
     sql`d.deleted_at IS NULL`,
     ...filterConditions(filters),
   ];
   const rows = (await db.execute(sql`
     SELECT e.id, e.document_id AS "documentId", e.version_id AS "versionId",
            e.author_id AS "authorId", e.audience, e.namespace, e.type, e.payload,
-           e.created_at AS "createdAt"
+           e.created_at AS "createdAt", e.via
     FROM events e
     JOIN documents d ON d.id = e.document_id
     WHERE ${sql.join(conditions, sql` AND `)}
@@ -719,13 +711,10 @@ export function startEventWakePoller(
     }
     const rows = (await db.execute(sql`
       WITH fresh AS (SELECT id, document_id FROM events WHERE id > ${lastSeen})
-      SELECT DISTINCT f.document_id AS "documentId", o.owner AS "ownerId",
+      SELECT DISTINCT f.document_id AS "documentId", d.uploader_id AS "ownerId",
              (SELECT MAX(id) FROM fresh) AS "maxId"
       FROM fresh f
       JOIN documents d ON d.id = f.document_id
-      JOIN users u ON u.id = d.uploader_id
-      CROSS JOIN LATERAL (VALUES (d.uploader_id), (u.via_user_id)) AS o(owner)
-      WHERE o.owner IS NOT NULL
     `)) as unknown as (Touched[number] & { maxId: number | string })[];
     if (rows.length === 0) return;
     lastSeen = Math.max(lastSeen, ...rows.map((r) => Number(r.maxId)));
@@ -751,12 +740,13 @@ export function startEventWakePoller(
 
 // ───────────────────────── Working status ─────────────────────────
 
-/** Records `state` for `userId` on the document as a `primer.status` event.
+/** Records `state` for `actor` on the document as a `primer.status` event.
  *  `working` lasts DOCUMENT_STATUS_TTL_MS unless refreshed; `idle` expires
- *  at once. Both fields are set here, never by the caller. */
+ *  at once. Both fields are set here, never by the caller. Each
+ *  authorization of a principal (and each agent it names) has its own status. */
 export async function setDocumentStatus(
   documentId: string,
-  userId: string,
+  actor: { id: string; via: Provenance },
   state: DocumentStatusState,
   now: Date = new Date(),
 ): Promise<void> {
@@ -764,31 +754,47 @@ export async function setDocumentStatus(
   await transactionWithEvents(async (_tx, emit) => {
     emit({
       documentId,
-      actorId: userId,
+      actor,
       type: 'status',
-      payload: { document_id: documentId, state, by: userId, expires_at: expiresAt.toISOString() },
+      payload: { document_id: documentId, state, by: actor.id, expires_at: expiresAt.toISOString() },
     });
   });
 }
 
-/** Everyone whose latest status on the document is an unexpired `working`. */
+/** True when `status` was set through `via` (the same principal, authorization and agent). */
+export function isOwnStatus(status: DocumentStatusDTO, via: Provenance): boolean {
+  return (
+    status.by === via.principal &&
+    (status.via?.authId ?? null) === via.authId &&
+    (status.via?.agent?.id ?? null) === (via.agent?.id ?? null)
+  );
+}
+
+/** Every principal, authorization and named agent whose latest status on the
+ *  document is an unexpired `working`. */
 export async function activeDocumentStatuses(
   documentId: string,
   now: Date = new Date(),
 ): Promise<DocumentStatusDTO[]> {
   const rows = (await db.execute(sql`
-    SELECT latest.author_id AS "by", ${actorNameOf('u')} AS "displayName",
+    SELECT latest.author_id AS "by", u.display_name AS "displayName", latest.via,
            latest.payload->>'state' AS state, latest.payload->>'expires_at' AS "expiresAt"
     FROM (
-      SELECT DISTINCT ON (author_id) author_id, payload
+      SELECT DISTINCT ON (author_id, via->>'authId', via->'agent'->>'id') author_id, via, payload
       FROM events
       WHERE document_id = ${documentId} AND namespace = ${PRIMER_EVENT_NAMESPACE} AND type = 'status'
         AND audience = 'readers'
-      ORDER BY author_id, id DESC
+      ORDER BY author_id, via->>'authId', via->'agent'->>'id', id DESC
     ) latest
     JOIN users u ON u.id = latest.author_id
-  `)) as unknown as { by: string; displayName: string; state: string; expiresAt: string }[];
+  `)) as unknown as { by: string; displayName: string; via: Provenance | null; state: string; expiresAt: string }[];
   return rows
     .filter((r) => r.state === 'working' && Date.parse(r.expiresAt) > now.getTime())
-    .map((r) => ({ by: r.by, displayName: r.displayName, state: 'working' as const, expiresAt: r.expiresAt }));
+    .map((r) => ({
+      by: r.by,
+      displayName: actorLabel(r.displayName, r.via),
+      via: viaDTO(r.via),
+      state: 'working' as const,
+      expiresAt: r.expiresAt,
+    }));
 }

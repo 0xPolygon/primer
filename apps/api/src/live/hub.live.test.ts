@@ -7,16 +7,15 @@ import { v7 as uuidv7 } from 'uuid';
 import WS from 'ws';
 import * as Y from '@y/y';
 import { WebsocketProvider } from '@y/websocket';
-import { generateKeyPair, exportSPKI, SignJWT } from 'jose';
 import { eq } from 'drizzle-orm';
 import { createApp } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
-import { makeProxyResolver } from '../auth/proxy.ts';
+import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
 import { recheckAccess } from '../auth/revocation.ts';
-import { generateToken } from '../auth/tokens.ts';
 import { mockResolver, MOCK_USER_COOKIE } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
-import { apiTokens, documentCollaborators, documents, liveConnections, users } from '../db/schema.ts';
+import { documentCollaborators, documents, liveConnections, oauthGrants, users } from '../db/schema.ts';
+import { seedGrant, seedKey } from '../test/credentials.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { getDocState, hubRoom, listUpdatedDocs, patchDoc, rollbackRun } from './hub-client.ts';
@@ -27,32 +26,16 @@ import { getDocState, hubRoom, listUpdatedDocs, patchDoc, rollbackRun } from './
 const OWNER = 'mock-user-1';
 const READER = 'mock-user-2';
 
-const PROXY_HEADER = 'x-identity';
-const PROXY_ISSUER = 'https://proxy.test';
-const PROXY_AUDIENCE = 'primer-live-test';
-
 let app: ReturnType<typeof createApp>;
 let server: ServerType;
-let proxyKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 let storageRoot: string;
 const providers: WebsocketProvider[] = [];
 
 beforeAll(async () => {
   storageRoot = mkdtempSync(join(tmpdir(), 'primer-live-'));
-  const { publicKey, privateKey } = await generateKeyPair('EdDSA', { extractable: true });
-  proxyKey = privateKey;
-  // The same chain production runs: bearer tokens, then the proxy identity,
-  // then (here only) the mock persona cookie.
-  const userResolver = composeResolvers(
-    makeBearerResolver(),
-    makeProxyResolver({
-      header: PROXY_HEADER,
-      publicKeyPem: await exportSPKI(publicKey),
-      issuer: PROXY_ISSUER,
-      audience: PROXY_AUDIENCE,
-    }),
-    mockResolver,
-  );
+  // The same chain production runs: API keys, OAuth tokens, then (here only)
+  // the mock persona cookie.
+  const userResolver = composeResolvers(makeBearerResolver(), makeOAuthBearerResolver(), mockResolver);
   app = createApp({ storage: new FilesystemStorage(storageRoot), notifier: new NoopNotifier(), userResolver });
   await new Promise<void>((resolve) => {
     server = serve({ fetch: app.fetch, port: Number(process.env.LIVE_TEST_PRIMER_PORT) }, () => resolve());
@@ -174,9 +157,7 @@ describe('live documents on y/hub', () => {
 
   it('revoking a bearer token closes the sockets that token opened within 2 s', async () => {
     const documentId = await createDoc('org');
-    const tokenId = uuidv7();
-    const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({ id: tokenId, userId: READER, name: 'live test', tokenHash, tokenPrefix });
+    const { id: tokenId, token } = await seedKey(READER, 'live test', ['documents:read']);
     const agent = connect(documentId, READER, { authorization: `Bearer ${token}` });
     await synced(agent.provider);
 
@@ -210,31 +191,54 @@ describe('live documents on y/hub', () => {
     expect(owner.closes).toEqual([]);
   });
 
-  // y/hub must be started with PROXY_AUTH_HEADER=x-identity (see vitest.live.config.ts).
-  it.skipIf(process.env.PROXY_AUTH_HEADER !== PROXY_HEADER)('under AUTH_MODE=proxy a socket authenticates by the identity header through the plugin', async () => {
+  it('revoking an OAuth grant closes the sockets its tokens opened within 2 s', async () => {
     const documentId = await createDoc('org');
-    const identity = await new SignJWT({ email: 'alice@example.test', name: 'Alice' })
-      .setProtectedHeader({ alg: 'EdDSA' })
-      .setSubject('alice')
-      .setIssuer(PROXY_ISSUER)
-      .setAudience(PROXY_AUDIENCE)
-      .setIssuedAt()
-      .setExpirationTime('5m')
-      .sign(proxyKey);
-    const alice = connect(documentId, 'proxy:alice', { [PROXY_HEADER]: identity });
-    const owner = connect(documentId, OWNER);
-    await Promise.all([synced(alice.provider), synced(owner.provider)]);
+    const token = await seedGrant(READER, 'live grant', ['read']);
+    const agent = connect(documentId, READER, { authorization: `Bearer ${token}` });
+    await synced(agent.provider);
+    const [row] = await db.select().from(liveConnections).where(eq(liveConnections.documentId, documentId));
+    const [grant] = await db.select({ id: oauthGrants.id }).from(oauthGrants).where(eq(oauthGrants.label, 'live grant'));
+    expect(row!.grantId).toBe(grant!.id);
 
-    // y/hub asked Primer about the proxy identity itself, not a persona.
-    const rows = await db.select().from(liveConnections).where(eq(liveConnections.documentId, documentId));
-    expect(rows.map((r) => r.userId).sort()).toEqual([OWNER, 'proxy:alice']);
-    root(owner.doc).insert(0, 'hi');
-    await waitFor(() => text(alice.doc) === 'hi');
-    // Org readers are read-only: the proxy identity's own edit never lands.
-    root(alice.doc).insert(0, 'X');
-    root(owner.doc).insert(2, '!');
-    await waitFor(() => text(alice.doc).includes('!'));
-    expect(await serverText(documentId)).toBe('hi!');
+    const revokedAt = Date.now();
+    const res = await app.request(`/api/authorizations/oauth_grant/${grant!.id}`, {
+      method: 'DELETE',
+      headers: { 'x-primer-csrf': '1', cookie: `${MOCK_USER_COOKIE}=${READER}` },
+    });
+    expect(res.status).toBe(200);
+    await waitFor(() => agent.closes.length > 0, 2_000);
+    expect(agent.closes[0].code).toBe(4401);
+    expect(agent.closes[0].at - revokedAt).toBeLessThan(2_000);
+  });
+
+  it('a bearer socket reads only: its awareness never reaches others, a person reader’s does', async () => {
+    const documentId = await createDoc('org');
+    const { token } = await seedKey(READER, 'live awareness', ['documents:read']);
+    const owner = connect(documentId, OWNER);
+    const person = connect(documentId, READER);
+    const software = connect(documentId, READER, { authorization: `Bearer ${token}` });
+    await Promise.all([synced(owner.provider), synced(person.provider), synced(software.provider)]);
+
+    software.provider.awareness.setLocalStateField('user', { name: 'bot' });
+    person.provider.awareness.setLocalStateField('user', { name: 'reader' });
+    await waitFor(() => owner.provider.awareness.getStates().has(person.doc.clientID));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(owner.provider.awareness.getStates().has(software.doc.clientID)).toBe(false);
+  });
+
+  it('a socket naming an agent (Primer-Agent) is refused with 400', async () => {
+    const documentId = await createDoc('org');
+    const { token } = await seedKey(READER, 'live agent', ['documents:read']);
+    const ws = new WS(`${process.env.YHUB_URL!.replace(/^http/, 'ws')}/api/ws/v1/${hubRoom(documentId)}`, {
+      headers: { authorization: `Bearer ${token}`, 'primer-agent': 'researcher; label="Researcher"' },
+    });
+    const status = await new Promise<number>((resolve, reject) => {
+      ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+      ws.on('open', () => reject(new Error('opened')));
+      ws.on('error', () => undefined);
+    });
+    ws.terminate();
+    expect(status).toBe(400);
   });
 
   it('patchDoc with an ai attribution is visible to a connected client', async () => {

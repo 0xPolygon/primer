@@ -14,9 +14,7 @@ export function registerMeRoute(
       id: u.id,
       email: u.email,
       displayName: u.displayName,
-      isAdmin: u.kind === 'person' && isAdmin(u, opts.adminEmails),
-      kind: u.kind,
-      viaUserId: u.viaUserId,
+      isAdmin: isAdmin(u, opts.adminEmails),
       liveDocuments: hubConfigured(),
     };
     return c.json(body, 200);

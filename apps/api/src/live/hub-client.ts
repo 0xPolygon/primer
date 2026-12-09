@@ -5,7 +5,9 @@ import { logger } from '../logger.ts';
 // internal credential, which the plugin grants full access. Nothing here holds
 // a document past the call.
 
-export type HubAttribution = { source: 'human' | 'ai'; actorId: string; runId?: string };
+/** Who a Primer write is by (live/service.ts attributionFor): the source, the
+ *  principal, the run, the authorization (`auth`) and the display label. */
+export type HubAttribution = { source: 'human' | 'ai'; actorId: string; runId?: string; auth?: string; label?: string };
 
 /** Shared with packages/yhub-auth/src/plugin.js. */
 export const INTERNAL_HEADER = 'x-primer-internal';
@@ -15,6 +17,8 @@ export const ACTOR_HEADER = 'x-primer-actor';
 const ATTR_SOURCE = 'source';
 const ATTR_ACTOR = 'actor';
 const ATTR_RUN = 'run';
+const ATTR_AUTH = 'auth';
+const ATTR_LABEL = 'label';
 
 const CALL_TIMEOUT_MS = 30_000;
 /** Rechecks run inside ACL handlers: keep them from stalling the request. */
@@ -89,6 +93,8 @@ function attributions(by: HubAttribution): { k: string; v: string }[] {
     { k: ATTR_ACTOR, v: by.actorId },
   ];
   if (by.runId) out.push({ k: ATTR_RUN, v: by.runId });
+  if (by.auth) out.push({ k: ATTR_AUTH, v: by.auth });
+  if (by.label) out.push({ k: ATTR_LABEL, v: by.label });
   return out;
 }
 
