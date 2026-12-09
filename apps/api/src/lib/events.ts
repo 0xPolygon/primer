@@ -20,7 +20,7 @@ import type { AuthUser } from '../app.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
 import type { Provenance } from '@polygonlabs/primer-api-types';
-import { actorLabel, viaDTO } from './provenance.ts';
+import { viaDTO } from './provenance.ts';
 import {
   DOCUMENT_STATUS_TTL_MS,
   EVENT_NAMESPACE_RE,
@@ -32,6 +32,7 @@ import {
   MAX_EVENT_PAYLOAD_BYTES,
   MAX_EVENTS_PER_BATCH,
   isEventAudience,
+  PRIMER_LIFECYCLE_TYPES,
   type DocumentStatusDTO,
   type EventAudience,
   type DocumentStatusState,
@@ -39,6 +40,7 @@ import {
   type PrimerEventPayloads,
   type PrimerEventType,
   type StoredEventAudience,
+  type RecordPerson,
 } from '@polygonlabs/primer-api-types';
 import {
   canRead,
@@ -147,6 +149,12 @@ export async function validateVersionFilter(
 
 // ───────────────────────── Batch validation ─────────────────────────
 
+/** `primer` and everything beneath it hold Primer's own events (D16): no
+ *  client (page, REST or MCP) writes there. */
+function isReservedNamespace(namespace: string): boolean {
+  return namespace === PRIMER_EVENT_NAMESPACE || namespace.startsWith(`${PRIMER_EVENT_NAMESPACE}/`);
+}
+
 export interface ValidatedEvent {
   namespace: string;
   type: string;
@@ -196,6 +204,12 @@ export function validateEventBatch(raw: unknown): BatchValidation {
       return {
         ok: false,
         message: `events[${i}].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")`,
+      };
+    }
+    if (isReservedNamespace(e.namespace)) {
+      return {
+        ok: false,
+        message: `events[${i}].namespace "${PRIMER_EVENT_NAMESPACE}" is reserved for Primer's own events`,
       };
     }
     if (
@@ -381,56 +395,71 @@ export async function insertEventBatch(
   return rows;
 }
 
-// ───────────────────────── Lifecycle events ─────────────────────────
-// Primer's own events (namespace `primer`, audience `readers`): written in the
-// same transaction as the change they describe, so a reader never sees the
-// change without its event or the event without the change.
+// ───────────────────── Primer's own events (`primer`) ─────────────────────
+// The write record (D7): a change to who can see or do something, and every
+// other write whose record no returned column carries, is one event carrying
+// `via`, audience `author` (the acting principal and the document owner read
+// it). Lifecycle events (comment created, thread resolved or updated, version
+// published, working status) have audience `readers`: everyone who may read
+// the document. Both live in the server-only `primer` namespace and are
+// written in the same transaction as the change they describe.
 
-export interface LifecycleEvent<T extends PrimerEventType = PrimerEventType> {
+const LIFECYCLE_TYPES: ReadonlySet<string> = new Set(PRIMER_LIFECYCLE_TYPES);
+
+/** Who an event's audience is, fixed by its type. */
+function primerAudience(type: PrimerEventType): StoredEventAudience {
+  return LIFECYCLE_TYPES.has(type) ? 'readers' : 'author';
+}
+
+export interface ChangeRecord<T extends PrimerEventType = PrimerEventType> {
   documentId: string;
-  /** Provenance column (the version the event concerns), when there is one. */
+  /** The version the change concerns, when there is one. */
   versionId?: string;
-  /** Who caused it, and how: the row's authorId and via. */
-  actor: { id: string; via: Provenance };
   type: T;
   payload: PrimerEventPayloads[T];
 }
 
-export type EmitLifecycle = <T extends PrimerEventType>(event: LifecycleEvent<T>) => void;
+/** A person as a record names them. */
+export function recordPerson(u: { id: string; email: string; displayName: string }): RecordPerson {
+  return { id: u.id, email: u.email, name: u.displayName };
+}
 
-/** Runs `fn` in a transaction and writes the lifecycle events it emits at the
- *  end of that same transaction (after everything `fn` wrote, so the
- *  ordering lock is held only for the tail). Open streams are woken after
- *  commit. Every lifecycle write goes through here. */
-export async function transactionWithEvents<T>(
-  fn: (tx: Tx, emit: EmitLifecycle) => Promise<T>,
+export type RecordChange = <T extends PrimerEventType>(record: ChangeRecord<T>) => void;
+
+/** Runs `fn` in a transaction and writes the events it records at the end of
+ *  that same transaction (after everything `fn` wrote, so the ordering lock is
+ *  held only for the tail). A change never commits without its event. Open
+ *  streams are woken after commit. Every `primer` write goes through here. */
+export async function transactionWithRecord<T>(
+  author: { id: string; via: Provenance },
+  fn: (tx: Tx, record: RecordChange) => Promise<T>,
 ): Promise<T> {
   let touched: Touched = [];
-  const result = await db.transaction(async (tx) => {
-    const emitted: LifecycleEvent[] = [];
+  const value = await db.transaction(async (tx) => {
+    const records: ChangeRecord[] = [];
     touched = [];
-    const value = await fn(tx, (event) => {
-      emitted.push(event as LifecycleEvent);
+    const result = await fn(tx, (r) => {
+      records.push(r as ChangeRecord);
     });
-    if (emitted.length > 0) {
+    if (records.length > 0) {
       ({ touched } = await insertEventsLocked(
         tx,
-        emitted.map((e) => ({
-          documentId: e.documentId,
-          versionId: e.versionId ?? null,
-          authorId: e.actor.id,
-          audience: 'readers',
+        records.map((r) => ({
+          documentId: r.documentId,
+          versionId: r.versionId ?? null,
+          authorId: author.id,
+          audience: primerAudience(r.type),
           namespace: PRIMER_EVENT_NAMESPACE,
-          type: e.type,
-          payloadJson: JSON.stringify(e.payload),
-          via: e.actor.via,
+          type: r.type,
+          payloadJson: JSON.stringify(r.payload),
+          via: author.via,
         })),
       ));
     }
-    return value;
+    return result;
   });
   notifyEventsCommitted(touched);
-  return result;
+  return value;
 }
 
 // ───────────────────────── Filters ─────────────────────────
@@ -441,27 +470,18 @@ export interface EventFilters {
   namespace?: string;
   /** Exact type. */
   type?: string;
-  /** Include Primer's lifecycle rows (audience `readers`). Opt-in on the
-   *  per-document reads (`include=lifecycle`), so readers built for the
-   *  `author | collaborators | artifact` audiences never see them unasked. */
-  lifecycle?: boolean;
 }
 
 export type FilterValidation = { ok: true; filters: EventFilters } | { ok: false; message: string };
 
-/** Validates ?namespace= / ?type= / ?include= query params (shared by list
+/** Validates ?namespace= / ?type= query params (shared by list
  *  and stream — Pin 14 filter parity). Filters are bandwidth hygiene, never a
  *  correctness or security boundary — `audience` governs who may read. */
 export function validateEventFilters(query: {
   namespace?: string;
   type?: string;
-  include?: string;
 }): FilterValidation {
   const filters: EventFilters = {};
-  if (query.include !== undefined) {
-    if (query.include !== 'lifecycle') return { ok: false, message: 'include must be "lifecycle"' };
-    filters.lifecycle = true;
-  }
   if (query.namespace !== undefined) {
     const base = query.namespace.endsWith('/*') ? query.namespace.slice(0, -2) : query.namespace;
     if (base.length === 0 || base.length > MAX_EVENT_NAMESPACE_LENGTH || !EVENT_NAMESPACE_RE.test(base)) {
@@ -541,7 +561,6 @@ function filterConditions(filters: EventFilters) {
     }
   }
   if (filters.type !== undefined) conditions.push(sql`type = ${filters.type}`);
-  if (!filters.lifecycle) conditions.push(sql`audience <> 'readers'`);
   return conditions;
 }
 
@@ -556,8 +575,8 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
 
   // Audience scope: exactly the rows this identity may read (issue #78
   // security requirement 4):
-  //  - readers:       everyone who passed the read gate (Primer's own rows;
-  //                   only with `include=lifecycle`, see filterConditions)
+  //  - readers:       everyone who passed the read gate (Primer's lifecycle
+  //                   rows)
   //  - author:        the row's author + the document owner
   //  - collaborators: all document collaborators (owner included)
   //  - artifact:      same readers as collaborators; additionally relayed
@@ -605,8 +624,7 @@ export async function listOwnedEvents(args: {
     sql`e.id > ${afterId}`,
     sql`d.uploader_id = ${userId}`,
     sql`d.deleted_at IS NULL`,
-    // This stream is new with lifecycle events, so it always carries them.
-    ...filterConditions({ ...filters, lifecycle: true }),
+    ...filterConditions(filters),
   ];
   const rows = (await db.execute(sql`
     SELECT e.id, e.document_id AS "documentId", e.version_id AS "versionId",
@@ -751,10 +769,9 @@ export async function setDocumentStatus(
   now: Date = new Date(),
 ): Promise<void> {
   const expiresAt = new Date(state === 'working' ? now.getTime() + DOCUMENT_STATUS_TTL_MS : now.getTime());
-  await transactionWithEvents(async (_tx, emit) => {
-    emit({
+  await transactionWithRecord(actor, async (_tx, record) => {
+    record({
       documentId,
-      actor,
       type: 'status',
       payload: { document_id: documentId, state, by: actor.id, expires_at: expiresAt.toISOString() },
     });
@@ -792,7 +809,7 @@ export async function activeDocumentStatuses(
     .filter((r) => r.state === 'working' && Date.parse(r.expiresAt) > now.getTime())
     .map((r) => ({
       by: r.by,
-      displayName: actorLabel(r.displayName, r.via),
+      displayName: r.displayName,
       via: viaDTO(r.via),
       state: 'working' as const,
       expiresAt: r.expiresAt,

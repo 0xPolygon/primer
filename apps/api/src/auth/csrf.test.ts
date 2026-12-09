@@ -32,8 +32,8 @@ function makeAppWithAuthMethod() {
   app.patch('/api/data', (c) => c.text('patched'));
   app.delete('/api/data', (c) => c.text('deleted'));
   app.get('/api/data', (c) => c.text('ok'));
-  app.post('/api/device/authorize', (c) => c.text('authorized'));
-  app.post('/api/device/token', (c) => c.text('token'));
+  app.post('/oauth/register', (c) => c.text('registered'));
+  app.post('/oauth/token', (c) => c.text('token'));
   app.post('/auth/login', (c) => c.text('login posted'));
   app.post('/api/health', (c) => c.text('health'));
   app.post('/auth/callback', (c) => c.text('callback'));
@@ -99,15 +99,15 @@ describe('csrfMiddleware', () => {
     expect(res.status).toBe(403);
   });
 
-  it('allows POST /api/device/authorize without CSRF header (public path)', async () => {
-    const res = await makeAppWithAuthMethod().request('/api/device/authorize', {
+  it('allows POST /oauth/register without CSRF header (public path)', async () => {
+    const res = await makeAppWithAuthMethod().request('/oauth/register', {
       method: 'POST',
     });
     expect(res.status).toBe(200);
   });
 
-  it('allows POST /api/device/token without CSRF header (public path)', async () => {
-    const res = await makeAppWithAuthMethod().request('/api/device/token', {
+  it('allows POST /oauth/token without CSRF header (public path)', async () => {
+    const res = await makeAppWithAuthMethod().request('/oauth/token', {
       method: 'POST',
     });
     expect(res.status).toBe(200);

@@ -16,7 +16,7 @@ import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
 /**
  * Credential-management routes refuse bearer auth: a token — even an admin's
  * own personal token, or the Claude service token — can't mint a sibling
- * credential, approve a device login, or manage service tokens.
+ * credential or manage service tokens.
  */
 
 const ADMIN_ID = 'admin-user';
@@ -81,8 +81,6 @@ describe('session-only routes', () => {
         ['GET', '/api/service-tokens'],
         ['POST', '/api/service-tokens', { name: 'sibling' }],
         ['DELETE', `/api/service-tokens/${summary.id}`],
-        ['POST', '/api/device/approve', { userCode: 'ABCD-EFGH' }],
-        ['POST', '/api/device/deny', { userCode: 'ABCD-EFGH' }],
         ['GET', '/api/admin/stats'],
       ];
       for (const [method, path, body] of routes) {
@@ -98,33 +96,6 @@ describe('session-only routes', () => {
       // Nothing was minted by the rejected calls.
       const rows = await db.select().from(apiTokens);
       expect(rows).toHaveLength(1);
-    });
-  });
-
-  it('a bearer cannot approve a device login started by someone else', async () => {
-    await withApp(async (app) => {
-      const { token } = await mint(app, '/api/service-tokens');
-      const start = await app.request('/api/device/authorize', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-      });
-      const { deviceCode, userCode } = (await start.json()) as { deviceCode: string; userCode: string };
-
-      const approve = await app.request('/api/device/approve', {
-        method: 'POST',
-        headers: bearerJson(token),
-        body: JSON.stringify({ userCode }),
-      });
-      expect(approve.status).toBe(403);
-
-      const poll = await app.request('/api/device/token', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ deviceCode }),
-      });
-      expect(poll.status).toBe(400);
-      expect(((await poll.json()) as { error: string }).error).toBe('authorization_pending');
     });
   });
 

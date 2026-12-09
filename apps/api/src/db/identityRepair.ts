@@ -65,12 +65,12 @@ export async function repairIdentitySchema(sql: postgres.Sql, migrationsFolder: 
                jsonb_build_object(
                  'principal', via_user_id,
                  'kind', CASE WHEN id LIKE 'agent_oauth_%' THEN 'oauth_grant' ELSE 'api_key' END,
-                 'authId', NULL, 'label', display_name, 'agent', NULL, 'ownAct', false
+                 'authId', NULL, 'label', display_name, 'agent', NULL
                ) AS via
         FROM users WHERE kind = 'agent' AND via_user_id IS NOT NULL
       `);
       await tx.unsafe(`
-        UPDATE documents d SET uploader_id = f.person_id, created_via = COALESCE(d.created_via, f.via)
+        UPDATE documents d SET uploader_id = f.person_id
         FROM agent_fold f WHERE d.uploader_id = f.agent_id;
         UPDATE comments c SET author_id = f.person_id, via = COALESCE(c.via, f.via)
         FROM agent_fold f WHERE c.author_id = f.agent_id;
@@ -78,7 +78,7 @@ export async function repairIdentitySchema(sql: postgres.Sql, migrationsFolder: 
         FROM agent_fold f WHERE e.author_id = f.agent_id;
         UPDATE threads t SET resolved_by = f.person_id, resolved_via = COALESCE(t.resolved_via, f.via)
         FROM agent_fold f WHERE t.resolved_by = f.agent_id;
-        UPDATE document_collaborators dc SET granted_by = f.person_id, granted_via = COALESCE(dc.granted_via, f.via)
+        UPDATE document_collaborators dc SET granted_by = f.person_id
         FROM agent_fold f WHERE dc.granted_by = f.agent_id;
         UPDATE external_shares s SET created_by = f.person_id FROM agent_fold f WHERE s.created_by = f.agent_id;
         UPDATE external_recipients r SET added_by = f.person_id FROM agent_fold f WHERE r.added_by = f.agent_id;

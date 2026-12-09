@@ -18,16 +18,13 @@ import { v7 as uuidv7 } from 'uuid';
 import { generateShareToken } from '../external/tokens.ts';
 import { composeResolvers } from '../auth/bearer.ts';
 import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
-import { createClient } from '../auth/oauth/clients.ts';
-import { generateAccessToken } from '../auth/oauth/tokens.ts';
-import { oauthAccessTokens } from '../db/schema.ts';
 import { grantProvenance } from '../lib/provenance.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp } from '../test/credentials.ts';
 
 // A fake y/hub: one in-memory Y.Doc per document, recording every patch.
 const hub = vi.hoisted(() => ({
   docs: new Map<string, unknown>(),
-  patches: [] as { documentId: string; by: { source: string; actorId: string; runId?: string } }[],
+  patches: [] as { documentId: string; by: { actorId: string; runId?: string; via: unknown } }[],
   afterGet: null as null | (() => void),
 }));
 vi.mock('./hub-client.ts', async () => {
@@ -50,12 +47,13 @@ vi.mock('./hub-client.ts', async () => {
   };
 });
 
-// The owner acting through an OAuth grant without `decide`: an agent's edit.
+// The owner acting through an OAuth grant.
+const ownerGrantId = uuidv7();
 const owner = {
   id: 'mock-user-1',
   email: 'mock@example.com',
   displayName: 'Mock',
-  via: grantProvenance('mock-user-1', { id: uuidv7(), label: 'AidenHQ', scopes: ['documents:write'] }),
+  via: grantProvenance('mock-user-1', { id: ownerGrantId, label: 'Agent platform' }),
 };
 
 const block = (id: string, text: string) => ({ id, type: 'paragraph', content: text }) as never;
@@ -111,7 +109,11 @@ describe('live documents: agent edits, limits and sharing', () => {
     expect(texts(ydoc)).toEqual(['first', 'Agent paragraph', 'second (typed by a person)']);
     // The patch is attributed to the agent run, and the new text is searchable.
     expect(hub.patches).toHaveLength(1);
-    expect(hub.patches[0]!.by).toMatchObject({ source: 'ai', actorId: 'mock-user-1', runId: expect.any(String) });
+    expect(hub.patches[0]!.by).toEqual({
+      actorId: 'mock-user-1',
+      runId: expect.any(String),
+      via: { kind: 'oauth_grant', authId: ownerGrantId, label: 'Agent platform', agent: null },
+    });
     const [indexed] = await db.select().from(documentSearchText).where(eq(documentSearchText.documentId, id));
     expect(indexed!.body).toContain('Agent paragraph');
   });
@@ -151,9 +153,7 @@ describe('live documents: agent edits, limits and sharing', () => {
       userResolver: composeResolvers(makeOAuthBearerResolver()),
       authBaseUrl: 'http://localhost:5173',
     });
-    const client = await createClient({ clientName: 'test', redirectUris: ['https://claude.ai/api/mcp/auth_callback'], grantTypes: ['authorization_code'] });
-    const { token, tokenHash } = generateAccessToken();
-    await db.insert(oauthAccessTokens).values({ id: uuidv7(), tokenHash, userId: 'mock-user-1', clientId: client.clientId, scopes: ['primer'], expiresAt: new Date(Date.now() + 3600_000) });
+    const token = await seedGrant('mock-user-1', 'test', ['read', 'write']);
     const { id, ydoc } = await liveDoc([block('a', 'first')]);
     const res = await app.request('/mcp', {
       method: 'POST',
@@ -195,23 +195,25 @@ describe('live documents: agent edits, limits and sharing', () => {
         }),
       );
 
-    // Through an OAuth grant, named by the Primer-Agent header: the agent's edit.
+    // Through an OAuth grant, naming the agent with the Primer-Agent header.
     const { id: viaGrant } = await liveDoc([block('a', 'first')]);
-    const token = await seedGrant('mock-user-1', 'AidenHQ', ['read', 'write']);
+    const token = await seedGrant('mock-user-1', 'Agent platform', ['read', 'write']);
     const res = await applyOps(bearer(token, { 'primer-agent': 'researcher; label="Researcher"' }), viaGrant);
     expect(await res.text()).not.toContain('"isError":true');
-    const [grant] = (await db.execute(sql`SELECT id FROM oauth_consents WHERE label = 'AidenHQ' ORDER BY created_at DESC LIMIT 1`)) as unknown as { id: string }[];
+    const [grant] = (await db.execute(sql`SELECT id FROM oauth_consents WHERE label = 'Agent platform' ORDER BY created_at DESC LIMIT 1`)) as unknown as { id: string }[];
     expect(hub.patches.at(-1)!.by).toMatchObject({
-      source: 'ai',
       actorId: 'mock-user-1',
-      auth: grant!.id,
-      label: 'Researcher (via Mock User, AidenHQ)',
+      via: { kind: 'oauth_grant', authId: grant!.id, label: 'Agent platform', agent: { id: 'researcher', label: 'Researcher' } },
     });
 
-    // Through a key holding `decide`: the person's own act.
+    // Through a key: the facts only, with no verdict on what kind of actor it was.
     const { id: viaKey } = await liveDoc([block('a', 'first')]);
-    const key = await seedKey('mock-user-1', 'My laptop', ['documents:read', 'documents:write', 'decide']);
+    const key = await seedKey('mock-user-1', 'My laptop', ['documents:read', 'documents:write']);
     expect(await (await applyOps(bearer(key.token), viaKey)).text()).not.toContain('"isError":true');
-    expect(hub.patches.at(-1)!.by).toMatchObject({ source: 'human', actorId: 'mock-user-1', auth: key.id, label: 'Mock User via My laptop' });
+    expect(hub.patches.at(-1)!.by).toEqual({
+      actorId: 'mock-user-1',
+      runId: expect.any(String),
+      via: { kind: 'api_key', authId: key.id, label: 'My laptop', agent: null },
+    });
   });
 });

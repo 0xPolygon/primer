@@ -1,16 +1,16 @@
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
-import { DEFAULT_CONSENT, expandBundles } from '@polygonlabs/primer-api-types';
 import { db } from '../../db/client.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
-import { normalizeStoredScopes } from '../scopes.ts';
+import { parseStoredScopes } from '../scopes.ts';
 import { recheckAccess } from '../revocation.ts';
 
 export type ResourcePath = '/' | '/mcp';
 
-/** An OAuth grant: one per (user, client). Its client, resource and scope
- *  ceiling never change; a wider approval replaces it with a new grant. */
+/** An OAuth grant: one per (user, client). Its client and resource never
+ *  change. Approving a different scope set replaces it with a new grant;
+ *  settings may narrow it in place (narrowGrant). */
 export interface GrantRow {
   id: string;
   userId: string;
@@ -47,7 +47,7 @@ function toGrant(r: DbGrantRow): GrantRow {
     clientId: r.clientId,
     clientName: r.clientName,
     label: r.label,
-    scopes: normalizeStoredScopes(r.scopes, 'oauth'),
+    scopes: parseStoredScopes(r.scopes),
     resourcePath: r.resourcePath === '/' ? '/' : '/mcp',
     createdAt: toDate(r.createdAt),
     updatedAt: toDate(r.updatedAt),
@@ -82,10 +82,12 @@ export async function getGrant(id: string, exec: Pick<typeof db, 'execute'> = db
 const covers = (ceiling: readonly ApiTokenScope[], wanted: readonly ApiTokenScope[]) =>
   wanted.every((s) => ceiling.includes(s));
 
+const sameSet = (a: readonly ApiTokenScope[], b: readonly ApiTokenScope[]) => covers(a, b) && covers(b, a);
+
 /**
- * Records an approval. The same or a narrower ceiling on the same resource
- * keeps the grant and only updates its label; anything else revokes the old
- * grant (and every token under it) and creates a new one with a new id.
+ * Records an approval. Exactly the same scopes on the same resource keep the
+ * grant and only update its label; anything else revokes the old grant (and
+ * every token under it) and creates a new one with a new id.
  */
 export async function createGrant(input: {
   userId: string;
@@ -94,11 +96,10 @@ export async function createGrant(input: {
   scopes: readonly ApiTokenScope[];
   resourcePath: ResourcePath;
 }): Promise<GrantRow> {
-  // An empty stored list reads as a pre-grant consent (normalizeStoredScopes).
   if (input.scopes.length === 0) throw new Error('a grant needs at least one scope');
   const label = sanitizeLabel(input.label);
   const existing = await findGrant(input.userId, input.clientId);
-  if (existing && existing.resourcePath === input.resourcePath && covers(existing.scopes, input.scopes)) {
+  if (existing && existing.resourcePath === input.resourcePath && sameSet(existing.scopes, input.scopes)) {
     await db.execute(sql`UPDATE oauth_consents SET label = ${label}, updated_at = now() WHERE id = ${existing.id}`);
     return { ...existing, label };
   }
@@ -122,15 +123,6 @@ export async function findCoveringGrant(
   return g && g.resourcePath === resourcePath && covers(g.scopes, scopes) ? g : null;
 }
 
-/**
- * The grant for a code or refresh token with no grant_id (written by an old
- * replica during a deploy). Null when the user never consented to the client:
- * the caller answers invalid_grant, never mints a grant.
- */
-export async function grantForLegacy(userId: string, clientId: string): Promise<GrantRow | null> {
-  return findGrant(userId, clientId);
-}
-
 export async function listGrants(userId: string): Promise<GrantRow[]> {
   const rows = (await db.execute(sql`${SELECT_GRANT} WHERE g.user_id = ${userId} ORDER BY g.created_at DESC`)) as unknown as DbGrantRow[];
   return rows.map(toGrant);
@@ -146,25 +138,20 @@ export async function renameGrant(userId: string, id: string, label: string): Pr
 }
 
 /**
- * Deletes the grant, which cascades to its codes, tokens and device rows, and
- * also removes the pre-grant tokens of the same user and client. `userId` null
- * = no owner check (internal callers). Then closes its open connections.
+ * Deletes the grant inside `tx`, which cascades to its codes and tokens.
+ * `userId` null = no owner check (internal callers). The caller
+ * rechecks open connections after commit.
  */
-/** Deletes the grant and its pre-grant tokens inside `tx`; the caller notifies replicas after commit. */
 export async function deleteGrant(tx: Pick<typeof db, 'execute'>, userId: string | null, id: string): Promise<boolean> {
   const rows = (await tx.execute(sql`
     DELETE FROM oauth_consents
     WHERE id = ${id} AND (${userId}::text IS NULL OR user_id = ${userId})
-    RETURNING user_id AS "userId", client_id AS "clientId"
-  `)) as unknown as { userId: string; clientId: string }[];
-  const row = rows[0];
-  if (!row) return false;
-  for (const table of [sql`oauth_access_tokens`, sql`oauth_refresh_tokens`, sql`oauth_authorization_codes`]) {
-    await tx.execute(sql`DELETE FROM ${table} WHERE grant_id IS NULL AND user_id = ${row.userId} AND client_id = ${row.clientId}`);
-  }
-  return true;
+    RETURNING id
+  `)) as unknown as unknown[];
+  return rows.length > 0;
 }
 
+/** Revokes the grant and closes its open connections. */
 export async function revokeGrant(userId: string | null, id: string): Promise<boolean> {
   const deleted = await db.transaction((tx) => deleteGrant(tx, userId, id));
   if (deleted) await recheckAccess({ grantId: id });
@@ -181,5 +168,29 @@ export function touchGrant(id: string): void {
     .catch(() => undefined);
 }
 
-/** read + write + share: what a pre-grant OAuth token holds (D15). */
-export const LEGACY_GRANT_SCOPES: readonly ApiTokenScope[] = expandBundles(DEFAULT_CONSENT);
+/**
+ * Narrows the person's grant to `scopes`, in place, under the grant lock that
+ * rotation takes. 'not_found' when it isn't theirs; 'wider' when `scopes` is
+ * empty or holds anything the grant lacks (widening goes through consent).
+ * Open connections recheck after commit, so they lose the removed scopes.
+ */
+export async function narrowGrant(
+  userId: string,
+  id: string,
+  scopes: readonly ApiTokenScope[],
+): Promise<'ok' | 'not_found' | 'wider'> {
+  const outcome = await db.transaction(async (tx) => {
+    const locked = (await tx.execute(sql`
+      SELECT id FROM oauth_consents WHERE id = ${id} AND user_id = ${userId} FOR UPDATE
+    `)) as unknown as unknown[];
+    if (locked.length === 0) return 'not_found' as const;
+    const grant = (await getGrant(id, tx))!;
+    if (scopes.length === 0 || !covers(grant.scopes, scopes)) return 'wider' as const;
+    await tx.execute(sql`
+      UPDATE oauth_consents SET scopes = ${JSON.stringify(scopes)}::jsonb, updated_at = now() WHERE id = ${id}
+    `);
+    return 'ok' as const;
+  });
+  if (outcome === 'ok') await recheckAccess({ grantId: id });
+  return outcome;
+}

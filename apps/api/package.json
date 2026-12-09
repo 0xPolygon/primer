@@ -15,6 +15,7 @@
     "db:migrate:test": "tsx src/db/migrate.ts test",
     "db:purge": "tsx src/jobs/purge-cli.ts",
     "provision": "tsx src/jobs/provision-cli.ts",
+    "test:image": "vitest run --config vitest.image.config.ts",
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:live": "vitest run --config vitest.live.config.ts"
   },

@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
-import { bundleOf, expandBundles, DEFAULT_CONSENT, isApiTokenScope, LEGACY_FULL_ACCESS } from '@polygonlabs/primer-api-types';
+import { bundleOf, canonicalScopes, isApiTokenScope } from '@polygonlabs/primer-api-types';
 import type { AppVariables } from '../app.ts';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -79,9 +79,12 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'POST', path: '/api/documents/:docId/external-share/freeze', scope: 'documents:share_external' },
   { method: 'GET', path: '/api/documents/:docId/external-share/views', scope: 'documents:share_external' },
 
-  // A bearer sees and revokes only its own credential (the handlers check).
-  { method: 'GET', path: '/api/authorizations', scope: null },
-  { method: 'DELETE', path: '/api/authorizations/:kind/:id', scope: null },
+  { method: 'POST', path: '/api/folders', scope: 'folders:write' },
+  { method: 'PATCH', path: '/api/folders/:folderId', scope: 'folders:write' },
+  { method: 'DELETE', path: '/api/folders/:folderId', scope: 'folders:write' },
+  { method: 'PUT', path: '/api/documents/:docId/folder', scope: 'folders:write' },
+
+  // Logout: a bearer may revoke only its own key (the handler checks).
   { method: 'DELETE', path: '/api/tokens/:id', scope: null },
 ];
 
@@ -92,20 +95,14 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
  * "forgotten".
  */
 export const SESSION_ONLY: readonly { method: Method; path: string; reason: string }[] = [
-  { method: 'POST', path: '/api/folders', reason: 'per-user library organisation' },
-  { method: 'PATCH', path: '/api/folders/:folderId', reason: 'per-user library organisation' },
-  { method: 'DELETE', path: '/api/folders/:folderId', reason: 'per-user library organisation' },
-  { method: 'PUT', path: '/api/documents/:docId/folder', reason: 'per-user library organisation' },
   { method: 'GET', path: '/api/tokens', reason: 'credential management' },
   { method: 'POST', path: '/api/tokens', reason: 'credential management' },
+  { method: 'GET', path: '/api/authorizations', reason: 'credential management' },
   { method: 'PATCH', path: '/api/authorizations/:kind/:id', reason: 'credential management' },
+  { method: 'DELETE', path: '/api/authorizations/:kind/:id', reason: 'credential management' },
   { method: 'GET', path: '/api/service-tokens', reason: 'credential management' },
   { method: 'POST', path: '/api/service-tokens', reason: 'credential management' },
   { method: 'DELETE', path: '/api/service-tokens/:id', reason: 'credential management' },
-  { method: 'GET', path: '/oauth/device', reason: 'device approval' },
-  { method: 'GET', path: '/api/device/pending', reason: 'device approval' },
-  { method: 'POST', path: '/api/device/approve', reason: 'device approval' },
-  { method: 'POST', path: '/api/device/deny', reason: 'device approval' },
   { method: 'GET', path: '/api/admin/stats', reason: 'admin' },
   { method: 'POST', path: '/auth/logout', reason: 'browser session' },
   { method: 'POST', path: '/hub/api/rollback/v1/:org/:docId', reason: 'browser version restore (session-only)' },
@@ -132,35 +129,12 @@ export function findScopedRoute(method: string, path: string): ScopedRoute | und
 }
 
 /**
- * The fine scopes a stored credential holds. Migration 0015 converts every
- * row, but replicas still on the old code keep writing legacy values during a
- * deploy, so reads convert them the same way: a NULL key is a pre-cutover
- * unscoped key (LEGACY_FULL_ACCESS); an OAuth row holding no fine scope (e.g.
- * `["primer"]`) is a pre-grant consent (read + write + share). Unknown names
- * are dropped (fail closed).
+ * The fine scopes a stored credential holds, in canonical order. Unknown
+ * names are dropped; an empty result means the credential is refused (the
+ * resolvers return null), never read as access.
  */
-export function normalizeStoredScopes(raw: unknown, kind: 'api_key' | 'oauth'): ApiTokenScope[] {
-  if (kind === 'api_key' && (raw === null || raw === undefined)) return [...LEGACY_FULL_ACCESS];
-  const list = Array.isArray(raw) ? raw : [];
-  const fine = list.filter(isApiTokenScope);
-  if (kind === 'oauth' && fine.length === 0) return expandBundles(DEFAULT_CONSENT);
-  return fine;
-}
-
-/**
- * Validates `scopes` from an untrusted request body. `undefined` (absent)
- * means an unrestricted token; otherwise it must be a non-empty array of
- * known scopes. Returns the deduplicated list in canonical order, or null
- * when invalid.
- */
-export function parseRequestedScopes(
-  raw: unknown,
-): { ok: true; scopes: ApiTokenScope[] | null } | { ok: false } {
-  if (raw === undefined) return { ok: true, scopes: null };
-  if (!Array.isArray(raw) || raw.length === 0) return { ok: false };
-  if (!raw.every(isApiTokenScope)) return { ok: false };
-  const set = new Set(raw);
-  return { ok: true, scopes: [...set].sort() as ApiTokenScope[] };
+export function parseStoredScopes(raw: unknown): ApiTokenScope[] {
+  return Array.isArray(raw) ? canonicalScopes(raw.filter(isApiTokenScope)) : [];
 }
 
 /** The request's bearer scopes, or null for a browser session (or mock auth). */

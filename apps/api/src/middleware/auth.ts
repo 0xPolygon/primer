@@ -8,15 +8,11 @@ export const PUBLIC_PATHS = new Set([
   '/api/ready',
   '/auth/login',
   '/auth/callback',
-  '/api/device/authorize',
-  '/api/device/token',
   '/oauth/register',
   '/oauth/authorize',
   '/oauth/consent',
   '/oauth/token',
   '/oauth/revoke',
-  '/oauth/device_authorization',
-  '/oauth/device/consent',
 ]);
 
 function isApiPath(path: string): boolean {
@@ -95,7 +91,11 @@ export function authMiddleware(
       if (user.via) c.set('user', { ...user, via: user.via });
       else if (c.get('authMethod') === 'bearer') throw new Error('bearer resolver returned no provenance');
       else c.set('user', { ...user, via: sessionProvenance(user.id) });
-      return next();
+      await next();
+      // After the handler, so it reaches every response, however it was built.
+      const cookie = c.get('setCookie');
+      if (cookie) c.header('set-cookie', cookie, { append: true });
+      return;
     }
 
     if (isApiPath(path) || path.startsWith('/auth/') || path === '/mcp') {
@@ -114,9 +114,6 @@ export function authMiddleware(
       }
       return c.json({ error: 'unauthenticated' }, 401);
     }
-    // The path, plus a device link's user_code so it survives sign-in.
-    const code = c.req.query('user_code');
-    const returnTo = encodeURIComponent(code ? `${path}?user_code=${encodeURIComponent(code)}` : path);
-    return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
+    return c.redirect(`/auth/login?return_to=${encodeURIComponent(path)}`, 302);
   };
 }

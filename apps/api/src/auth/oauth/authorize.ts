@@ -5,7 +5,7 @@ import { expandBundles } from '@polygonlabs/primer-api-types';
 import { db } from '../../db/client.ts';
 import { oauthAuthorizationCodes } from '../../db/schema.ts';
 import { generateAuthCode } from './tokens.ts';
-import { getClient } from './clients.ts';
+import { getClient, redirectMatches, verifiedName } from './clients.ts';
 import { createGrant, findCoveringGrant, type ResourcePath } from './grants.ts';
 import { resourcePath } from './resource.ts';
 import {
@@ -78,20 +78,21 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
 
     const client = clientId ? await getClient(clientId) : null;
     if (!client) return errorPage(c, 'invalid_client', 'Unknown client_id');
-    if (!client.redirectUris.includes(redirectUri))
+    if (!redirectMatches(client.redirectUris, redirectUri))
       return errorPage(c, 'invalid_redirect_uri', 'redirect_uri not registered');
 
-    if (q.get('response_type') !== 'code')
-      return errorRedirect(c, redirectUri, 'invalid_request', 'response_type must be "code"', state);
+    // Anyone can register a callback, so a malformed request stays here
+    // rather than sending the browser to it.
+    if (q.get('response_type') !== 'code') return errorPage(c, 'invalid_request', 'response_type must be "code"');
     if (q.get('code_challenge_method') !== 'S256')
-      return errorRedirect(c, redirectUri, 'invalid_request', 'code_challenge_method must be S256', state);
-    if (!codeChallenge) return errorRedirect(c, redirectUri, 'invalid_request', 'code_challenge is required', state);
-    if (!state) return errorRedirect(c, redirectUri, 'invalid_request', 'state is required', state);
+      return errorPage(c, 'invalid_request', 'code_challenge_method must be S256');
+    if (!codeChallenge) return errorPage(c, 'invalid_request', 'code_challenge is required');
+    if (!state) return errorPage(c, 'invalid_request', 'state is required');
 
     const path = resourcePath(opts.issuer, q.get('resource'));
-    if (!path) return errorRedirect(c, redirectUri, 'invalid_target', 'resource is not this Primer', state);
+    if (!path) return errorPage(c, 'invalid_target', 'resource is not this Primer');
     const requested = requestedBundles(q.get('scope'));
-    if (!requested) return errorRedirect(c, redirectUri, 'invalid_scope', 'unknown scope', state);
+    if (!requested) return errorPage(c, 'invalid_scope', 'unknown scope');
 
     const session = await consentSession(c, opts.sessionCookieName);
     if (!session) {
@@ -99,14 +100,20 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
     }
 
-    const scopes = expandBundles(requested);
-    const existing = await findCoveringGrant(session.user.id, clientId, path, scopes);
+    // Only a verified client's grant that already covers the request skips
+    // the page, and the token gets what the person approved, not only what
+    // this client asked for. Every other request asks again; approving a
+    // different set replaces the grant.
+    const verified = verifiedName(client, redirectUri);
+    const existing = verified
+      ? await findCoveringGrant(session.user.id, clientId, path, expandBundles(requested))
+      : null;
     if (existing) {
       return mintCodeAndRedirect(c, {
         userId: session.user.id,
         clientId,
         grantId: existing.id,
-        scopes,
+        scopes: existing.scopes,
         resourcePath: path,
         redirectUri,
         codeChallenge,
@@ -118,19 +125,17 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       sid: session.sid,
       userId: session.user.id,
       clientId,
-      requested,
       resourcePath: path,
       redirectUri,
       codeChallenge,
       state,
     });
     return renderConsent(c, {
-      action: '/oauth/consent',
-      clientName: client.clientName,
-      requested,
+      clientName: verified ?? client.clientName,
+      verified: verified !== null,
+      redirectUri,
       account: session.user,
       csrf,
-      unverifiedLabel: false,
     });
   });
 
@@ -141,7 +146,7 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     const session = await consentSession(c, opts.sessionCookieName);
     if (!session) return errorPage(c, 'not_authenticated', 'sign in to Primer in this browser first');
 
-    const req = await consumeConsentRequest(form.get('csrf') ?? '', session.sid, 'code');
+    const req = await consumeConsentRequest(form.get('csrf') ?? '', session.sid);
     if (!req || !req.redirectUri || !req.codeChallenge) {
       return errorPage(c, 'invalid_request', 'this approval form has expired or was already used; start again from the app');
     }
@@ -153,7 +158,7 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return errorRedirect(c, req.redirectUri, 'access_denied', 'user denied consent', state);
     }
     const bundles = approvedBundles(form, req.requested);
-    if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that the app did not request');
+    if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that this page did not offer');
     if (bundles.length === 0) return errorRedirect(c, req.redirectUri, 'access_denied', 'no access approved', state);
 
     const scopes = expandBundles(bundles);
@@ -161,7 +166,7 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     const grant = await createGrant({
       userId: session.user.id,
       clientId: req.clientId,
-      label: approvedLabel(form, client.clientName),
+      label: approvedLabel(form, verifiedName(client, req.redirectUri) ?? client.clientName),
       scopes,
       resourcePath: path,
     });

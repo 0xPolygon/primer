@@ -160,23 +160,7 @@ export async function resolveToken(opts: {
   return entry?.token;
 }
 
-// ───────────────────── Registered client + refresh lock ─────────────────────
-
-/** The DCR client id is cached beside the token file so login registers once. */
-function clientsPath(options?: { path?: string }): string {
-  return `${options?.path ?? defaultStorePath()}.clients`;
-}
-
-export async function loadClientId(baseUrl: string, options?: { path?: string }): Promise<string | undefined> {
-  const file = (await readStoreFile(clientsPath(options))) as unknown as Record<string, string>;
-  return file[normalizeBaseUrl(baseUrl)];
-}
-
-export async function saveClientId(baseUrl: string, clientId: string, options?: { path?: string }): Promise<void> {
-  const file = (await readStoreFile(clientsPath(options))) as unknown as Record<string, string>;
-  file[normalizeBaseUrl(baseUrl)] = clientId;
-  await writeStoreFile(clientsPath(options), file);
-}
+// ───────────────────────────── Refresh lock ─────────────────────────────
 
 const LOCK_STALE_MS = 10_000;
 const LOCK_RETRY_MS = 50;

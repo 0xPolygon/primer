@@ -8,8 +8,9 @@
 // `baseVersionNumber` check run inside the transaction, after locking the
 // document row, so two publishes on the same base can't both win.
 //
-// The version row, the carried threads and `primer.version.published` commit
-// together. Carried placements emit no event of their own: they are part of
+// The version row, the carried threads, the write record
+// (`primer.document-created` or `primer.version-added`) and
+// `primer.version.published` commit together. Carried placements emit no event of their own: they are part of
 // the version, and a reader that sees version.published lists the new
 // version's threads.
 import { eq, sql } from 'drizzle-orm';
@@ -22,7 +23,7 @@ import type { Storage } from '../storage/types.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownBody, markdownToHtml, textToHtml } from '../upload/markdown.ts';
 import { MAX_BYTES } from '../upload/validate.ts';
-import { transactionWithEvents } from './events.ts';
+import { transactionWithRecord } from './events.ts';
 import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissions.ts';
 import { carryOpenThreads, loadCarryOrigins } from './threadCarry.ts';
 import { parseDocumentMode } from './documentMode.ts';
@@ -176,7 +177,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
 
   let versionNumber: number;
   try {
-    versionNumber = await transactionWithEvents(async (tx, emit) => {
+    versionNumber = await transactionWithRecord(actor, async (tx, record) => {
       let next = 1;
       if (existingId === undefined) {
         await tx.insert(documents).values({
@@ -186,7 +187,6 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
           uploaderId: actor.id,
           mode,
           visibility: input.visibility ?? 'private',
-          createdVia: actor.via,
         });
       } else {
         // NO KEY UPDATE still serialises version allocation but does not conflict with the KEY SHARE
@@ -208,15 +208,18 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
         versionNote,
         originalKey,
         sourceFormat: input.format,
-        createdVia: actor.via,
       });
       if (existingId !== undefined && !input.liveExport) {
         await carryOpenThreads(tx, storage, { documentId, versionId, html: rendered.html, origins });
       }
-      emit({
+      if (existingId === undefined) {
+        record({ documentId, versionId, type: 'document-created', payload: { title: title!, visibility: input.visibility ?? 'private' } });
+      } else {
+        record({ documentId, versionId, type: 'version-added', payload: { versionNumber: next } });
+      }
+      record({
         documentId,
         versionId,
-        actor,
         type: 'version.published',
         payload: { document_id: documentId, version_id: versionId, number: next, author_id: actor.id },
       });

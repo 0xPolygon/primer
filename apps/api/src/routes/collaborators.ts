@@ -22,6 +22,7 @@ import {
   type CollaboratorRole,
   type Visibility,
 } from '../lib/permissions.ts';
+import { recordPerson, transactionWithRecord } from '../lib/events.ts';
 
 type EffectiveRole = Awaited<ReturnType<typeof loadEffectiveRole>>;
 
@@ -155,10 +156,10 @@ export async function addCollaborator(
   const { doc } = gate;
   const { role } = input;
 
-  let target: { id: string; displayName: string } | undefined;
+  let target: { id: string; email: string; displayName: string } | undefined;
   if (input.userId !== undefined) {
     [target] = await db
-      .select({ id: users.id, displayName: users.displayName })
+      .select({ id: users.id, email: users.email, displayName: users.displayName })
       .from(users)
       .where(eq(users.id, input.userId));
   } else if (input.email !== undefined) {
@@ -187,14 +188,17 @@ export async function addCollaborator(
 
   const createdAt = new Date();
   try {
-    await db.insert(documentCollaborators).values({
-      id: uuidv7(),
-      documentId: docId,
-      userId: target.id,
-      role,
-      grantedBy: actor.id,
-      grantedVia: actor.via,
-      createdAt,
+    const person = target;
+    await transactionWithRecord(actor, async (tx, record) => {
+      await tx.insert(documentCollaborators).values({
+        id: uuidv7(),
+        documentId: docId,
+        userId: person.id,
+        role,
+        grantedBy: actor.id,
+        createdAt,
+      });
+      record({ documentId: docId, type: 'collaborator-added', payload: { person: recordPerson(person), role } });
     });
   } catch (err) {
     const pgErr = err as { code?: string; cause?: { code?: string } };
@@ -285,16 +289,29 @@ export function registerCollaboratorRoutes(
       );
     }
 
-    const [existing] = await db
-      .select({ userId: documentCollaborators.userId })
-      .from(documentCollaborators)
-      .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
-    if (!existing) return c.json({ error: 'not_found' }, 404);
-
-    await db
-      .update(documentCollaborators)
-      .set({ role })
-      .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+    const found = await transactionWithRecord(user, async (tx, record) => {
+      // The role before, read under the row lock, so the record says what changed.
+      const [existing] = await tx
+        .select({ role: documentCollaborators.role, email: users.email, displayName: users.displayName })
+        .from(documentCollaborators)
+        .innerJoin(users, eq(users.id, documentCollaborators.userId))
+        .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)))
+        .for('update', { of: documentCollaborators });
+      if (!existing) return false;
+      await tx
+        .update(documentCollaborators)
+        .set({ role })
+        .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+      if (existing.role !== role) {
+        record({
+          documentId: docId,
+          type: 'collaborator-role-changed',
+          payload: { person: recordPerson({ id: targetUserId, ...existing }), from: existing.role as CollaboratorRole, to: role },
+        });
+      }
+      return true;
+    });
+    if (!found) return c.json({ error: 'not_found' }, 404);
     await recheckAccess({ documentId: docId });
 
     const [row] = await db
@@ -326,9 +343,23 @@ export function registerCollaboratorRoutes(
     const gate = await loadDocForManage(docId, user);
     if (!gate.ok) return c.json(failBody(gate), gate.status);
 
-    await db
-      .delete(documentCollaborators)
-      .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+    await transactionWithRecord(user, async (tx, record) => {
+      const removed = await tx
+        .delete(documentCollaborators)
+        .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)))
+        .returning({ role: documentCollaborators.role });
+      if (removed.length > 0) {
+        const [person] = await tx
+          .select({ id: users.id, email: users.email, displayName: users.displayName })
+          .from(users)
+          .where(eq(users.id, targetUserId));
+        record({
+          documentId: docId,
+          type: 'collaborator-removed',
+          payload: { person: recordPerson(person), role: removed[0].role as CollaboratorRole },
+        });
+      }
+    });
     await recheckAccess({ documentId: docId });
     return new Response(null, { status: 204 });
   });

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import type { AuthUser } from '../app.ts';
 import { logger } from '../logger.ts';
-import { actorLabel, isOwnAct } from '../lib/provenance.ts';
+import { toProvenanceDTO } from '../lib/provenance.ts';
 import { liveDocAccess, type LiveFailure } from './access.ts';
 import { docToPm } from './editor.ts';
 import type { HubAttribution } from './hub-client.ts';
@@ -19,20 +19,12 @@ export type Outcome<T> = { ok: true; value: T } | Failure;
 type Caller = AuthUser;
 
 /**
- * The attribution a Primer-made edit carries, from the caller's provenance:
- * the person's own act is `human`, anything else (an agent's key or grant) is
- * `ai`. `auth` names the authorization (its id; `session` for a browser) and
- * `label` is how the author is shown. The server (never the caller) assigns
- * the run.
+ * The attribution a Primer-made edit carries: the principal and the caller's
+ * `via` (a session, or which authorization and the agent it named), facts
+ * only. The server (never the caller) assigns the run.
  */
 export function attributionFor(user: Caller, runId?: string): HubAttribution {
-  return {
-    source: isOwnAct(user.via) ? 'human' : 'ai',
-    actorId: user.id,
-    ...(runId ? { runId } : {}),
-    auth: user.via.authId ?? user.via.kind,
-    label: actorLabel(user.displayName, user.via),
-  };
+  return { actorId: user.id, ...(runId ? { runId } : {}), via: toProvenanceDTO(user.via) };
 }
 
 function failure(err: unknown): Failure {
@@ -114,7 +106,7 @@ export async function undoLiveRun(documentId: string, user: Caller, runId: strin
   if (!access.ok) return access;
   if (!/^[0-9a-f-]{36}$/i.test(runId)) return { ok: false, code: 'bad_request', message: 'runId is the id primer_apply_ops returned' };
   try {
-    await rollbackRun(documentId, runId);
+    await rollbackRun(documentId, runId, attributionFor(user));
   } catch (err) {
     return failure(err);
   }

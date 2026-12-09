@@ -944,7 +944,7 @@ async function visibilityOf(documentId: string): Promise<string> {
 describe('private by default, org on request', () => {
   it('creates private through an authorization unless it asks for org with the share scope', async () => {
     await withCredentialApp(async (app) => {
-      const sharing = bearer(await seedGrant('mock-user-1', 'AidenHQ', ['read', 'write', 'share']));
+      const sharing = bearer(await seedGrant('mock-user-1', 'Agent platform', ['read', 'write', 'share']));
       const noShare = bearer(await seedGrant('mock-user-1', 'padd', ['read', 'write']));
 
       const plain = await uploadWith(app, sharing);

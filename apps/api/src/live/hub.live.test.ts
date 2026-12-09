@@ -109,6 +109,9 @@ async function serverText(documentId: string): Promise<string> {
 /** Waits until y/hub holds what the client wrote (it applies socket updates asynchronously). */
 const reachesHub = (documentId: string, doc: Y.Doc) => waitFor(async () => (await serverText(documentId)) === text(doc));
 
+/** An agent's key, as the write record names it. */
+const AGENT_VIA = { kind: 'api_key', authId: 'key-1', label: 'Agent key', agent: null } as const;
+
 /** What an agent's MCP handler does: fetch, change, send only the delta. */
 async function agentEdit(documentId: string, runId: string, change: (doc: Y.Doc) => void): Promise<void> {
   const state = await getDocState(documentId);
@@ -116,7 +119,7 @@ async function agentEdit(documentId: string, runId: string, change: (doc: Y.Doc)
   Y.applyUpdate(doc, state);
   change(doc);
   const delta = Y.encodeStateAsUpdate(doc, Y.encodeStateVectorFromUpdate(state));
-  await patchDoc(documentId, delta, { source: 'ai', actorId: 'agent-1', runId });
+  await patchDoc(documentId, delta, { actorId: 'agent-1', runId, via: AGENT_VIA });
 }
 
 describe('live documents on y/hub', () => {
@@ -276,7 +279,7 @@ describe('live documents on y/hub', () => {
     p1.insert('base AG'.length, 'human');
     await reachesHub(documentId, human.doc);
 
-    await rollbackRun(documentId, 'run-A');
+    await rollbackRun(documentId, 'run-A', { actorId: 'agent-1', via: AGENT_VIA });
     const expected = '<paragraph>base human</paragraph><paragraph>other run</paragraph>';
     await waitFor(() => text(human.doc) === expected);
     expect(await serverText(documentId)).toBe(expected);
@@ -294,7 +297,7 @@ describe('live documents on y/hub', () => {
     await waitFor(() => text(typist.doc) === '<paragraph>agent block</paragraph>');
     (root(typist.doc).get(0) as Y.Node).insert('agent'.length, ' human');
     await reachesHub(blockDoc, typist.doc);
-    await rollbackRun(blockDoc, 'run-C');
+    await rollbackRun(blockDoc, 'run-C', { actorId: 'agent-1', via: AGENT_VIA });
     // Undo deletes the agent's block and the human text typed inside it goes
     // with it: run undo is not safe to ship (LIVE_RUN_UNDO stays off).
     await waitFor(() => text(typist.doc) === '');

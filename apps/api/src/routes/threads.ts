@@ -9,11 +9,11 @@ import { logger } from '../logger.ts';
 import type { CommentDTO, CreateThreadRequest, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
 import { threads, threadPlacements, versions, comments, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
-import { transactionWithEvents } from '../lib/events.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 import { validateAndCleanMentions } from '../notifications/mentions.ts';
 import type { Visibility } from '../lib/permissions.ts';
 import { loadEffectiveRole, canRead, canComment } from '../lib/permissions.ts';
-import { actorLabel, viaDTO } from '../lib/provenance.ts';
+import { viaDTO } from '../lib/provenance.ts';
 
 async function loadDocContextForVersion(
   versionId: string,
@@ -101,7 +101,7 @@ function commentToDTO(row: CommentRow): CommentDTO {
     id: row.id,
     threadId: row.threadId,
     authorId: row.authorId,
-    authorDisplayName: actorLabel(row.authorDisplayName, row.via),
+    authorDisplayName: row.authorDisplayName,
     body: isTombstoned ? '' : row.body,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
@@ -121,8 +121,7 @@ function threadToDTO(row: ThreadRow, threadComments: CommentRow[]): ThreadDTO {
     contextChanged: placed === null,
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
-    resolvedByDisplayName:
-      row.resolvedByDisplayName === null ? null : actorLabel(row.resolvedByDisplayName, row.resolvedVia),
+    resolvedByDisplayName: row.resolvedByDisplayName,
     resolvedVia: viaDTO(row.resolvedVia),
     createdAt: row.createdAt.toISOString(),
     comments: threadComments.map(commentToDTO),
@@ -218,15 +217,14 @@ export async function resolveThread(user: AuthUser, threadId: string): Promise<R
   if (!authz.ok) return authz;
   const { ctx } = authz;
 
-  await transactionWithEvents(async (tx, emit) => {
+  await transactionWithRecord(user, async (tx, record) => {
     await lockThreadForMutation(tx, threadId, ctx.docId);
     await tx
       .update(threads)
       .set({ resolvedAt: new Date(), resolvedBy: user.id, resolvedVia: user.via })
       .where(eq(threads.id, threadId));
-    emit({
+    record({
       documentId: ctx.docId,
-      actor: user,
       type: 'thread.resolved',
       payload: { document_id: ctx.docId, thread_id: threadId, by: user.id },
     });
@@ -423,7 +421,7 @@ export function registerThreadRoutes(
 
     // Lock the document row (a publish holds it exclusively) and recheck: a publish that
     // committed since the check above would leave this thread placed only on the old version.
-    const stale = await transactionWithEvents(async (tx, emit) => {
+    const stale = await transactionWithRecord(user, async (tx, record) => {
       await lockDocumentForThreads(tx, latestRow.doc_id);
       const [now] = (await tx.execute(sql`
         SELECT MAX(version_number)::int AS max_n FROM versions WHERE document_id = ${latestRow.doc_id}
@@ -444,11 +442,10 @@ export function registerThreadRoutes(
         mentions: cleanedMentions,
         via: user.via,
       });
-      emit({
+      record({
         documentId: latestRow.doc_id,
         versionId,
-        actor: user,
-        type: 'comment.created',
+                type: 'comment.created',
         payload: {
           document_id: latestRow.doc_id,
           version_id: versionId,
@@ -494,16 +491,16 @@ export function registerThreadRoutes(
     if (!authz.ok) return c.json({ error: authz.error, refusal: authz.refusal }, authz.status);
     const { ctx } = authz;
 
-    await transactionWithEvents(async (tx, emit) => {
+    await transactionWithRecord(user, async (tx, record) => {
       await lockThreadForMutation(tx, threadId, ctx.docId);
       await tx
         .update(threads)
         .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
         .where(eq(threads.id, threadId));
       await placeReopened(tx, threadId);
-      emit({
+      record({ documentId: ctx.docId, type: 'thread-reopened', payload: { threadId } });
+      record({
         documentId: ctx.docId,
-        actor: user,
         type: 'thread.updated',
         payload: { document_id: ctx.docId, thread_id: threadId, by: user.id },
       });

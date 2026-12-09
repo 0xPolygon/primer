@@ -97,7 +97,7 @@ export function createPrimerAuth({ primerUrl, secret, org, timeout = AUTH_TIMEOU
           if (!isInternal(internal)) throw apiError(401, 'invalid internal credential');
           return { userid: actor ?? INTERNAL_USERID, internal: true };
         }
-        // Attribution keys (source, actor, run) are Primer's to set: a client
+        // Attribution keys (actor, run, kind, auth, label, agent) are Primer's to set: a client
         // labelling its own edits could fake agent authorship or make a run
         // undo take human edits with it.
         if (customAttributions !== undefined) throw apiError(403, 'customAttributions are set by Primer only');
