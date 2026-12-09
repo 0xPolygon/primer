@@ -1,10 +1,12 @@
 -- Identity as authorizations. Re-runnable: every statement is guarded, and the
--- backfill touches only rows still in their pre-0015 shape. The scope list
--- below mirrors FULL_ACCESS in packages/api-types/src/scopes.ts (every
--- bundle's fine scopes); migrations.upgrade.test.ts pins it. Cutover: unscoped keys and
--- OAuth consents get all of it, scoped keys and service tokens keep their
--- scopes (plus documents:create_org where they could create documents, which
--- were org-visible before), and every OAuth code and token is tied to its grant.
+-- backfill touches only rows still in their pre-0015 shape. The scope lists
+-- below mirror FULL_ACCESS and the default bundle (read, write, share) in
+-- packages/api-types/src/scopes.ts; migrations.upgrade.test.ts pins them.
+-- Cutover: keys people created unscoped get every scope; keys from the old
+-- device login and OAuth consents get the default bundle; scoped keys and
+-- service tokens keep their scopes (plus documents:create_org where they could
+-- create documents, which were org-visible before); every OAuth code and token
+-- is tied to its grant.
 --
 -- Create-capable scoped keys and service tokens keep creating org-visible
 -- documents. Runs only on the first application (before the table below exists),
@@ -113,19 +115,23 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 --> statement-breakpoint
--- Unscoped keys (including keys from the old device login) get every scope.
+-- Keys from the old device login: unscoped, and the only keys master gave an
+-- expiry. They get the default bundle.
+UPDATE "api_tokens" SET "scopes" = ARRAY['documents:read','users:read','documents:write','comments:write','events:write','folders:write','collaborators:manage','documents:publish','documents:create_org']::text[] WHERE "scopes" IS NULL AND "expires_at" IS NOT NULL;
+--> statement-breakpoint
+-- Unscoped keys people created get every scope.
 UPDATE "api_tokens" SET "scopes" = ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:create_org','documents:share_external','documents:delete','folders:write']::text[] WHERE "scopes" IS NULL;
 --> statement-breakpoint
 -- Pre-grant consents (they hold no fine scope, e.g. ["primer"]) become grants
--- holding every scope.
+-- holding the default bundle.
 UPDATE "oauth_consents" g
-SET "scopes" = '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish","documents:create_org","documents:share_external","documents:delete","folders:write"]'::jsonb, "label" = cl."client_name", "resource_path" = '/mcp'
+SET "scopes" = '["documents:read","users:read","documents:write","comments:write","events:write","folders:write","collaborators:manage","documents:publish","documents:create_org"]'::jsonb, "label" = cl."client_name", "resource_path" = '/mcp'
 FROM "oauth_clients" cl
 WHERE cl."client_id" = g."client_id" AND NOT (g."scopes" ?| ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:create_org','documents:share_external','documents:delete','folders:write']);
 --> statement-breakpoint
 -- A live code or token whose person never had a consent row gets one.
 INSERT INTO "oauth_consents" ("id", "user_id", "client_id", "scopes", "label", "resource_path")
-SELECT gen_random_uuid(), r."user_id", r."client_id", '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish","documents:create_org","documents:share_external","documents:delete","folders:write"]'::jsonb, cl."client_name", '/mcp'
+SELECT gen_random_uuid(), r."user_id", r."client_id", '["documents:read","users:read","documents:write","comments:write","events:write","folders:write","collaborators:manage","documents:publish","documents:create_org"]'::jsonb, cl."client_name", '/mcp'
 FROM (
   SELECT "user_id", "client_id" FROM "oauth_refresh_tokens"
   WHERE "grant_id" IS NULL AND "revoked_at" IS NULL AND "rotated_at" IS NULL AND "expires_at" > now()

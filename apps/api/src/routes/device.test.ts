@@ -12,7 +12,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, deviceAuthorizations, users } from '../db/schema.ts';
 import { asUserJson, CSRF_HEADERS } from '../test/harness.ts';
 import { logger } from '../logger.ts';
-import { FULL_ACCESS } from '@polygonlabs/primer-api-types';
+import { DEFAULT_CONSENT, expandBundles } from '@polygonlabs/primer-api-types';
 
 const AUTH_BASE_URL = 'http://localhost:5173';
 
@@ -331,8 +331,8 @@ describe('approve + token mint path', () => {
       const tokenRows = await db.select().from(apiTokens).where(eq(apiTokens.id, tokenBody.tokenId));
       expect(tokenRows).toHaveLength(1);
       expect(tokenRows[0].userId).toBe(userId);
-      // No unscoped path is left: the key holds all five bundles.
-      expect(tokenRows[0].scopes).toEqual([...FULL_ACCESS]);
+      // No unscoped path is left: the key holds the default bundle.
+      expect(tokenRows[0].scopes).toEqual(expandBundles(DEFAULT_CONSENT));
 
       // The minted token authenticates a follow-up request.
       const meRes = await app.request('/api/me', {

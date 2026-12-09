@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { FULL_ACCESS, type UploadResponse } from '@polygonlabs/primer-api-types';
+import { DEFAULT_CONSENT, FULL_ACCESS, expandBundles, type UploadResponse } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
 import { comments, documents, threads, users, versions } from '../db/schema.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './credentials.ts';
@@ -15,14 +15,14 @@ import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './crede
  * share, folders and token management NOT_GRANTABLE; uploads ignored
  * `visibility` and created org documents; widening to org was refused to
  * scoped keys in the handler; a comment's author could edit it through any
- * credential. `now` holds the spec's three declared differences (and the
+ * credential. `now` holds the spec's four declared differences (and the
  * self-revocation that difference 1 keeps). This checks the table and those
  * differences on these operations; it does not prove nothing else changed.
  */
 
-type Cred = 'pat' | 'padd' | 'claudeTag' | 'oauth';
+type Cred = 'pat' | 'device' | 'padd' | 'claudeTag' | 'oauth';
 type Outcome = 'org' | 'private' | 'ok' | 'denied' | 'not_found';
-const CREDS: readonly Cred[] = ['pat', 'padd', 'claudeTag', 'oauth'];
+const CREDS: readonly Cred[] = ['pat', 'device', 'padd', 'claudeTag', 'oauth'];
 
 interface Ctx {
   app: App;
@@ -81,13 +81,13 @@ const ROWS: Row[] = [
   {
     op: 'read own document',
     run: async (ctx) => outcome('read', await req(ctx, 'GET', `/api/documents/${(await seedDoc(ctx.userId, 'private')).documentId}`)),
-    master: { pat: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
+    master: { pat: 'ok', device: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
   },
   {
     op: 'create without visibility',
     run: (ctx) => upload(ctx),
-    master: { pat: 'org', padd: 'org', claudeTag: 'org', oauth: 'org' },
-    now: { pat: 'private', padd: 'private', claudeTag: 'private', oauth: 'private' },
+    master: { pat: 'org', device: 'org', padd: 'org', claudeTag: 'org', oauth: 'org' },
+    now: { pat: 'private', device: 'private', padd: 'private', claudeTag: 'private', oauth: 'private' },
     declared: 'Difference 3 (D10): an authorization creates private documents unless it asks for org',
   },
   {
@@ -95,19 +95,19 @@ const ROWS: Row[] = [
     run: (ctx) => upload(ctx, 'org'),
     // Master ignored `visibility` and created org documents; 0015 gives every
     // create-capable scoped key documents:create_org so that stays true.
-    master: { pat: 'org', padd: 'org', claudeTag: 'org', oauth: 'org' },
+    master: { pat: 'org', device: 'org', padd: 'org', claudeTag: 'org', oauth: 'org' },
   },
   {
     op: 'narrow to private',
     run: async (ctx) =>
       outcome('narrow', await req(ctx, 'PATCH', `/api/documents/${(await seedDoc(ctx.userId, 'org')).documentId}`, { visibility: 'private' })),
-    master: { pat: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
+    master: { pat: 'ok', device: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
   },
   {
     op: 'widen to org',
     run: async (ctx) =>
       outcome('widen', await req(ctx, 'PATCH', `/api/documents/${(await seedDoc(ctx.userId, 'private')).documentId}`, { visibility: 'org' })),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
   },
   {
     op: 'add a collaborator by email',
@@ -120,44 +120,48 @@ const ROWS: Row[] = [
       const { id } = (await lookup.json()) as { id: string };
       return outcome('collaborator', await req(ctx, 'POST', `/api/documents/${documentId}/collaborators`, { userId: id, role: 'editor' }));
     },
-    master: { pat: 'ok', padd: 'ok', claudeTag: 'denied', oauth: 'ok' },
+    master: { pat: 'ok', device: 'ok', padd: 'ok', claudeTag: 'denied', oauth: 'ok' },
   },
   {
     op: "edit the principal's session comment",
     run: async (ctx) =>
       outcome('edit', await req(ctx, 'PATCH', `/api/comments/${(await seedDoc(ctx.userId, 'org')).commentId}`, { body: 'edited' })),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
-    now: { pat: 'denied', oauth: 'denied' },
+    master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    now: { pat: 'denied', device: 'denied', oauth: 'denied' },
     declared: 'Difference 2 (D8): an authorization edits only comments it wrote',
   },
   {
     op: 'delete',
     run: async (ctx) => outcome('delete', await req(ctx, 'DELETE', `/api/documents/${(await seedDoc(ctx.userId, 'org')).documentId}`)),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    now: { device: 'denied', oauth: 'denied' },
+    declared: 'Difference 4: connectors and old device-login keys hold the default bundle, without delete',
   },
   {
     op: 'external share',
     run: async (ctx) =>
       outcome('share', await req(ctx, 'POST', `/api/documents/${(await seedDoc(ctx.userId, 'org')).documentId}/external-share`, {})),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    now: { device: 'denied', oauth: 'denied' },
+    declared: 'Difference 4: connectors and old device-login keys hold the default bundle, without share_external',
   },
   {
     op: 'folders',
     run: async (ctx) => outcome('folders', await req(ctx, 'POST', '/api/folders', { name: 'Mine' })),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
   },
   {
     op: 'list tokens',
     run: async (ctx) => outcome('list', await req(ctx, 'GET', '/api/tokens')),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
-    now: { pat: 'denied', oauth: 'denied' },
+    master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    now: { pat: 'denied', device: 'denied', oauth: 'denied' },
     declared: 'Difference 1 (D2): managing keys and grants is session-only',
   },
   {
     // Last: it revokes the credential.
     op: 'DELETE /api/tokens/:self',
     run: async (ctx) => outcome('revoke', await req(ctx, 'DELETE', `/api/tokens/${ctx.keyId ?? uuidv7()}`)),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'not_found' },
+    master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'not_found' },
     now: { padd: 'ok', claudeTag: 'ok' },
     declared: 'Difference 1 (D2): self-revocation stays, now for every key; no other credential is reachable',
   },
@@ -169,6 +173,11 @@ async function seedCredential(cred: Cred, userId: string): Promise<{ token: stri
     case 'pat': {
       // An unscoped key (master stored NULL): 0015 gives it all five bundles.
       const key = await seedKey(userId, 'primer-mcp', FULL_ACCESS);
+      return { token: key.token, keyId: key.id };
+    }
+    case 'device': {
+      // A key from the old device login (unscoped, with an expiry): 0015 gives it the default bundle.
+      const key = await seedKey(userId, 'device login', expandBundles(DEFAULT_CONSENT));
       return { token: key.token, keyId: key.id };
     }
     case 'padd': {
@@ -187,8 +196,8 @@ async function seedCredential(cred: Cred, userId: string): Promise<{ token: stri
       return { token: key.token, keyId: key.id };
     }
     case 'oauth':
-      // A consent (scope 'primer'): 0015 makes it a grant with all five bundles.
-      return { token: await seedGrant(userId, 'Claude', ['read', 'write', 'share', 'share_external', 'delete']), keyId: null };
+      // A consent (scope 'primer'): 0015 makes it a grant with the default bundle.
+      return { token: await seedGrant(userId, 'Claude', [...DEFAULT_CONSENT]), keyId: null };
   }
 }
 
