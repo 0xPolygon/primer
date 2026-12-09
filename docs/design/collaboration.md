@@ -104,7 +104,7 @@ This is the proposed direction for Primer's collaboration surface, for the maint
 - Records are not tied to page versions. An append-only change log gives audit and undo.
 - Records written by viewers are fenced as untrusted when agents read them.
 - Caps per document (records, bytes).
-- Data-table blocks and charts bind to a collection or to a named warehouse query (supplied by an external integration, for example an agent fleet such as AidenHQ), and refresh live.
+- Data-table blocks and charts bind to a collection or to a named warehouse query (supplied by an external integration, for example an agent platform), and refresh live.
 
 ## Collaboration features (all ship)
 - Choice blocks, with a decision register (option chosen, rationale, evidence, open questions).

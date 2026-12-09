@@ -261,7 +261,7 @@ M10 is split into five PRs because the repo's `CLAUDE.md` sizes work as one sess
 5. **Threads on checkpoints.** Live threads belong to the live document. A checkpoint view shows `threads.json` from its bundle, read-only.
 6. **OAuth MCP clients are agents** (`agent_oauth_*`, via the person).
 7. **Localisation** covers BlockNote's editor and Primer's own chrome strings (M10d).
-8. **Warehouse queries** arrive as records collections `query:<name>`, written over MCP by an external integration (for example an agent fleet such as AidenHQ).
+8. **Warehouse queries** arrive as records collections `query:<name>`, written over MCP by an external integration (for example an agent platform).
 9. **Agent mode** defaults to `auto`: an agent edits documents it owns and suggests everywhere else.
 10. **No headless browser** (a deviation from survey decision 8). Widget previews use QuickJS plus resvg, with bounded work. Static pages, shares and email use the bundle's `static.html`. PDF is the browser's print.
 11. **Suggestion storage is decided once,** by the spike that is M5's first task.
