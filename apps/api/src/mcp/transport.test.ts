@@ -11,6 +11,8 @@ import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
 import { db } from '../db/client.ts';
 import { oauthAccessTokens, oauthClients, users } from '../db/schema.ts';
 import { createClient } from '../auth/oauth/clients.ts';
+import { createGrant } from '../auth/oauth/grants.ts';
+import { FULL_ACCESS } from '@polygonlabs/primer-api-types';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
@@ -36,13 +38,15 @@ async function seedAccessToken(): Promise<{ token: string; userId: string }> {
     redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
     grantTypes: ['authorization_code'],
   });
+  const grant = await createGrant({ userId, clientId: client.clientId, label: 'test', scopes: FULL_ACCESS, resourcePath: '/mcp' });
   const { token, tokenHash } = generateAccessToken();
   await db.insert(oauthAccessTokens).values({
     id: uuidv7(),
     tokenHash,
     userId,
     clientId: client.clientId,
-    scopes: ['primer'],
+    scopes: [...FULL_ACCESS],
+    grantId: grant.id,
     expiresAt: new Date(Date.now() + 3600 * 1000),
   });
   return { token, userId };

@@ -5,7 +5,7 @@ import { db } from '../../db/client.ts';
 import { oauthAccessTokens, oauthRefreshTokens } from '../../db/schema.ts';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { describeScopes } from '@polygonlabs/primer-api-types';
-import { normalizeStoredScopes } from '../scopes.ts';
+import { parseStoredScopes } from '../scopes.ts';
 import { getClient } from './clients.ts';
 import { deleteGrant, getGrant, type GrantRow } from './grants.ts';
 import { recheckAccess } from '../revocation.ts';
@@ -23,26 +23,17 @@ export function err(c: Context, error: string, description: string, status: numb
 }
 
 /** Locks the grant a code, refresh token or device row belongs to, so
- *  rotation, reuse detection and revocation serialize on it. An old replica
- *  may have written the row without grant_id during a deploy. */
-export async function lockGrant(
-  tx: Tx,
-  row: { grantId: string | null; userId: string; clientId: string },
-): Promise<GrantRow | null> {
-  const ids = row.grantId
-    ? [{ id: row.grantId }]
-    : ((await tx.execute(sql`
-        SELECT id FROM oauth_consents WHERE user_id = ${row.userId} AND client_id = ${row.clientId}
-      `)) as unknown as { id: string }[]);
-  if (!ids[0]) return null;
-  const locked = (await tx.execute(sql`SELECT id FROM oauth_consents WHERE id = ${ids[0].id} FOR UPDATE`)) as unknown as unknown[];
+ *  rotation, reuse detection, narrowing and revocation serialize on it. */
+export async function lockGrant(tx: Tx, grantId: string): Promise<GrantRow | null> {
+  const locked = (await tx.execute(sql`SELECT id FROM oauth_consents WHERE id = ${grantId} FOR UPDATE`)) as unknown as unknown[];
   if (locked.length === 0) return null;
-  return getGrant(ids[0].id, tx);
+  return getGrant(grantId, tx);
 }
 
-/** What a token may do: what it was approved for, within the grant's ceiling. */
+/** What a token may do: what it was approved for, within the grant's
+ *  current scopes. A refresh never widens. */
 export function scopesWithin(grant: GrantRow, stored: unknown): ApiTokenScope[] {
-  const asked = normalizeStoredScopes(stored, 'oauth');
+  const asked = parseStoredScopes(stored);
   return grant.scopes.filter((s) => asked.includes(s));
 }
 
@@ -131,13 +122,12 @@ async function handleAuthCode(c: Context, body: URLSearchParams, issuer: string)
       AND expires_at > now()
       AND redirect_uri = ${redirectUri}
       AND client_id = ${clientId}
-    RETURNING user_id AS "userId", code_challenge AS "codeChallenge",
+    RETURNING code_challenge AS "codeChallenge",
               scopes AS "scopes", grant_id AS "grantId", resource_path AS "resourcePath"
   `)) as unknown as {
-    userId: string;
     codeChallenge: string;
     scopes: string[];
-    grantId: string | null;
+    grantId: string;
     resourcePath: string | null;
   }[];
 
@@ -148,9 +138,10 @@ async function handleAuthCode(c: Context, body: URLSearchParams, issuer: string)
   if (!sameAudience(issuer, body, row.resourcePath)) return err(c, 'invalid_target', 'resource differs from the authorization');
 
   const issued = await db.transaction(async (tx) => {
-    const grant = await lockGrant(tx, { grantId: row.grantId, userId: row.userId, clientId });
+    const grant = await lockGrant(tx, row.grantId);
     if (!grant) return null;
-    return issueTokens(tx, { grant, scopes: scopesWithin(grant, row.scopes) });
+    const scopes = scopesWithin(grant, row.scopes);
+    return scopes.length === 0 ? null : issueTokens(tx, { grant, scopes });
   });
   if (!issued) return err(c, 'invalid_grant', 'authorization was revoked');
   return c.json(issued);
@@ -165,7 +156,7 @@ interface RefreshRow {
   expiresAt: Date | string;
   rotatedAt: Date | null;
   revokedAt: Date | null;
-  grantId: string | null;
+  grantId: string;
 }
 
 const refreshByHash = (tx: Tx, tokenHash: string, lock: boolean) =>
@@ -189,7 +180,7 @@ async function handleRefresh(c: Context, body: URLSearchParams, issuer: string) 
     if (!first) return { error: 'invalid_grant', description: 'unknown refresh_token' };
     // Lock the grant first, then re-read the token: every rotation, reuse
     // check and revocation of this grant runs one at a time.
-    const grant = await lockGrant(tx, first);
+    const grant = await lockGrant(tx, first.grantId);
     if (!grant) return { error: 'invalid_grant', description: 'authorization was revoked' };
     const row = (await refreshByHash(tx, tokenHash, true))[0];
     if (!row) return { error: 'invalid_grant', description: 'authorization was revoked' };
@@ -210,8 +201,10 @@ async function handleRefresh(c: Context, body: URLSearchParams, issuer: string) 
       return { error: 'invalid_target', description: 'resource differs from the authorization' };
     }
 
+    const scopes = scopesWithin(grant, row.scopes);
+    if (scopes.length === 0) return { error: 'invalid_grant', description: 'authorization holds no scope' };
     await tx.execute(sql`UPDATE oauth_refresh_tokens SET rotated_at = now() WHERE id = ${row.id}`);
-    return { ok: await issueTokens(tx, { grant, scopes: scopesWithin(grant, row.scopes), familyId: row.familyId }) };
+    return { ok: await issueTokens(tx, { grant, scopes, familyId: row.familyId }) };
   });
 
   if ('ok' in outcome) return c.json(outcome.ok);

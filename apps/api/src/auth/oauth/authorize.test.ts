@@ -13,6 +13,7 @@ import {
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
 import { createClient } from './clients.ts';
 import { csrfMiddleware } from '../csrf.ts';
+import { expandBundles } from '@polygonlabs/primer-api-types';
 
 const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 
@@ -86,6 +87,14 @@ describe('GET /oauth/authorize', () => {
     expect(html).toContain('Claude');
     expect(html).toContain('Allow');
     expect(html).toContain('Deny');
+    // Every scope is offered whatever was requested (here the default
+    // 'primer'): read, write and share ticked; share_external and delete not.
+    const box = (scope: string) => new RegExp(`<input type="checkbox" name="scope" value="${scope}"( checked)?>`).exec(html)?.[1];
+    expect(['read', 'write', 'share'].map(box)).toEqual([' checked', ' checked', ' checked']);
+    expect(html).toMatch(/name="scope" value="share_external">/);
+    expect(html).toMatch(/name="scope" value="delete">/);
+    expect(html).toContain('name="full_access"');
+    expect(html).toContain('name="label"');
     // Session id must not be leaked into the rendered HTML.
     expect(html).not.toContain(sid);
   });
@@ -101,7 +110,7 @@ describe('GET /oauth/authorize', () => {
       id: uuidv7(),
       userId,
       clientId: client.clientId,
-      scopes: ['primer'],
+      scopes: expandBundles(['read', 'write', 'share']),
     });
     const res = await makeApp().request(authorizeUrl(client.clientId), {
       headers: { cookie: `primer_sid=${sid}` },
@@ -222,12 +231,33 @@ describe('POST /oauth/consent', () => {
     expect((await submit(sid, [['csrf', csrf], ...allow])).status).toBe(302);
     expect((await submit(sid, [['csrf', csrf], ...allow])).status).toBe(400);
 
-    // A scope the client never requested is refused, and no grant widens.
-    const narrow = await openConsent(client.clientId, sid, { scope: 'read write' });
-    const added = await submit(sid, [['csrf', narrow], ['decision', 'allow'], ['scope', 'read'], ['scope', 'delete']]);
+    // A scope the page never offered is refused, and the grant is unchanged.
+    const bogus = await openConsent(client.clientId, sid, { scope: 'read write' });
+    const added = await submit(sid, [['csrf', bogus], ['decision', 'allow'], ['scope', 'read'], ['scope', 'decide']]);
     expect(added.status).toBe(400);
     const grants = (await db.execute(sql`SELECT scopes FROM oauth_consents`)) as unknown as { scopes: string[] }[];
     expect(grants.map((g) => g.scopes)).toEqual([['documents:read', 'users:read']]);
+  });
+
+  it('approving a different set replaces the grant; the same set keeps it', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await claudeClient();
+    const grantIds = async () =>
+      ((await db.execute(sql`SELECT id, scopes FROM oauth_consents`)) as unknown as { id: string; scopes: string[] }[]);
+    const approve = async (scopes: string[]) => {
+      const csrf = await openConsent(client.clientId, sid, { scope: 'read write share share_external' });
+      const res = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ...scopes.map((b): [string, string] => ['scope', b])]);
+      expect(res.status).toBe(302);
+      return grantIds();
+    };
+    const [first] = await approve(['read', 'write']);
+    const [same] = await approve(['read', 'write']);
+    expect(same.id).toBe(first.id);
+    // Narrower is a different set too: a new grant replaces the old one.
+    const after = await approve(['read']);
+    expect(after).toHaveLength(1);
+    expect(after[0].id).not.toBe(first.id);
+    expect(after[0].scopes).toEqual(['documents:read', 'users:read']);
   });
 
   it('an existing grant skips the prompt only within its ceiling', async () => {
@@ -249,5 +279,21 @@ describe('POST /oauth/consent', () => {
       { headers: { cookie: `primer_sid=${sid}` } },
     );
     expect(otherAudience.status).toBe(200);
+  });
+
+  it('a skipped prompt issues what the grant holds, not only what was asked', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await claudeClient();
+    const csrf = await openConsent(client.clientId, sid, { scope: 'primer' });
+    const ticked = ['read', 'write', 'share', 'delete'].map((b): [string, string] => ['scope', b]);
+    expect((await submit(sid, [['csrf', csrf], ['decision', 'allow'], ...ticked])).status).toBe(302);
+    await db.execute(sql`DELETE FROM oauth_authorization_codes`);
+
+    const again = await makeApp().request(authorizeUrl(client.clientId, { scope: 'primer' }), {
+      headers: { cookie: `primer_sid=${sid}` },
+    });
+    expect(again.status).toBe(302);
+    const [code] = (await db.execute(sql`SELECT scopes FROM oauth_authorization_codes`)) as unknown as { scopes: string[] }[];
+    expect(code.scopes).toContain('documents:delete');
   });
 });

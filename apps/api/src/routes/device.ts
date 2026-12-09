@@ -6,7 +6,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, deviceAuthorizations } from '../db/schema.ts';
 import { generateDeviceCode, generateToken, generateUserCode, hashToken } from '../auth/tokens.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
-import { LEGACY_FULL_ACCESS } from '@polygonlabs/primer-api-types';
+import { FULL_ACCESS } from '@polygonlabs/primer-api-types';
 
 const AUTH_TTL_SECONDS = 600;
 const DEFAULT_INTERVAL_SECONDS = 5;
@@ -267,7 +267,7 @@ export function registerDeviceRoutes(
           name: row.clientLabel ?? 'device login',
           tokenHash: minted.tokenHash,
           tokenPrefix: minted.tokenPrefix,
-          scopes: [...LEGACY_FULL_ACCESS],
+          scopes: [...FULL_ACCESS],
           expiresAt: tokenExpiresAt,
         });
       });

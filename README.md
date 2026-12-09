@@ -116,13 +116,13 @@ key at <http://localhost:5173/settings/tokens> and send it as
 `Authorization: Bearer <token>`. Requests with a key don't need the
 `x-primer-csrf` header.
 
-A key holds the scope bundles you tick: `read`, `write`, `share` (collaborators
-and making documents visible to the organization), `share_external`, `delete`
-and `decide` (its writes count as your own word). The "Full access" switch
-ticks all of them. New keys expire after 90 days unless you pick another
-expiry. OAuth clients (the remote MCP connector, the CLI's device login) ask for
-the same bundles on a consent page and show up in the same list, where you can
-rename or revoke them. Documents created through an authorization are private
+A key holds the scope bundles you tick: `read`, `write` (including folders),
+`share` (collaborators and making documents visible to the organization),
+`share_external` and `delete`. The "Full access" switch ticks all of them. New
+keys expire after 90 days unless you pick another expiry, or none. OAuth
+clients (the remote MCP connector, the CLI's device login) get the same five
+bundles on a consent page (`read`, `write` and `share` ticked) and show up in
+the same list, where you can rename, narrow or revoke them. Documents created through an authorization are private
 unless the request sends `visibility: "org"` (and the authorization holds
 `share`). A bearer caller may name the agent acting through it with a
 `Primer-Agent: <id>; label="Researcher"` header, which is recorded and shown

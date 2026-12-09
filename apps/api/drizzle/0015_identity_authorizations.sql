@@ -1,21 +1,9 @@
 -- Identity as authorizations. Re-runnable: every statement is guarded, and the
--- backfill touches only rows still in their pre-0015 shape. The scope literals
--- here mirror packages/api-types/src/scopes.ts (LEGACY_FULL_ACCESS, and the
--- expansion of 'read write share'); migrations.upgrade.test.ts pins both.
-
--- Keys holding documents:write could publish to the org before; keep that by
--- adding documents:publish. First run only (oauth_consents.label is added
--- below), so a key narrowed after the cutover is never widened by a re-run.
-DO $$ BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = current_schema() AND table_name = 'oauth_consents' AND column_name = 'label'
-  ) THEN
-    UPDATE "api_tokens" SET "scopes" = array_append("scopes", 'documents:publish')
-    WHERE 'documents:write' = ANY("scopes") AND NOT ('documents:publish' = ANY("scopes"));
-  END IF;
-END $$;
---> statement-breakpoint
+-- backfill touches only rows still in their pre-0015 shape. The scope list
+-- below mirrors FULL_ACCESS in packages/api-types/src/scopes.ts (every
+-- bundle's fine scopes); migrations.upgrade.test.ts pins it. Cutover: unscoped keys and
+-- OAuth consents get all of it, scoped keys and service tokens keep exactly
+-- their scopes, and every OAuth code and token is tied to its grant.
 CREATE TABLE IF NOT EXISTS "oauth_consent_requests" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"csrf_hash" text NOT NULL,
@@ -32,12 +20,6 @@ CREATE TABLE IF NOT EXISTS "oauth_consent_requests" (
 	"consumed_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "oauth_consent_requests_csrf_hash_unique" UNIQUE("csrf_hash")
-);
---> statement-breakpoint
-CREATE TABLE IF NOT EXISTS "rate_limit_buckets" (
-	"key" text PRIMARY KEY NOT NULL,
-	"count" integer NOT NULL,
-	"reset_at" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
 ALTER TABLE "comments" ADD COLUMN IF NOT EXISTS "via" jsonb;
@@ -133,21 +115,27 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 --> statement-breakpoint
--- Unscoped keys get every scope but decide (B10).
-UPDATE "api_tokens" SET "scopes" = ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:share_external','documents:delete']::text[] WHERE "scopes" IS NULL;
+-- Unscoped keys (including keys from the old device login) get every scope.
+UPDATE "api_tokens" SET "scopes" = ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:share_external','documents:delete','folders:write']::text[] WHERE "scopes" IS NULL;
 --> statement-breakpoint
 -- Pre-grant consents (they hold no fine scope, e.g. ["primer"]) become grants
--- holding read + write + share (D15).
+-- holding every scope.
 UPDATE "oauth_consents" g
-SET "scopes" = '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish"]'::jsonb, "label" = cl."client_name", "resource_path" = '/mcp'
+SET "scopes" = '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish","documents:share_external","documents:delete","folders:write"]'::jsonb, "label" = cl."client_name", "resource_path" = '/mcp'
 FROM "oauth_clients" cl
-WHERE cl."client_id" = g."client_id" AND NOT (g."scopes" ?| ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:share_external','documents:delete','decide']);
+WHERE cl."client_id" = g."client_id" AND NOT (g."scopes" ?| ARRAY['documents:read','documents:write','comments:write','events:write','collaborators:manage','users:read','documents:publish','documents:share_external','documents:delete','folders:write']);
 --> statement-breakpoint
+-- A live code or token whose person never had a consent row gets one.
 INSERT INTO "oauth_consents" ("id", "user_id", "client_id", "scopes", "label", "resource_path")
-SELECT gen_random_uuid(), r."user_id", r."client_id", '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish"]'::jsonb, cl."client_name", '/mcp'
+SELECT gen_random_uuid(), r."user_id", r."client_id", '["documents:read","documents:write","comments:write","events:write","collaborators:manage","users:read","documents:publish","documents:share_external","documents:delete","folders:write"]'::jsonb, cl."client_name", '/mcp'
 FROM (
-  SELECT DISTINCT "user_id", "client_id" FROM "oauth_refresh_tokens"
-  WHERE "revoked_at" IS NULL AND "rotated_at" IS NULL AND "expires_at" > now()
+  SELECT "user_id", "client_id" FROM "oauth_refresh_tokens"
+  WHERE "grant_id" IS NULL AND "revoked_at" IS NULL AND "rotated_at" IS NULL AND "expires_at" > now()
+  UNION
+  SELECT "user_id", "client_id" FROM "oauth_access_tokens" WHERE "grant_id" IS NULL AND "expires_at" > now()
+  UNION
+  SELECT "user_id", "client_id" FROM "oauth_authorization_codes"
+  WHERE "grant_id" IS NULL AND "consumed_at" IS NULL AND "expires_at" > now()
 ) r
 JOIN "oauth_clients" cl ON cl."client_id" = r."client_id"
 ON CONFLICT ("user_id", "client_id") DO NOTHING;
@@ -156,6 +144,18 @@ UPDATE "oauth_refresh_tokens" t SET "grant_id" = g."id", "scopes" = g."scopes"
 FROM "oauth_consents" g
 WHERE t."grant_id" IS NULL AND g."user_id" = t."user_id" AND g."client_id" = t."client_id";
 --> statement-breakpoint
+UPDATE "oauth_access_tokens" t SET "grant_id" = g."id", "scopes" = g."scopes"
+FROM "oauth_consents" g
+WHERE t."grant_id" IS NULL AND g."user_id" = t."user_id" AND g."client_id" = t."client_id";
+--> statement-breakpoint
 UPDATE "oauth_authorization_codes" t SET "grant_id" = g."id", "scopes" = g."scopes"
 FROM "oauth_consents" g
 WHERE t."grant_id" IS NULL AND g."user_id" = t."user_id" AND g."client_id" = t."client_id";
+--> statement-breakpoint
+-- What is left is dead (expired, rotated, revoked or consumed): nothing may
+-- run without a grant.
+DELETE FROM "oauth_refresh_tokens" WHERE "grant_id" IS NULL;
+--> statement-breakpoint
+DELETE FROM "oauth_access_tokens" WHERE "grant_id" IS NULL;
+--> statement-breakpoint
+DELETE FROM "oauth_authorization_codes" WHERE "grant_id" IS NULL;

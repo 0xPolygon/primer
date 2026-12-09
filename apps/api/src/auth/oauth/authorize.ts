@@ -99,14 +99,16 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
     }
 
-    const scopes = expandBundles(requested);
-    const existing = await findCoveringGrant(session.user.id, clientId, path, scopes);
+    // A grant that already covers the request skips the page, and the token
+    // gets what the person approved, not only what this client asked for.
+    // Anything else asks again; approving a different set replaces the grant.
+    const existing = await findCoveringGrant(session.user.id, clientId, path, expandBundles(requested));
     if (existing) {
       return mintCodeAndRedirect(c, {
         userId: session.user.id,
         clientId,
         grantId: existing.id,
-        scopes,
+        scopes: existing.scopes,
         resourcePath: path,
         redirectUri,
         codeChallenge,
@@ -118,7 +120,6 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       sid: session.sid,
       userId: session.user.id,
       clientId,
-      requested,
       resourcePath: path,
       redirectUri,
       codeChallenge,
@@ -127,7 +128,6 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     return renderConsent(c, {
       action: '/oauth/consent',
       clientName: client.clientName,
-      requested,
       account: session.user,
       csrf,
       unverifiedLabel: false,
@@ -153,7 +153,7 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return errorRedirect(c, req.redirectUri, 'access_denied', 'user denied consent', state);
     }
     const bundles = approvedBundles(form, req.requested);
-    if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that the app did not request');
+    if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that this page did not offer');
     if (bundles.length === 0) return errorRedirect(c, req.redirectUri, 'access_denied', 'no access approved', state);
 
     const scopes = expandBundles(bundles);
