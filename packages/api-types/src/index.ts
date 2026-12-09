@@ -424,10 +424,10 @@ export interface ApiTokensListResponse {
 
 export interface CreateTokenRequest {
   name: string;
-  /** Personal keys: consent bundles, or 'full' for every scope. Service
-   *  tokens: fine scopes. */
-  scopes: (ApiTokenScope | ConsentScope)[] | 'full';
-  /** ISO time; null = never expires. Absent: the route's default. */
+  /** Personal keys: consent bundles, or 'full' for every scope; absent =
+   *  every scope except `decide`. Service tokens: fine scopes, required. */
+  scopes?: (ApiTokenScope | ConsentScope)[] | 'full';
+  /** ISO time; null or absent = never expires. */
   expiresAt?: string | null;
 }
 
@@ -443,6 +443,8 @@ export interface AuthorizationSummary {
   expiresAt: string | null;
   /** OAuth grants: the registered client's (unverified) name. */
   clientName?: string;
+  /** API keys: the key's visible prefix (shown as `primer_pat_<prefix>…`). */
+  tokenPrefix?: string;
 }
 
 export interface AuthorizationsListResponse {

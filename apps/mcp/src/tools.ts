@@ -216,11 +216,11 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
         const entry = await deps.store.loadToken(deps.baseUrl);
         pending = null;
         if (entry?.kind === 'oauth') {
-          await revokeOAuthToken({
-            baseUrl: deps.baseUrl,
-            token: entry.refreshToken ?? entry.token,
-            clientId: entry.clientId,
-          });
+          // /oauth/revoke ends only the presented token (a refresh token
+          // takes its rotation family), so revoke both of ours.
+          for (const token of [entry.refreshToken, entry.token]) {
+            if (token) await revokeOAuthToken({ baseUrl: deps.baseUrl, token, clientId: entry.clientId });
+          }
         } else if (entry && entry.tokenId) {
           // Use the deps clientBuilder so tests can inject a fake client
           // without us reaching into PrimerClient's constructor. In
@@ -585,7 +585,10 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
   primer_login_status: {
     description:
       'Long-poll the login started by primer_login. Returns { status: "approved" | "pending" | "denied" | "expired" }. On approved, the token is persisted server-side; the agent does not see it.',
-    inputSchema: {},
+    inputSchema: {
+      // Older prompts pass the deviceCode primer_login used to return; ignored.
+      deviceCode: z.string().optional(),
+    },
   },
   primer_logout: {
     description:

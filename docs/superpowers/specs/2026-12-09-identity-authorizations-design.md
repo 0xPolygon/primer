@@ -53,7 +53,9 @@ authorization's scopes, and every write records which authorization made it. One
    Granted scopes are returned in the token response; `403 insufficient_scope` advertises what is missing.
 6. **Grants as records.** OAuth grants and API keys are listed together in settings: label, scopes, created, last
    used, expiry; rename and revoke. Revoking a grant revokes its whole token family and closes its SSE streams and live
-   sockets on every replica. Keys may carry an expiry (default 90 days for new keys).
+   sockets on every replica. `/oauth/revoke` (RFC 7009) still ends only the presented token (a refresh token with its
+   rotation family). Keys may carry an expiry (the settings form defaults to 90 days; an API request without
+   `expiresAt` gets no expiry, and without `scopes` gets every scope except `decide`, as before).
 7. **Defaults for documents created through an authorization:** private, like Google Docs (owner, 2026-12-09, final).
    An authorization holding `share` (ticked by default) may make a document org-visible, at creation or later, where
    relevant or when asked; agents decide that themselves. `visibility` lands on create (REST, MCP, and the Claude

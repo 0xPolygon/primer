@@ -5,7 +5,8 @@ import * as os from 'node:os';
 import * as nodePath from 'node:path';
 import { PrimerApiError, type PrimerClient } from './client.ts';
 import * as deviceLogin from './deviceLogin.ts';
-import { buildToolHandlers, type ToolDeps, type ToolResult } from './tools.ts';
+import { buildToolHandlers, registerTools, type ToolDeps, type ToolResult } from './tools.ts';
+import { z } from 'zod';
 
 // ─────────────────── Test helpers ───────────────────
 
@@ -216,6 +217,20 @@ describe('primer_login_status', () => {
     expect(parseSuccessPayload<{ status: string }>(await handlers.primer_login_status({})).status).toBe(status);
   });
 
+  it('accepts and ignores the deviceCode older prompts still pass', async () => {
+    const configs: Record<string, { inputSchema: Record<string, z.ZodTypeAny> }> = {};
+    const server = { registerTool: (name: string, config: (typeof configs)[string]) => void (configs[name] = config) };
+    registerTools(server as never, buildDeps().deps);
+    const schema = z.object(configs.primer_login_status!.inputSchema).strict();
+    expect(schema.safeParse({ deviceCode: 'dev-secret-abc' }).success).toBe(true);
+    expect(schema.safeParse({}).success).toBe(true);
+
+    const { handlers } = await startedHandlers();
+    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({ status: 'pending' });
+    const result = await handlers.primer_login_status({ deviceCode: 'stale' });
+    expect(parseSuccessPayload(result)).toEqual({ status: 'pending' });
+  });
+
   it('surfaces network failure as isError with code "network"', async () => {
     const { handlers } = await startedHandlers();
     vi.spyOn(deviceLogin, 'pollUntil').mockRejectedValue(new PrimerApiError('network', 'fetch failed'));
@@ -241,6 +256,25 @@ describe('primer_logout', () => {
     expect(payload.ok).toBe(true);
     expect(client.revokeToken).toHaveBeenCalledWith('tok-1');
     expect(store.clearToken).toHaveBeenCalledWith('http://localhost:3000');
+  });
+
+  it('with an oauth entry: revokes its refresh and access tokens, then clears', async () => {
+    const revoke = vi.spyOn(deviceLogin, 'revokeOAuthToken').mockResolvedValue(undefined);
+    const store = makeStore({
+      entry: {
+        kind: 'oauth',
+        token: 'primer_oat_x',
+        refreshToken: 'primer_ort_x',
+        clientId: 'cid',
+        prefix: 'primer_oat_A',
+        savedAt: '2026-01-01T00:00:00.000Z',
+      },
+    });
+    const { deps } = buildDeps({ store });
+    expect(parseSuccessPayload<{ ok: boolean }>(await buildToolHandlers(deps).primer_logout({})).ok).toBe(true);
+    expect(revoke.mock.calls.map((c) => c[0].token)).toEqual(['primer_ort_x', 'primer_oat_x']);
+    expect(store.clearToken).toHaveBeenCalledWith('http://localhost:3000');
+    revoke.mockRestore();
   });
 
   it('without a stored entry: still returns ok and clears (idempotent)', async () => {
