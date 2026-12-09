@@ -3,12 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { v7 as uuidv7 } from 'uuid';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { createApp } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { db } from '../db/client.ts';
-import { documents, versions, threads, comments, users, documentCollaborators } from '../db/schema.ts';
+import { documents, versions, threads, comments, users, documentCollaborators, events } from '../db/schema.ts';
 import type { CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS, asUserJson } from '../test/harness.ts';
@@ -98,6 +98,15 @@ describe('POST /api/threads/:tid/comments — reply', () => {
       expect(out.thread.resolvedAt).toBeNull();
       expect(out.thread.resolvedBy).toBeNull();
       expect(out.thread.comments).toHaveLength(2);
+      // The reopen is recorded, once: a reply to an open thread records nothing.
+      await app.request(`/api/threads/${threadId}/comments`, {
+        method: 'POST',
+        headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
+        body: JSON.stringify({ body: 'and more' }),
+      });
+      const rows = await db.select({ payload: events.payload }).from(events)
+        .where(and(eq(events.namespace, 'primer'), eq(events.type, 'thread-reopened')));
+      expect(rows.filter((r) => (r.payload as { threadId: string }).threadId === threadId)).toHaveLength(1);
     });
   });
 

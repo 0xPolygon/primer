@@ -73,7 +73,8 @@ export async function issueTokens(
     token_type: 'bearer',
     expires_in: Math.floor(ACCESS_TOKEN_TTL_MS / 1000),
     refresh_token: refresh.token,
-    scope: describeScopes(input.scopes).bundles.join(' '),
+    // Whole bundles by name, and any fine scope a narrowed grant kept on its own.
+    scope: (({ bundles, extra }) => [...bundles, ...extra].join(' '))(describeScopes(input.scopes)),
   };
 }
 

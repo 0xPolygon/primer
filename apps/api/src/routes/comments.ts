@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { AppVariables, AppDeps } from '../app.ts';
 import { logger } from '../logger.ts';
 import type { CommentBodyRequest, CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
@@ -258,7 +258,7 @@ export function registerCommentRoutes(
       .map((r) => r.author_id)
       .filter((id) => id !== user.id && !mentionSet.has(id));
 
-    await db.transaction(async (tx) => {
+    await transactionWithRecord(user, async (tx, record) => {
       await tx.insert(comments).values({
         id: commentId,
         threadId,
@@ -267,11 +267,13 @@ export function registerCommentRoutes(
         mentions: cleanedMentions,
         via: user.via,
       });
-      // Auto-reopen if resolved (no-op when not resolved).
-      await tx
+      // A reply reopens a resolved thread, and that is recorded like a reopen.
+      const reopened = await tx
         .update(threads)
         .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
-        .where(eq(threads.id, threadId));
+        .where(and(eq(threads.id, threadId), isNotNull(threads.resolvedAt)))
+        .returning({ id: threads.id });
+      if (reopened.length > 0) record({ documentId: threadCtx.doc_id, type: 'thread-reopened', payload: { threadId } });
     });
 
     void deps.notifier
