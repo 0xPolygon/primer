@@ -6,7 +6,7 @@ import { versions } from '../db/schema.ts';
 import type { AuthUser } from '../app.ts';
 import { liveDocAccess } from '../live/access.ts';
 import { patchDoc, type HubAttribution } from '../live/hub-client.ts';
-import { checkEditBytes } from '../live/limits.ts';
+import { checkEditResult } from '../live/limits.ts';
 import { attributionFor, failure, type Outcome } from '../live/service.ts';
 import { withLiveDoc } from '../live/transform.ts';
 import { indexLiveText, pageSearchText } from '../live/search.ts';
@@ -67,11 +67,11 @@ export async function pageTextPids(documentId: string): Promise<string[]> {
  * it, and a pid the new base dropped loses its text (its comments are
  * orphaned, as when their text is deleted) but keeps its entry, reserved. `previous` is empty for a new
  * page. Throws when the hub can't be written: the publish then fails and
- * nothing is recorded.
+ * nothing is recorded. Returns the page's text, for the search index.
  */
-export async function writePageBase(documentId: string, html: string, previous: PidInfo[], by: HubAttribution): Promise<void> {
+export async function writePageBase(documentId: string, html: string, previous: PidInfo[], by: HubAttribution): Promise<string> {
   const before = new Map(previous.map((p) => [p.pid, p.text]));
-  await withLiveDoc(documentId, async ({ ydoc, bytes }) => {
+  return withLiveDoc(documentId, async ({ ydoc }) => {
     const sv = Y.encodeStateVector(ydoc);
     const pids = readPids(html);
     const kept = new Set(pids.map((p) => p.pid));
@@ -87,9 +87,10 @@ export async function writePageBase(documentId: string, html: string, previous: 
     const update = Y.encodeStateAsUpdate(ydoc, sv);
     // An update with no structs and no deletes is two bytes: nothing to send.
     if (update.length > 2) {
-      checkEditBytes(bytes, update);
+      checkEditResult(ydoc);
       await patchDoc(documentId, update, by);
     }
+    return pageSearchText(ydoc);
   });
 }
 
@@ -171,7 +172,7 @@ export async function setLivePageText(
   }
   const runId = randomUUID();
   try {
-    const changed = await withLiveDoc(documentId, async ({ ydoc, bytes }) => {
+    const changed = await withLiveDoc(documentId, async ({ ydoc }) => {
       const before = Y.encodeStateVector(ydoc);
       const done: string[] = [];
       ydoc.transact(() => {
@@ -179,7 +180,7 @@ export async function setLivePageText(
       });
       if (done.length > 0) {
         const update = Y.encodeStateAsUpdate(ydoc, before);
-        checkEditBytes(bytes, update);
+        checkEditResult(ydoc);
         await patchDoc(documentId, update, attributionFor(user, runId));
         // Search failing never fails an edit that already landed.
         await indexLiveText(documentId, pageSearchText(ydoc)).catch((err) => logger.warn({ err, documentId }, 'live search index failed'));

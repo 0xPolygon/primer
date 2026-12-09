@@ -130,10 +130,11 @@ function isYId(v: unknown): boolean {
   );
 }
 
-/** A `Y.relativePositionToJSON` result: only its keys, each well-formed, so
- *  every browser can turn it back into a position. */
+/** A `Y.relativePositionToJSON` result: only its keys, each well-formed, and
+ *  naming an item or a type, so every browser can turn it back into a position. */
 export function isLivePosition(v: unknown): v is LivePosition {
   if (!isObject(v) || Array.isArray(v)) return false;
+  if (v.item == null && v.type == null && v.tname == null) return false;
   return Object.entries(v).every(([key, value]) => {
     if (key === 'type' || key === 'item') return value === null || isYId(value);
     if (key === 'tname') return value === null || (isString(value) && value.length <= 256);

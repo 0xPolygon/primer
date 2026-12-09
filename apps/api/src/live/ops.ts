@@ -110,8 +110,17 @@ function slot(at: Located, position: Position): { pos: number; wrap: boolean } {
   return { pos: at.pos + at.node.nodeSize - 1, wrap: true };
 }
 
-function insertNodes(tr: Transform, pos: number, wrap: boolean, nodes: PmNode[]): void {
+function insertNodes(tr: Transform, pos: number, wrap: boolean, nodes: PmNode[], index: number): void {
   const content = wrap ? Fragment.from(tr.doc.type.schema.nodes.blockGroup!.create(null, nodes)) : Fragment.fromArray(nodes);
+  // ProseMirror would otherwise fit misplaced blocks by splitting the layout around them.
+  const $pos = tr.doc.resolve(pos);
+  if (!$pos.parent.canReplace($pos.index(), $pos.index(), content)) {
+    throw new OpsError(
+      index,
+      `These blocks can't go inside a ${$pos.parent.type.name} there.`,
+      'A column list holds columns, and a column holds content blocks: add content inside a column, or before or after the column list.',
+    );
+  }
   tr.insert(pos, content);
 }
 
@@ -231,7 +240,7 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
           const nodes = await inputsToNodes(index, o.blocks);
           track(index, nodes);
           const group = tr.doc.firstChild!;
-          insertNodes(tr, o.position === 'start' ? 1 : 1 + group.content.size, false, nodes);
+          insertNodes(tr, o.position === 'start' ? 1 : 1 + group.content.size, false, nodes, index);
           break;
         }
         const at = need(index, tr, o.at, 'at');
@@ -239,7 +248,7 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
         const nodes = await inputsToNodes(index, o.blocks);
         track(index, nodes);
         const s = slot(at, position);
-        insertNodes(tr, s.pos, s.wrap, nodes);
+        insertNodes(tr, s.pos, s.wrap, nodes, index);
         break;
       }
       case 'update': {
@@ -267,7 +276,7 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
         const end = to.pos + to.node.nodeSize;
         // Blocks inside the range leave with it, so their ids may be reused.
         tr.doc.slice(from.pos, end).content.descendants((n) => {
-          if (n.type.name === 'blockContainer') existing.delete(String(n.attrs.id));
+          if (n.type.isInGroup('bnBlock')) existing.delete(String(n.attrs.id));
           return true;
         });
         track(index, nodes);

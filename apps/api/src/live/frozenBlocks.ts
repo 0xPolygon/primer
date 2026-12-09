@@ -8,8 +8,10 @@ import { frozenWidgetSvg } from '../widgets/store.ts';
 // as they are now, and the widget's drawing with people's label edits.
 
 const MAX_FROZEN_ROWS = 500;
-const TABLE_FENCE = /```primer-data-table\n([\s\S]*?)\n```/g;
-const WIDGET_FENCE = /```primer-widget\n([0-9a-f-]{36})\n```/g;
+// A block nested under another (a toggle's children) exports indented.
+const TABLE_FENCE = /^([ \t]*)```primer-data-table\n([\s\S]*?)\n[ \t]*```/gm;
+const WIDGET_FENCE = /^([ \t]*)```primer-widget\n[ \t]*([0-9a-f-]{36})\n[ \t]*```/gm;
+const indented = (text: string, indent: string): string => text.split('\n').map((line) => indent + line).join('\n');
 
 // A cell is literal text: every Markdown punctuation character is escaped
 // (CommonMark lets any ASCII punctuation be backslash-escaped), so `*x*`,
@@ -50,19 +52,19 @@ async function tableMarkdown(documentId: string, spec: string): Promise<string> 
 export async function freezeLiveBlocks(documentId: string, markdown: string, editedLabels: Record<string, string>): Promise<{ markdown: string; drawings: Map<string, string> }> {
   const drawings = new Map<string, string>();
   const tables = new Map<string, string>();
-  for (const [whole, spec] of markdown.matchAll(TABLE_FENCE)) tables.set(whole, await tableMarkdown(documentId, spec!));
-  for (const [whole, id] of markdown.matchAll(WIDGET_FENCE)) {
+  for (const [whole, indent, spec] of markdown.matchAll(TABLE_FENCE)) tables.set(whole, indented(await tableMarkdown(documentId, spec!), indent!));
+  for (const [whole, , id] of markdown.matchAll(WIDGET_FENCE)) {
     const svg = await frozenWidgetSvg(documentId, id!, editedLabels);
     if (svg) drawings.set(whole, svg);
   }
   const tokens = new Map<string, string>();
   let out = markdown.replace(TABLE_FENCE, (whole) => tables.get(whole) ?? '');
-  out = out.replace(WIDGET_FENCE, (whole) => {
+  out = out.replace(WIDGET_FENCE, (whole, indent: string) => {
     const svg = drawings.get(whole);
     if (!svg) return '';
     const token = `PRIMERWIDGETDRAWING${tokens.size}END`;
     tokens.set(token, svg);
-    return token;
+    return indent + token;
   });
   return { markdown: out, drawings: tokens };
 }
@@ -70,6 +72,7 @@ export async function freezeLiveBlocks(documentId: string, markdown: string, edi
 /** Puts each drawing where its token paragraph is. */
 export function placeDrawings(html: string, drawings: Map<string, string>): string {
   let out = html;
-  for (const [token, svg] of drawings) out = out.replace(`<p>${token}</p>`, () => `<figure>${svg}</figure>`);
+  // A token in a tight list item has no paragraph of its own.
+  for (const [token, svg] of drawings) out = out.replace(`<p>${token}</p>`, () => `<figure>${svg}</figure>`).replace(token, () => `<figure>${svg}</figure>`);
   return out;
 }

@@ -6,8 +6,9 @@ import * as Y from '@y/y';
 import { v7 as uuidv7 } from 'uuid';
 import type { UploadResponse } from '@polygonlabs/primer-api-types';
 import { createApp } from '../app.ts';
+import { eq } from 'drizzle-orm';
 import { db } from '../db/client.ts';
-import { externalShares } from '../db/schema.ts';
+import { documentSearchText, externalShares } from '../db/schema.ts';
 import { generateShareToken } from '../external/tokens.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
@@ -78,6 +79,9 @@ describe('live HTML pages', () => {
     const storage = new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-page-test-')));
     const app = createApp({ storage, notifier: new NoopNotifier() });
     const documentId = await uploadPage(app, PAGE);
+    // A new page's text is searchable before anyone edits it.
+    const [indexed] = await db.select({ body: documentSearchText.body }).from(documentSearchText).where(eq(documentSearchText.documentId, documentId));
+    expect(indexed?.body).toContain('Revenue grew.');
     expect(await setLivePageText(storage, documentId, AGENT, { p1: 'Yearly report' })).toMatchObject({ ok: true });
     // Shared once: the frozen export is never the page's base.
     await freeze(app, documentId);

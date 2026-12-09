@@ -6,10 +6,10 @@ import * as Y from '@y/y';
 import { MAIN_TAB, readTabs, tabFragmentName, type Tab } from '@primer/blocks';
 import { docToPm, isEmptyDoc } from './editor.ts';
 import { getDocState, patchDoc, type HubAttribution } from './hub-client.ts';
-import { checkDocBytes, checkEditBytes, withTransformSlot } from './limits.ts';
+import { checkDocBytes, checkEditResult, withTransformSlot } from './limits.ts';
 
-/** A document state loaded for one call. Nothing here outlives that call. `pm` is the main tab; `bytes` the loaded state's size (for checkEditBytes). */
-export type LoadedDoc = { ydoc: Y.Doc; pm: PmNode; bytes: number };
+/** A document state loaded for one call. Nothing here outlives that call. `pm` is the main tab. */
+export type LoadedDoc = { ydoc: Y.Doc; pm: PmNode };
 
 /** A tab of a loaded document, with its blocks. */
 export type TabDoc = Tab & { pm: PmNode };
@@ -31,7 +31,7 @@ export async function withLiveDoc<T>(documentId: string, fn: (doc: LoadedDoc) =>
     const ydoc = new Y.Doc({ isSuggestionDoc: branch !== undefined });
     try {
       Y.applyUpdate(ydoc, state);
-      return await fn({ ydoc, pm: docToPm(ydoc), bytes: state.byteLength });
+      return await fn({ ydoc, pm: docToPm(ydoc) });
     } finally {
       ydoc.destroy();
     }
@@ -67,7 +67,7 @@ export async function editLiveDoc(
 ): Promise<{ after: PmNode; tabs: TabDoc[] } | null> {
   return withLiveDoc(
     documentId,
-    async ({ ydoc, bytes }) => {
+    async ({ ydoc }) => {
       assertTab(ydoc, tab);
       const pm = docToPm(ydoc, tab);
       const after = await edit(pm);
@@ -84,7 +84,7 @@ export async function editLiveDoc(
         : toYDelta(fragment, pm, after);
       fragment.applyDelta(change as never);
       const update = Y.encodeStateAsUpdate(ydoc, before);
-      checkEditBytes(bytes, update);
+      checkEditResult(ydoc);
       await patchDoc(documentId, update, by, branch);
       return { after, tabs: docTabs(ydoc) };
     },
@@ -104,11 +104,11 @@ function toYDelta(fragment: ReturnType<Y.Doc['get']>, before: PmNode, after: PmN
 
 /** Applies `change` to the document's tab list (the Y.Doc itself, not a tab's blocks) and sends the difference to the hub. */
 export async function editLiveTabs(documentId: string, by: HubAttribution, change: (ydoc: Y.Doc) => void): Promise<Tab[]> {
-  return withLiveDoc(documentId, async ({ ydoc, bytes }) => {
+  return withLiveDoc(documentId, async ({ ydoc }) => {
     const before = Y.encodeStateVector(ydoc);
     change(ydoc);
     const update = Y.encodeStateAsUpdate(ydoc, before);
-    checkEditBytes(bytes, update);
+    checkEditResult(ydoc);
     await patchDoc(documentId, update, by);
     return readTabs(ydoc);
   });

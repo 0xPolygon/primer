@@ -1,3 +1,5 @@
+import * as Y from '@y/y';
+
 /** Raised when a live-document call is over a per-pod limit; callers answer 429. */
 export class LiveLimitError extends Error {
   readonly status = 429;
@@ -37,11 +39,11 @@ export async function withTransformSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Refuses an edit that would take the document over the byte cap: the loaded state plus the edit's update. */
-export function checkEditBytes(stateBytes: number, update: Uint8Array): void {
-  const total = stateBytes + update.byteLength;
-  if (total > maxDocBytes()) {
-    throw new LiveLimitError(`This edit would make the document ${total} bytes, over the ${maxDocBytes()}-byte limit.`, false);
+/** Refuses an edit whose result (the edited document's whole state) is over the byte cap, before it is sent. */
+export function checkEditResult(ydoc: Y.Doc): void {
+  const bytes = Y.encodeStateAsUpdate(ydoc).byteLength;
+  if (bytes > maxDocBytes()) {
+    throw new LiveLimitError(`This edit would make the document ${bytes} bytes, over the ${maxDocBytes()}-byte limit.`, false);
   }
 }
 

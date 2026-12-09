@@ -383,7 +383,10 @@ async function publishDocumentUnlocked(
       if (session) await session.tx.execute(sql`SELECT 1`);
     };
     await stillLocked();
-    if (pagePrevious !== null) await writePageBase(documentId, rendered.html, pagePrevious, attributionFor(actor));
+    if (pagePrevious !== null) {
+      const pageText = await writePageBase(documentId, rendered.html, pagePrevious, attributionFor(actor));
+      if (existingId === undefined) seeded = pageText;
+    }
     else if (mode === 'live') seeded = await seedLiveDoc(documentId, actor, markdownBody(text));
     await stillLocked();
     await storage.put(storageKey, htmlBytes);

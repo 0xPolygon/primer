@@ -39,6 +39,7 @@ export function registerRecordRoutes(app: Hono<{ Variables: AppVariables }>): vo
       } catch {
         return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
       }
+      if (typeof body !== 'object' || body === null) return c.json({ error: 'invalid_body', message: 'Send { ops: [...] }.' }, 400);
       const user = c.get('user');
       const out = await writeRecords(c.req.param('docId'), user, body.ops, attributionFor(user));
       return out.ok ? c.json(out.value) : refused(c, out);

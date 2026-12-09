@@ -1,3 +1,5 @@
+/** @jsxRuntime automatic */
+/** @jsxImportSource react */
 import { createReactBlockSpec } from '@blocknote/react';
 import { usePrimerBlockServices, type DataTableBlockProps } from './services.ts';
 

@@ -29,6 +29,8 @@ import {
 import { DataTableView } from './DataTableView.tsx';
 import { WidgetView } from './WidgetView.tsx';
 import { LiveEnvContext } from './liveEnv.ts';
+import { api } from '../lib/fetch.ts';
+import type { ThreadsListResponse } from '@polygonlabs/primer-api-types';
 
 export type LiveEditorProps = {
   documentId: string;
@@ -163,6 +165,19 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
   const [selectedTab, setSelectedTab] = useState(MAIN_TAB);
   // A tab someone else deleted falls back to the first.
   const activeTab = tabs.some((t) => t.id === selectedTab) ? selectedTab : MAIN_TAB;
+
+  // A comment link (#thread-<id>) to a thread on another tab opens that tab first.
+  useEffect(() => {
+    const linked = /^#thread-(.+)$/.exec(window.location.hash)?.[1];
+    if (!linked) return;
+    void api(`/api/versions/${versionId}/threads`)
+      .then(async (res) => (res.ok ? ((await res.json()) as ThreadsListResponse) : null))
+      .then((body) => {
+        const anchor = body?.threads.find((t) => t.id === linked)?.anchor;
+        if (anchor?.type === 'live-range' && anchor.tab) setSelectedTab(anchor.tab);
+      })
+      .catch(() => undefined);
+  }, [versionId]);
 
   // The suggestion branch is opened on first use and kept while the viewer
   // moves between suggesting and reviewing; leaving both closes it.

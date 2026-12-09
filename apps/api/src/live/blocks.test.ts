@@ -76,6 +76,16 @@ describe('block library and tabs', () => {
     expect((await editLive(id, me, [{ op: 'add', at: 'c1', position: 'firstChild', blocks: ['Top of left'] }])).ok).toBe(true);
     expect((await editLive(id, me, [{ op: 'add', at: 'cols', position: 'before', blocks: ['Before list'] }])).ok).toBe(true);
     expect(text()).toMatch(/Intro[\s\S]*Before list[\s\S]*columnList[\s\S]*Top of left[\s\S]*Left[\s\S]*Right/);
+    // A paragraph never goes straight into a column list or between its columns.
+    const before = text();
+    expect(await editLive(id, me, [{ op: 'add', at: 'cols', position: 'firstChild', blocks: ['Stray'] }])).toMatchObject({ ok: false, code: 'bad_request' });
+    expect(await editLive(id, me, [{ op: 'add', at: 'c1', position: 'after', blocks: ['Stray'] }])).toMatchObject({ ok: false, code: 'bad_request' });
+    expect(text()).toBe(before);
+    // Replacing the layout with an edited copy may keep its ids.
+    expect(
+      (await editLive(id, me, [{ op: 'replaceRange', from: 'cols', to: 'cols', blocks: [{ json: { ...COLUMNS, children: [COLUMNS.children[0], { ...COLUMNS.children[1], children: [{ id: 'p2', type: 'paragraph', content: 'Right, edited' }] }] } }] }])).ok,
+    ).toBe(true);
+    expect(text()).toContain('Right, edited');
     // Deleting a column's only blocks removes the column, and the list dissolves into the one left.
     expect((await editLive(id, me, [{ op: 'delete', target: 'p2' }])).ok).toBe(true);
     expect(text()).not.toContain('columnList');

@@ -367,11 +367,12 @@ function PageTextEditor({ doc, pid, base, rect, readOnly, canComment, select, on
 
   useEffect(() => {
     const map = doc.get(PAGE_TEXT);
-    const onChange = () => {
+    const onChange = (_event: unknown, tr: Y.Transaction) => {
       const next = readText(doc, pid, base);
       const el = area.current;
       setValue(next);
-      if (!el || !caret.current || document.activeElement !== el) return;
+      // This editor's own typing already put the caret where the person wants it.
+      if (tr.local || !el || !caret.current || document.activeElement !== el) return;
       const [a, b] = caret.current.map((p) => Y.createAbsolutePositionFromRelativePosition(p, doc)?.index ?? 0);
       requestAnimationFrame(() => el.setSelectionRange(a!, b!));
     };

@@ -5,7 +5,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { db } from '../db/client.ts';
 import { widgets } from '../db/schema.ts';
 import { liveDocAccess } from '../live/access.ts';
-import { attributionFor } from '../live/service.ts';
+import { attributionFor, pageRefusal } from '../live/service.ts';
 import { patchLiveDoc, WIDGET_LABELS_MAP } from '../live/mapPatch.ts';
 import { checkRateLimit } from '../lib/rateLimiter.ts';
 import { withLiveDoc } from '../live/transform.ts';
@@ -160,6 +160,7 @@ async function draftWidgetInner(
   if (limited) return limited;
   const access = await liveDocAccess(documentId, user, true);
   if (!access.ok) return access;
+  if (access.format === 'html') return pageRefusal();
   let existing: Row | null = null;
   if (req.widgetId !== undefined) {
     existing = typeof req.widgetId === 'string' ? await load(req.widgetId) : null;
@@ -252,13 +253,21 @@ async function publishWidgetInner(
   if (row.draftSource === null || row.draftErrors !== null) {
     return invalid('There is no valid draft to publish.', (row.draftErrors as WidgetError[] | null) ?? []);
   }
-  const rendered = await renderBoth(row.draftSource, (row.draftRows ?? []) as WidgetRow[], widgetIdPrefix(widgetId));
+  // A chart bound to a collection publishes its records as they are now: if
+  // they changed since the draft, the preview no longer matches.
+  let rows = (row.draftRows ?? []) as WidgetRow[];
+  if (row.draftCollection !== null) {
+    const read = await collectionRows(row.documentId, row.draftCollection);
+    if ('errors' in read) return invalid("The collection can't be drawn.", read.errors);
+    rows = read;
+  }
+  const rendered = await renderBoth(row.draftSource, rows, widgetIdPrefix(widgetId));
   if ('errors' in rendered) return invalid('The draft no longer renders.', rendered.errors);
   if (rendered.hash !== previewHash) {
     return {
       ok: false,
       code: 'widget_invalid',
-      message: 'The current draft is not the preview you saw.',
+      message: 'The current draft is not the preview you saw (its records may have changed).',
       fix: 'Draft again, look at the new preview, and publish its previewHash.',
       previewHash: rendered.hash,
     };
@@ -270,7 +279,7 @@ async function publishWidgetInner(
       publishedSvgLight: rendered.light.svg,
       publishedSvgDark: rendered.dark.svg,
       publishedHash: rendered.hash,
-      rows: row.draftRows,
+      rows: row.draftCollection !== null ? rows : row.draftRows,
       collection: row.draftCollection,
       draftSource: null,
       draftRows: null,
