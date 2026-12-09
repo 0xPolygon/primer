@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Node as PmNode } from '@tiptap/pm/model';
 import type { AuthUser } from '../app.ts';
 import { logger } from '../logger.ts';
 import { actorLabel, isOwnAct } from '../lib/provenance.ts';
@@ -43,11 +44,13 @@ function failure(err: unknown): Failure {
 
 /**
  * Writes a new live document's first content (its Markdown upload) into its
- * empty y/hub room, attributed to its creator. The document row does not exist
+ * empty y/hub room, attributed to its creator, and returns it (for the search
+ * index, once the document row exists). The document row does not exist
  * yet, so there is no access check: the caller is the publish path.
  */
-export async function seedLiveDoc(documentId: string, creator: AuthUser, markdown: string): Promise<void> {
-  await editLiveDoc(documentId, attributionFor(creator), async (before) => (await applyOps(before, [{ op: 'add', position: 'end', blocks: [markdown] }])).doc);
+export async function seedLiveDoc(documentId: string, creator: AuthUser, markdown: string): Promise<PmNode | null> {
+  const seeded = await editLiveDoc(documentId, attributionFor(creator), async (before) => (await applyOps(before, [{ op: 'add', position: 'end', blocks: [markdown] }])).doc);
+  return seeded?.after ?? null;
 }
 
 /** Reads a live document's blocks for an agent. */

@@ -28,6 +28,7 @@ import { carryOpenThreads, loadCarryOrigins } from './threadCarry.ts';
 import { parseDocumentMode } from './documentMode.ts';
 import { deleteDoc, hubConfigured } from '../live/hub-client.ts';
 import { seedLiveDoc } from '../live/service.ts';
+import { indexLiveText } from '../live/search.ts';
 import { logger } from '../logger.ts';
 
 export const MAX_VERSION_NOTE = 500;
@@ -162,11 +163,12 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
       await deleteDoc(documentId).catch((e) => logger.warn({ err: e, documentId }, 'publish: live room cleanup failed'));
     }
   };
+  let seeded: Awaited<ReturnType<typeof seedLiveDoc>> = null;
   try {
     // A new live document starts with the upload's body as its content,
     // written into its (empty) y/hub room as its creator before Primer
     // records the document; the upload itself is kept as version 1.
-    if (mode === 'live') await seedLiveDoc(documentId, actor, markdownBody(new TextDecoder('utf-8').decode(input.content)));
+    if (mode === 'live') seeded = await seedLiveDoc(documentId, actor, markdownBody(new TextDecoder('utf-8').decode(input.content)));
     await storage.put(storageKey, htmlBytes);
     await storage.put(originalKey, input.content);
   } catch (e) {
@@ -235,5 +237,7 @@ export async function publishDocument(storage: Storage, input: PublishInput): Pr
     throw err;
   }
 
+  // The index poller may have passed the seed before the row existed: index it now.
+  if (seeded) await indexLiveText(documentId, seeded).catch((err) => logger.warn({ err, documentId }, 'publish: live search index failed'));
   return { ok: true, documentId, versionId, versionNumber };
 }

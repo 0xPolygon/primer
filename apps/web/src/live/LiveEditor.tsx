@@ -61,14 +61,15 @@ export default function LiveEditor(props: LiveEditorProps) {
         created = createLiveConnection(info);
         created.provider.on('sync', (state: boolean) => state && setSynced(true));
         // y/hub closes with 4401 whenever this person's access changes (a role
-        // change too). Still allowed: reload the role and reconnect at the new level.
+        // change too). Still allowed: reload the role and reconnect at the new
+        // level. Lost: show the error, so nothing is typed into a dead editor.
         created.provider.on('closed', (event: { code: number }) => {
           if (event.code !== 4401 || cancelled) return;
           // The role comes back before the editor does, so it never opens at the old level.
           fetchLiveInfo(props.documentId)
             .then(() => qc.refetchQueries({ queryKey: ['document', props.documentId] }))
             .then(() => !cancelled && setAttempt((n) => n + 1))
-            .catch(() => undefined);
+            .catch((e: Error) => !cancelled && setError(e.message));
         });
         if (created.provider.synced) setSynced(true);
         setLive(created);
