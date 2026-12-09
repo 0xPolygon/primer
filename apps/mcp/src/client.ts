@@ -22,7 +22,7 @@ import type {
  * Machine-checkable error codes returned by every PrimerApiError.
  * See spec D17 — the skill and tool layer branch on `code`, never on
  * message text. `login_denied` / `login_expired` are emitted by the
- * device-login helpers (B4), not by this HTTP client.
+ * login helpers, not by this HTTP client.
  */
 export type PrimerErrorCode =
   | 'not_authenticated'
@@ -237,7 +237,6 @@ export class PrimerClient {
       namespace?: string;
       type?: string;
       versionId?: string;
-      include?: 'lifecycle';
       pageToken?: string;
       limit?: number;
     } = {},
@@ -247,7 +246,6 @@ export class PrimerClient {
     if (opts.namespace !== undefined) params.set('namespace', opts.namespace);
     if (opts.type !== undefined) params.set('type', opts.type);
     if (opts.versionId !== undefined) params.set('versionId', opts.versionId);
-    if (opts.include !== undefined) params.set('include', opts.include);
     if (opts.pageToken !== undefined) params.set('pageToken', opts.pageToken);
     if (opts.limit !== undefined) params.set('limit', String(opts.limit));
     const qs = params.size > 0 ? `?${params.toString()}` : '';

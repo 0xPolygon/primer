@@ -1,8 +1,7 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import type { CollaboratorRole } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
-import { comments, documentCollaborators, users } from '../db/schema.ts';
-import { actorLabel } from '../lib/provenance.ts';
+import { users } from '../db/schema.ts';
 import { logger } from '../logger.ts';
 import type {
   Notifier,
@@ -203,12 +202,7 @@ export class MailgunNotifier implements Notifier {
       .from(users)
       .where(inArray(users.id, [...recipientIds, args.actorUserId]))) as UserRow[];
     const actor = rows.find((u) => u.id === args.actorUserId);
-    // The write that triggered this email (an edit's provenance, else the post's).
-    const [written] = await db
-      .select({ via: comments.via, updatedVia: comments.updatedVia })
-      .from(comments)
-      .where(eq(comments.id, args.comment.id));
-    const actorName = actor ? actorLabel(actor.displayName, written?.updatedVia ?? written?.via ?? null) : 'Someone';
+    const actorName = actor?.displayName ?? 'Someone';
 
     const url = `${this.cfg.appBaseUrl.replace(/\/$/, '')}/d/${args.doc.id}/v/${args.version.versionNumber}#thread-${args.thread.id}`;
     const excerpt = truncate(args.comment.body, BODY_EXCERPT_LIMIT);
@@ -242,11 +236,7 @@ export class MailgunNotifier implements Notifier {
       return;
     }
     const actor = rows.find((u) => u.id === args.addedByUserId);
-    const [grant] = await db
-      .select({ via: documentCollaborators.grantedVia })
-      .from(documentCollaborators)
-      .where(and(eq(documentCollaborators.documentId, args.docId), eq(documentCollaborators.userId, args.addedUserId)));
-    const actorName = actor ? actorLabel(actor.displayName, grant?.via ?? null) : 'Someone';
+    const actorName = actor?.displayName ?? 'Someone';
 
     const url = `${this.cfg.appBaseUrl.replace(/\/$/, '')}/d/${args.docId}`;
     const subject = renderCollabSubject(args.docTitle);

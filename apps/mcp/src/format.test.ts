@@ -149,7 +149,7 @@ describe('formatComments', () => {
     expect(out).toContain('**Bob** — Still here.');
   });
 
-  it('escapes Markdown in author labels (grant and agent names are untrusted)', () => {
+  it('shows the principal first, then the escaped grant and agent labels', () => {
     const out = formatComments({
       asOf: '2026-06-05T12:00:00.000Z',
       threads: [
@@ -169,19 +169,19 @@ describe('formatComments', () => {
               id: 'c1',
               threadId: 't1',
               authorId: 'u1',
-              authorDisplayName: 'R*e_s`[x](y)<b>\\ (via Mudit, AidenHQ)',
+              authorDisplayName: 'Ada_L',
               body: 'hi',
               createdAt: '2026-06-05T10:00:00.000Z',
               updatedAt: null,
               deletedAt: null,
               mentions: [],
-              via: null,
+              via: { kind: 'oauth_grant', authId: 'g1', label: 'Aiden*HQ', agent: { id: 'r', label: 'R`[x](y)<b>\\' } },
             },
           ],
         },
       ],
     });
-    expect(out).toContain('**R\\*e\\_s\\`\\[x\\](y)\\<b\\>\\\\ (via Mudit, AidenHQ)** — hi');
+    expect(out).toContain('**Ada\\_L** (via Aiden\\*HQ, agent R\\`\\[x\\](y)\\<b\\>\\\\) — hi');
   });
 
   it('handles the empty case with a clear message', () => {

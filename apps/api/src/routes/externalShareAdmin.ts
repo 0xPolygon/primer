@@ -14,6 +14,7 @@ import {
 } from '../lib/permissions.ts';
 import { generateShareToken } from '../external/tokens.ts';
 import { deleteSessionsForRecipient, deleteSessionsForShare } from '../external/session.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 const DEFAULT_EXPIRY_DAYS = 90;
 const MAX_EXPIRY_DAYS = 365;
@@ -140,20 +141,27 @@ export function registerExternalShareAdminRoutes(
       shareToken: generateShareToken(),
       createdBy: user.id,
     };
-    await db.insert(externalShares).values({ ...share, createdVia: user.via });
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx.insert(externalShares).values(share);
+      record({ documentId: docId, type: 'external-share-created', payload: { shareId: share.id } });
+    });
     logger.info({ docId, shareId: share.id, userId: user.id }, 'external share created');
     return c.json({ share: { id: share.id, shareToken: share.shareToken } }, 201);
   });
 
   app.delete('/api/documents/:docId/external-share', async (c) => {
     const docId = c.req.param('docId');
-    const gate = await loadDocForManage(docId, c.get('user'));
+    const user = c.get('user');
+    const gate = await loadDocForManage(docId, user);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);
     if (!share) return c.json({ error: 'not_found' }, 404);
 
-    await db.update(externalShares).set({ revokedAt: new Date() }).where(eq(externalShares.id, share.id));
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx.update(externalShares).set({ revokedAt: new Date() }).where(eq(externalShares.id, share.id));
+      record({ documentId: docId, type: 'external-share-revoked', payload: { shareId: share.id } });
+    });
     await deleteSessionsForShare(share.id);
     logger.info({ docId, shareId: share.id }, 'external share revoked');
     return c.json({ ok: true });
@@ -188,35 +196,49 @@ export function registerExternalShareAdminRoutes(
     const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
     if (existing && existing.revokedAt === null) return c.json({ error: 'recipient_exists' }, 409);
-    if (existing) {
-      // Re-adding a previously revoked email: un-revoke with a fresh expiry.
-      await db.update(externalRecipients)
-        .set({ revokedAt: null, expiresAt, addedBy: user.id })
-        .where(eq(externalRecipients.id, existing.id));
-      return c.json({ recipient: { id: existing.id, email, expiresAt: expiresAt.toISOString() } }, 201);
-    }
-    const id = uuidv7();
-    await db.insert(externalRecipients).values({ id, shareId: share.id, email, addedBy: user.id, expiresAt });
+    const id = existing?.id ?? uuidv7();
+    await transactionWithRecord(user, async (tx, record) => {
+      if (existing) {
+        // Re-adding a previously revoked email: un-revoke with a fresh expiry.
+        await tx.update(externalRecipients)
+          .set({ revokedAt: null, expiresAt, addedBy: user.id })
+          .where(eq(externalRecipients.id, existing.id));
+      } else {
+        await tx.insert(externalRecipients).values({ id, shareId: share.id, email, addedBy: user.id, expiresAt });
+      }
+      record({ documentId: docId, type: 'external-recipient-added', payload: { shareId: share.id, recipientId: id, email } });
+    });
     return c.json({ recipient: { id, email, expiresAt: expiresAt.toISOString() } }, 201);
   });
 
   app.delete('/api/documents/:docId/external-share/recipients/:recipientId', async (c) => {
     const docId = c.req.param('docId');
     const recipientId = c.req.param('recipientId');
-    const gate = await loadDocForManage(docId, c.get('user'));
+    const user = c.get('user');
+    const gate = await loadDocForManage(docId, user);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);
     if (!share) return c.json({ error: 'not_found' }, 404);
 
-    const result = await db.update(externalRecipients)
-      .set({ revokedAt: new Date() })
-      .where(and(
-        eq(externalRecipients.id, recipientId),
-        eq(externalRecipients.shareId, share.id), // recipient must belong to THIS doc's share
-        isNull(externalRecipients.revokedAt),
-      ))
-      .returning({ id: externalRecipients.id });
+    const result = await transactionWithRecord(user, async (tx, record) => {
+      const revoked = await tx.update(externalRecipients)
+        .set({ revokedAt: new Date() })
+        .where(and(
+          eq(externalRecipients.id, recipientId),
+          eq(externalRecipients.shareId, share.id), // recipient must belong to THIS doc's share
+          isNull(externalRecipients.revokedAt),
+        ))
+        .returning({ id: externalRecipients.id, email: externalRecipients.email });
+      if (revoked.length > 0) {
+        record({
+          documentId: docId,
+          type: 'external-recipient-removed',
+          payload: { shareId: share.id, recipientId, email: revoked[0].email },
+        });
+      }
+      return revoked;
+    });
     if (result.length === 0) return c.json({ error: 'not_found' }, 404);
     await deleteSessionsForRecipient(recipientId);
     return c.json({ ok: true });
@@ -224,7 +246,8 @@ export function registerExternalShareAdminRoutes(
 
   app.post('/api/documents/:docId/external-share/publish', async (c) => {
     const docId = c.req.param('docId');
-    const gate = await loadDocForManage(docId, c.get('user'));
+    const user = c.get('user');
+    const gate = await loadDocForManage(docId, user);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);
@@ -233,14 +256,22 @@ export function registerExternalShareAdminRoutes(
     const body = (await c.req.json().catch(() => null)) as PublishExternalShareRequest | null;
     const versionId = typeof body?.versionId === 'string' ? body.versionId : '';
     const [version] = await db
-      .select({ id: versions.id })
+      .select({ id: versions.id, versionNumber: versions.versionNumber })
       .from(versions)
       .where(and(eq(versions.id, versionId), eq(versions.documentId, docId)));
     if (!version) return c.json({ error: 'invalid_version' }, 400);
 
-    await db.update(externalShares)
-      .set({ publishedVersionId: version.id })
-      .where(eq(externalShares.id, share.id));
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx.update(externalShares)
+        .set({ publishedVersionId: version.id })
+        .where(eq(externalShares.id, share.id));
+      record({
+        documentId: docId,
+        versionId: version.id,
+        type: 'external-share-published',
+        payload: { shareId: share.id, versionNumber: version.versionNumber },
+      });
+    });
     logger.info({ docId, shareId: share.id, versionId }, 'external share published');
     return c.json({ ok: true });
   });

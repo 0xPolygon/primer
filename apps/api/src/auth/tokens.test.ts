@@ -4,8 +4,6 @@ import {
   TOKEN_PREFIX,
   hashToken,
   generateToken,
-  generateDeviceCode,
-  generateUserCode,
 } from './tokens.ts';
 
 describe('hashToken', () => {
@@ -60,57 +58,5 @@ describe('generateToken', () => {
       tokens.add(generateToken().token);
     }
     expect(tokens.size).toBe(16);
-  });
-});
-
-describe('generateDeviceCode', () => {
-  it('produces a base64url string with no padding', () => {
-    const d = generateDeviceCode();
-    expect(d.deviceCode).toMatch(/^[A-Za-z0-9_-]+$/);
-    // randomBytes(32) base64url-encoded → 43 chars, no padding.
-    expect(d.deviceCode).toHaveLength(43);
-    expect(d.deviceCode.includes('=')).toBe(false);
-  });
-
-  it('deviceCodeHash matches hashToken(deviceCode)', () => {
-    const d = generateDeviceCode();
-    expect(d.deviceCodeHash).toBe(hashToken(d.deviceCode));
-  });
-
-  it('produces distinct device codes across many calls', () => {
-    const codes = new Set<string>();
-    for (let i = 0; i < 16; i++) {
-      codes.add(generateDeviceCode().deviceCode);
-    }
-    expect(codes.size).toBe(16);
-  });
-});
-
-describe('generateUserCode', () => {
-  it('matches the XXXX-XXXX format with no ambiguous characters', () => {
-    for (let i = 0; i < 50; i++) {
-      const code = generateUserCode();
-      expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
-    }
-  });
-
-  it('never contains 0, O, 1, or I across many samples', () => {
-    const forbidden = ['0', 'O', '1', 'I'];
-    for (let i = 0; i < 200; i++) {
-      const code = generateUserCode();
-      for (const ch of forbidden) {
-        expect(code.includes(ch)).toBe(false);
-      }
-    }
-  });
-
-  it('produces a large number of distinct codes across 200 calls', () => {
-    const codes = new Set<string>();
-    for (let i = 0; i < 200; i++) {
-      codes.add(generateUserCode());
-    }
-    // With ~32^8 possible codes, 200 random draws should almost never collide.
-    // Use a comfortable lower bound to allow vanishingly rare collisions.
-    expect(codes.size).toBeGreaterThanOrEqual(190);
   });
 });

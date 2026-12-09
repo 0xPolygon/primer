@@ -11,18 +11,16 @@ import {
   sessions,
   users,
   apiTokens,
-  deviceAuthorizations,
 } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import {
   purgeExpiredDocuments,
   purgeExpiredSessions,
-  purgeStaleDeviceAuthorizations,
   purgeRevokedTokens,
   purgeExpiredAuthState,
 } from './purge.ts';
 import { seedSession } from '../auth/oauth/testlib.ts';
-import { generateDeviceCode, generateToken } from '../auth/tokens.ts';
+import { generateToken } from '../auth/tokens.ts';
 
 async function seedExpiredDoc(daysOld: number, storage: FilesystemStorage) {
   const documentId = uuidv7();
@@ -207,62 +205,6 @@ describe('purgeExpiredSessions', () => {
   });
 });
 
-describe('purgeStaleDeviceAuthorizations', () => {
-  it('deletes rows whose expires_at is more than 1 day in the past, leaves recent rows', async () => {
-    const tag = Math.random().toString(36).slice(2, 8);
-    const staleId = uuidv7();
-    const freshId = uuidv7();
-    const staleDeviceCode = generateDeviceCode();
-    const freshDeviceCode = generateDeviceCode();
-    const staleUserCode = `S${tag.slice(0, 3).toUpperCase()}-AAAA`;
-    const freshUserCode = `F${tag.slice(0, 3).toUpperCase()}-BBBB`;
-
-    await db.insert(deviceAuthorizations).values([
-      {
-        id: staleId,
-        deviceCodeHash: staleDeviceCode.deviceCodeHash,
-        userCode: staleUserCode,
-        status: 'pending',
-        intervalSeconds: 5,
-        // 2 days ago — outside the 1-day grace window.
-        expiresAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
-      },
-      {
-        id: freshId,
-        deviceCodeHash: freshDeviceCode.deviceCodeHash,
-        userCode: freshUserCode,
-        status: 'pending',
-        intervalSeconds: 5,
-        // Expired 1 hour ago — still within the grace window, should remain.
-        expiresAt: new Date(Date.now() - 60 * 60 * 1000),
-      },
-    ]);
-
-    const report = await purgeStaleDeviceAuthorizations();
-    expect(report.deletedCount).toBeGreaterThanOrEqual(1);
-
-    const staleRows = await db
-      .select()
-      .from(deviceAuthorizations)
-      .where(eq(deviceAuthorizations.id, staleId));
-    expect(staleRows).toHaveLength(0);
-
-    const freshRows = await db
-      .select()
-      .from(deviceAuthorizations)
-      .where(eq(deviceAuthorizations.id, freshId));
-    expect(freshRows).toHaveLength(1);
-
-    // Cleanup.
-    await db.delete(deviceAuthorizations).where(eq(deviceAuthorizations.id, freshId));
-  });
-
-  it('returns deletedCount: 0 when nothing is past the grace window', async () => {
-    const report = await purgeStaleDeviceAuthorizations();
-    expect(report.deletedCount).toBeGreaterThanOrEqual(0);
-  });
-});
-
 describe('purgeRevokedTokens', () => {
   it('deletes expired tokens revoked >30 days ago; keeps recently revoked, unexpired revoked and live tokens', async () => {
     const userId = `purge-tok-${Math.random().toString(36).slice(2, 8)}`;
@@ -280,6 +222,8 @@ describe('purgeRevokedTokens', () => {
     const oldTok = generateToken();
     const recentTok = generateToken();
     const liveTok = generateToken();
+    const expiredId = uuidv7();
+    const expiredTok = generateToken();
 
     await db.insert(apiTokens).values([
       {
@@ -309,6 +253,14 @@ describe('purgeRevokedTokens', () => {
         revokedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
       },
       {
+        id: expiredId,
+        userId,
+        name: 'long-expired',
+        tokenHash: expiredTok.tokenHash,
+        tokenPrefix: expiredTok.tokenPrefix,
+        expiresAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+      },
+      {
         id: liveId,
         userId,
         name: 'live',
@@ -331,6 +283,7 @@ describe('purgeRevokedTokens', () => {
     expect(liveRows).toHaveLength(1);
 
     expect(await db.select().from(apiTokens).where(eq(apiTokens.id, tombstoneId))).toHaveLength(1);
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.id, expiredId))).toHaveLength(0);
 
     // Cleanup. The users row cascades to api_tokens.
     await db.delete(users).where(eq(users.id, userId));
@@ -343,7 +296,7 @@ describe('purgeRevokedTokens', () => {
 });
 
 describe('purgeExpiredAuthState', () => {
-  it('deletes expired consent requests and spent rate-limit windows, keeps live ones', async () => {
+  it('deletes expired consent requests, keeps live ones', async () => {
     const { userId, sid } = await seedSession();
     await db.execute(sql`
       INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types)
@@ -354,16 +307,10 @@ describe('purgeExpiredAuthState', () => {
         VALUES (${uuidv7()}, ${csrf}, ${sid}, ${userId}, 'purge-client', ARRAY['read']::text[],
                 now() + ${offset}::interval)`);
     }
-    await db.execute(sql`
-      INSERT INTO rate_limit_buckets (key, count, reset_at)
-      VALUES ('spent', 3, now() - interval '1 minute'), ('live', 3, now() + interval '1 minute')`);
-
     const report = await purgeExpiredAuthState();
 
-    expect(report.deletedCount).toBe(2);
+    expect(report.deletedCount).toBe(1);
     const requests = (await db.execute(sql`SELECT csrf_hash FROM oauth_consent_requests`)) as unknown as { csrf_hash: string }[];
     expect(requests.map((r) => r.csrf_hash)).toEqual(['live']);
-    const buckets = (await db.execute(sql`SELECT key FROM rate_limit_buckets`)) as unknown as { key: string }[];
-    expect(buckets.map((r) => r.key)).toEqual(['live']);
   });
 });

@@ -28,6 +28,7 @@ import { useThreadsQuery } from '../queries/threads.ts';
 import { useCreateThread } from '../queries/mutations.ts';
 import { ArtifactIframe } from '../components/ArtifactIframe.tsx';
 import { CommentSidebar } from '../components/CommentSidebar.tsx';
+import { AuthorName } from '../components/AuthorName.tsx';
 import { EditableField } from '../components/EditableField.tsx';
 import { HeaderActions, type ActionFeedback } from '../components/HeaderActions.tsx';
 import { PrivateLockIcon } from '../components/PrivateLockIcon.tsx';
@@ -960,7 +961,13 @@ function DocumentPageInner() {
           className="flex items-center gap-2 border-b border-sky-200 bg-sky-50 px-4 py-1.5 text-xs text-sky-900 dark:border-sky-800 dark:bg-sky-900/20 dark:text-sky-200"
         >
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden="true" />
-          {workingNow.map((s) => s.displayName).join(', ')} {workingNow.length === 1 ? 'is' : 'are'} revising…
+          {workingNow.map((s, i) => (
+            <span key={`${s.by}:${s.via?.authId ?? ''}:${s.via?.agent?.id ?? ''}`} className="flex min-w-0 items-baseline">
+              {i > 0 && <span className="mr-1">,</span>}
+              <AuthorName name={s.displayName} via={s.via} className="" />
+            </span>
+          ))}
+          <span className="shrink-0">{workingNow.length === 1 ? 'is' : 'are'} revising…</span>
         </div>
       )}
 

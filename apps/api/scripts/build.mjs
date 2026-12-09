@@ -58,6 +58,12 @@ await build({
   outfile: resolve(apiRoot, 'dist/jobs/purge-cli.js'),
 });
 
+await build({
+  ...common,
+  entryPoints: [resolve(apiRoot, 'src/jobs/provision-cli.ts')],
+  outfile: resolve(apiRoot, 'dist/jobs/provision-cli.js'),
+});
+
 // Copy static assets that the runtime reads directly from disk.
 // The companion script and the vendored Mermaid bundle are served byte-for-byte
 // by their respective routes — esbuild won't bundle them because nothing imports
@@ -84,5 +90,5 @@ await copyFile(
 );
 
 console.log(
-  `api build complete: dist/index.js, dist/db/migrate.js, dist/jobs/purge-cli.js, dist/companion/v1.js, dist/companion/mermaid-v${mermaidVersion}.js`,
+  `api build complete: dist/index.js, dist/db/migrate.js, dist/jobs/purge-cli.js, dist/jobs/provision-cli.js, dist/companion/v1.js, dist/companion/mermaid-v${mermaidVersion}.js`,
 );

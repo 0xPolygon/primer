@@ -4,17 +4,17 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { v7 as uuidv7 } from 'uuid';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { createApp } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { db } from '../db/client.ts';
-import { documents, versions, threads, comments, users, documentCollaborators } from '../db/schema.ts';
+import { documents, versions, threads, comments, users, documentCollaborators, events } from '../db/schema.ts';
 import type { CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS, asUserJson } from '../test/harness.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { bearer, seedKey, seedLegacyOAuthToken, withCredentialApp } from '../test/credentials.ts';
+import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 
 async function seedDocVersionThread({
   authorId = 'mock-user-1',
@@ -99,6 +99,15 @@ describe('POST /api/threads/:tid/comments — reply', () => {
       expect(out.thread.resolvedAt).toBeNull();
       expect(out.thread.resolvedBy).toBeNull();
       expect(out.thread.comments).toHaveLength(2);
+      // The reopen is recorded, once: a reply to an open thread records nothing.
+      await app.request(`/api/threads/${threadId}/comments`, {
+        method: 'POST',
+        headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
+        body: JSON.stringify({ body: 'and more' }),
+      });
+      const rows = await db.select({ payload: events.payload }).from(events)
+        .where(and(eq(events.namespace, 'primer'), eq(events.type, 'thread-reopened')));
+      expect(rows.filter((r) => (r.payload as { threadId: string }).threadId === threadId)).toHaveLength(1);
     });
   });
 
@@ -690,17 +699,17 @@ describe('POST /api/comments/:cid/restore', () => {
 });
 
 describe('an authorization edits only its own comments', () => {
-  it('needs decide for the principal’s other comments; a session edits them all', async () => {
+  it('a session edits all its principal’s comments; a key only those it wrote', async () => {
     await withCredentialApp(async (app) => {
       const { threadId, commentId: sessionComment } = await seedDocVersionThread();
       const edit = (id: string, headers: Record<string, string>) =>
         app.request(`/api/comments/${id}`, { method: 'PATCH', headers, body: JSON.stringify({ body: 'edited' }) });
+      const remove = (id: string, headers: Record<string, string>) =>
+        app.request(`/api/comments/${id}`, { method: 'DELETE', headers });
 
       const plain = await seedKey('mock-user-1', 'padd', ['comments:write']);
       expect((await edit(sessionComment, bearer(plain.token))).status).toBe(403);
-
-      const decider = await seedKey('mock-user-1', 'aiden', ['comments:write', 'decide']);
-      expect((await edit(sessionComment, bearer(decider.token))).status).toBe(200);
+      expect((await remove(sessionComment, bearer(plain.token))).status).toBe(403);
 
       const posted = await app.request(`/api/threads/${threadId}/comments`, {
         method: 'POST',
@@ -711,28 +720,10 @@ describe('an authorization edits only its own comments', () => {
       expect((await edit(keyComment, bearer(plain.token))).status).toBe(200);
       expect((await edit(keyComment, asUserJson('mock-user-1'))).status).toBe(200);
 
-      const legacy = await seedLegacyOAuthToken('mock-user-1');
-      expect((await edit(sessionComment, bearer(legacy))).status).toBe(403);
-    });
-  });
-
-  it('a token minted before grants existed edits the comment it just wrote', async () => {
-    await withCredentialApp(async (app) => {
-      const { threadId } = await seedDocVersionThread();
-      const legacy = await seedLegacyOAuthToken('mock-user-1', { consented: true });
-      const posted = await app.request(`/api/threads/${threadId}/comments`, {
-        method: 'POST',
-        headers: bearer(legacy),
-        body: JSON.stringify({ body: 'from an old login' }),
-      });
-      expect(posted.status).toBe(201);
-      const id = ((await posted.json()) as { comment: CommentDTO }).comment.id;
-      const edited = await app.request(`/api/comments/${id}`, {
-        method: 'PATCH',
-        headers: bearer(legacy),
-        body: JSON.stringify({ body: 'edited' }),
-      });
-      expect(edited.status).toBe(200);
+      const other = await seedKey('mock-user-1', 'aiden', ['comments:write']);
+      expect((await edit(keyComment, bearer(other.token))).status).toBe(403);
+      expect((await remove(keyComment, bearer(other.token))).status).toBe(403);
+      expect((await remove(keyComment, bearer(plain.token))).status).toBe(200);
     });
   });
 });

@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { hashToken, TOKEN_PREFIX } from './tokens.ts';
 import type { UserResolver } from './resolver.ts';
-import { normalizeStoredScopes } from './scopes.ts';
+import { parseStoredScopes } from './scopes.ts';
 import { keyProvenance } from '../lib/provenance.ts';
 
 interface BearerLookupRow {
@@ -39,7 +39,8 @@ function touchTokenLastUsed(tokenId: string): void {
  *   - the header is missing,
  *   - the header is not `Bearer <something>`,
  *   - the token doesn't carry the `primer_pat_` prefix,
- *   - the hashed token matches no live row (unknown, revoked, or expired).
+ *   - the hashed token matches no live row (unknown, revoked, or expired),
+ *   - the key holds no recognised scope (refused, never read as access).
  *
  * On success: sets `authMethod='bearer'` on the Hono context and returns the user.
  */
@@ -64,10 +65,11 @@ export function makeBearerResolver(): UserResolver {
 
     const row = rows[0];
     if (!row) return null;
+    const scopes = parseStoredScopes(row.scopes);
+    if (scopes.length === 0) return null;
 
     touchTokenLastUsed(row.token_id);
-    const scopes = normalizeStoredScopes(row.scopes, 'api_key');
-    const via = keyProvenance(row.id, { id: row.token_id, name: row.token_name, scopes });
+    const via = keyProvenance(row.id, { id: row.token_id, name: row.token_name });
     c.set('authMethod', 'bearer');
     c.set('tokenScopes', scopes);
     c.set('authorization', { kind: 'api_key', id: row.token_id, label: via.label ?? '' });

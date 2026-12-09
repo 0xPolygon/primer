@@ -572,7 +572,7 @@ describe('resolve needs write, not a person', () => {
     const threadId = uuidv7();
     await insertThread({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
     await db.insert(comments).values({ id: uuidv7(), threadId, authorId: 'mock-user-1', body: 'note', mentions: [] });
-    const key = await seedKey('mock-user-1', 'AidenHQ', ['comments:write']);
+    const key = await seedKey('mock-user-1', 'Agent platform', ['comments:write']);
     await withCredentialApp(async (app) => {
       const res = await app.request(`/api/threads/${threadId}/resolve`, { method: 'POST', headers: bearer(key.token) });
       expect(res.status).toBe(200);

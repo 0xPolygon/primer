@@ -5,6 +5,7 @@ import type {
   AuthorizationSummary,
   CreateTokenRequest,
   CreateTokenResponse,
+  UpdateAuthorizationRequest,
 } from '@polygonlabs/primer-api-types';
 import { api } from '../lib/fetch.ts';
 
@@ -65,16 +66,17 @@ export function useRevokeAuthorization() {
   });
 }
 
-export function useRenameAuthorization() {
+/** Renames a key or grant, or narrows a grant's scopes (never widens). */
+export function useUpdateAuthorization() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ label, ...a }: AuthorizationRef & { label: string }) => {
-      const res = await api(authorizationPath(a), {
+    mutationFn: async ({ kind, id, ...body }: AuthorizationRef & UpdateAuthorizationRequest) => {
+      const res = await api(authorizationPath({ kind, id }), {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ label }),
+        body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`rename failed: ${res.status}`);
+      if (!res.ok) throw new Error(`update failed: ${res.status}`);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['authorizations'] });

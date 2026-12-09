@@ -30,7 +30,7 @@
  * DI-friendly by construction (fetch, EventSource, and timers injected) so
  * the whole engine is testable without a browser.
  */
-import type { EventRowDTO, EventsListResponse } from '@polygonlabs/primer-api-types';
+import { PRIMER_EVENT_NAMESPACE, type EventRowDTO, type EventsListResponse } from '@polygonlabs/primer-api-types';
 
 /** Minimal slice of EventSource this engine needs. */
 export interface EventSourceLike {
@@ -47,10 +47,10 @@ export interface EventsFeedOptions {
   documentId: string;
   /** Receives coalesced batches of `artifact`-audience rows, ascending id. */
   onBatch: (rows: EventRowDTO[]) => void;
-  /** Receives Primer's own lifecycle rows (audience `readers`: comments,
-   *  threads, versions, working status) as the stream delivers them. They
-   *  are page notifications and are never relayed into the artifact. The
-   *  audience marks them: clients may write the `primer` namespace too. */
+  /** Receives Primer's own rows (namespace `primer`: comments, threads,
+   *  versions, working status, and the owner's write record) as the stream
+   *  delivers them. They are page notifications and are never relayed into
+   *  the artifact. */
   onDocChange?: (row: EventRowDTO) => void;
   /** Called after every re-hydrate (each stream open, visibility regain):
    *  anything the page shows may have changed before the stream was up. */
@@ -151,12 +151,11 @@ export function createEventsFeed(opts: EventsFeedOptions): EventsFeed {
     const rows: EventRowDTO[] = [];
     let pageToken: string | null = null;
     do {
-      // Lifecycle rows are opt-in; take them here too so `highestSeen` covers
-      // them and the stream does not replay old ones.
-      const params = new URLSearchParams({ include: 'lifecycle' });
+      const params = new URLSearchParams();
       if (sinceId !== null && sinceId > 0) params.set('since', String(sinceId));
       if (pageToken !== null) params.set('pageToken', pageToken);
-      const res = await fetchImpl(`/api/documents/${documentId}/events?${params.toString()}`);
+      const qs = params.size > 0 ? `?${params.toString()}` : '';
+      const res = await fetchImpl(`/api/documents/${documentId}/events${qs}`);
       if (!res.ok) throw new Error(`events list fetch failed: ${res.status}`);
       const body = (await res.json()) as EventsListResponse;
       rows.push(...body.events);
@@ -191,7 +190,7 @@ export function createEventsFeed(opts: EventsFeedOptions): EventsFeed {
     // Always explicit, 0 included: with no `since` the server starts from
     // its latest id at connection time and skips anything committed since
     // our hydrate.
-    source = eventSourceFactory(`/api/documents/${documentId}/events/stream?since=${highestSeen}&include=lifecycle`);
+    source = eventSourceFactory(`/api/documents/${documentId}/events/stream?since=${highestSeen}`);
     source.onmessage = (ev) => {
       let row: EventRowDTO;
       try {
@@ -200,7 +199,7 @@ export function createEventsFeed(opts: EventsFeedOptions): EventsFeed {
         return;
       }
       if (typeof row?.id !== 'number') return;
-      if (row.audience === 'readers') onDocChange?.(row);
+      if (row.namespace === PRIMER_EVENT_NAMESPACE) onDocChange?.(row);
       pending.push(row);
       scheduleFlush();
     };

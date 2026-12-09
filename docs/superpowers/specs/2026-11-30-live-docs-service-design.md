@@ -9,8 +9,8 @@ Reviewed by Codex (gpt-6.2-sol), a builder check, and a Yjs-alternatives survey 
 process (the prod pod is capped at 1 GiB), holds every open document in memory, and makes a crash followed by a
 reconnect storm the main availability risk.
 
-Daryl's review (#wg-primer, 2026-11-30) asked to keep Primer's core thin (events, auth, indexing, pointers to
-documents) and serve live documents from a horizontally scaled service. Taylan agreed.
+Review (2026-11-30) asked to keep Primer's core thin (events, auth, indexing, pointers to
+documents) and serve live documents from a horizontally scaled service.
 
 The owner wants Primer built for public-product scale, with the simplest architecture that will last. Long term it
 should use BlockNote's own collaboration features rather than ours.
@@ -54,7 +54,7 @@ should use BlockNote's own collaboration features rather than ours.
 |---|---|---|
 | A | y/hub (Yjs 14 RC, AGPL or commercial, beta, one maintainer). Stateless: no Y.Doc held in memory. Has REST read/patch, attribution, history, rollback and permission rechecks. BlockNote's version history and suggestions target it. | **Chosen**: least code we own, and where BlockNote is heading |
 | B | Standalone Hocuspocus cluster with Redis (Yjs 13, MIT, several maintainers). Each node holds its open docs in memory. Reuses most of #162's server code. | Rejected: we would keep owning versions and suggestions, and need a migration later |
-| C | Live editing stays in the Primer API, with document-to-instance routing | Rejected: custom distributed-systems code; Daryl ruled this shape out |
+| C | Live editing stays in the Primer API, with document-to-instance routing | Rejected: custom distributed-systems code; review ruled this shape out |
 
 ## Where BlockNote is (checked 2026-11-30, v0.57.0)
 
@@ -177,7 +177,7 @@ Stamping skips interactive elements and everything inside them:
    - adapter and auth plugin
    - BlockNote on Yjs 14 (Markdown first) with version history
    - agent edits (and run undo, once proven), comments on live text, share-as-frozen-export
-   - **Gate before prod**, on Daryl's staging environment:
+   - **Gate before prod**, on a staging environment:
      - **Load:** ≥200 concurrent editors across 100 docs plus 20 agents patching. No lost acknowledged edits. Flat memory over 1 h.
      - **Crash:** kill a y/hub pod, a worker, a Primer pod, and fail over Redis under load. Reconnect within 10 s, no lost acknowledged edits, no loop on 403.
      - **Restore:** restore from backup.
@@ -195,4 +195,4 @@ Stamping skips interactive elements and everything inside them:
 ## Owner actions
 
 - **Licence.** y/hub is AGPL, and its README asks commercial products to buy a licence. Get Polygon legal's view on running it unmodified as a separate service for Polygon and for open-source self-hosters, or budget the commercial licence.
-- Ask Daryl for his PoC branch (the starting point for chunk 2).
+- Get the existing proof-of-concept branch (the starting point for chunk 2).

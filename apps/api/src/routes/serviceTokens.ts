@@ -42,7 +42,7 @@ export function registerServiceTokenRoutes(
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw, { allowFull: false });
+    const parsed = parseCreateTokenBody(raw, { allowFull: false, defaultExpiry: false });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }
