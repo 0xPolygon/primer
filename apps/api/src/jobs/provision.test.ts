@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { expandBundles } from '@polygonlabs/primer-api-types';
+import { CONSENT_SCOPES, expandBundles, FULL_ACCESS } from '@polygonlabs/primer-api-types';
 import { createApp } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
@@ -14,7 +14,7 @@ import { makeMockOktaAdapter } from '../auth/okta.ts';
 import { generateToken } from '../auth/tokens.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, documents, users, versions } from '../db/schema.ts';
-import { provision } from './provision.ts';
+import { listKeys, provision, revokeKey } from './provision.ts';
 
 const ISSUER = 'https://idp.example.test';
 const principal = { issuer: ISSUER, subject: 'aiden-sub-1', email: 'aiden@polygon.technology', name: 'Aiden' };
@@ -83,12 +83,41 @@ describe('provision', () => {
     const widened = await provision({ principal, key: { ...keySpec(t), scopes: 'full' } });
     expect(widened.changed).toBe(true);
     const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, first.keyId!));
-    expect(row!.scopes).toContain('decide');
+    expect([...row!.scopes!].sort()).toEqual([...FULL_ACCESS].sort());
 
     await expect(provision({ principal: { ...principal, issuer: 'https://other.example' } })).rejects.toThrow(/issuer/);
 
     await db.update(apiTokens).set({ revokedAt: new Date() }).where(eq(apiTokens.id, first.keyId!));
     await expect(provision({ principal, key: keySpec(t) })).rejects.toThrow(/revoked/);
+  });
+
+  it('refuses an existing person, a full-access service key, and never rewrites an email or name', async () => {
+    await db.insert(users).values({ id: 'person-1', email: 'p@polygon.technology', displayName: 'Pat' });
+    const t = generateToken();
+    await expect(
+      provision({ principal: { issuer: ISSUER, subject: 'person-1', email: 'x@polygon.technology', name: 'X' }, key: keySpec(t) }),
+    ).rejects.toThrow(/existing person/);
+    const [pat] = await db.select().from(users).where(eq(users.id, 'person-1'));
+    expect([pat!.email, pat!.displayName]).toEqual(['p@polygon.technology', 'Pat']);
+
+    const svc = { service: 'svc-bot', email: 'bot@polygon.technology', name: 'Bot' };
+    await expect(provision({ principal: svc, key: { ...keySpec(t), scopes: 'full' } })).rejects.toThrow(/full access/);
+    await expect(
+      provision({ principal: svc, key: { ...keySpec(t), scopes: [...CONSENT_SCOPES] } }),
+    ).rejects.toThrow(/full access/);
+    await expect(provision({ principal: svc, key: { ...keySpec(t), scopes: ['read'] } })).resolves.toMatchObject({ changed: true });
+  });
+
+  it('lists a principal\'s keys and revokes one by id', async () => {
+    const t = generateToken();
+    const { principalId, keyId } = await provision({ principal, key: keySpec(t) });
+    const [listed] = await listKeys(principalId);
+    expect(listed).toMatchObject({ id: keyId, label: 'AidenHQ', prefix: t.tokenPrefix, expiresAt: null, revokedAt: null });
+    expect([...listed!.scopes].sort()).toEqual(expandBundles(['read', 'write', 'share']).sort());
+    expect(await revokeKey(keyId!)).toEqual({ keyId, changed: true });
+    expect(await revokeKey(keyId!)).toEqual({ keyId, changed: false });
+    expect((await listKeys(principalId))[0]!.revokedAt).not.toBeNull();
+    await expect(revokeKey(uuidv7())).rejects.toThrow(/no key/);
   });
 
   it('maps (issuer, sub) to an existing principal that keeps its documents', async () => {
