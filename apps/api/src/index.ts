@@ -108,10 +108,16 @@ const shutdown = async () => {
   await stopPurge();
   stopAccessListener();
   if ('close' in server) {
-    const http = server as { close: (cb?: () => void) => void; closeAllConnections?: () => void };
+    const http = server as {
+      close: (cb?: () => void) => void;
+      closeIdleConnections?: () => void;
+      closeAllConnections?: () => void;
+    };
     http.close(() => process.exit(0));
-    // Open event streams would otherwise hold the exit; browsers reconnect.
-    http.closeAllConnections?.();
+    http.closeIdleConnections?.();
+    // In-flight requests get a few seconds to finish; open event streams would
+    // otherwise hold the exit, so they are cut then (browsers reconnect).
+    setTimeout(() => http.closeAllConnections?.(), 5_000).unref();
   } else {
     process.exit(0);
   }

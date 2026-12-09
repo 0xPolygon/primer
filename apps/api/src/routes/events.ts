@@ -47,6 +47,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import { credentialHashOf, stillResolves, watchAccess, type AccessKey } from '../auth/revocation.ts';
+import { hasScope } from '../auth/scopes.ts';
 import {
   type DocumentStatusResponse,
   type EventRowDTO,
@@ -298,7 +299,11 @@ export function registerEventRoutes(
       return c.json({ error: 'bad_request', message: 'state must be "working" or "idle"' }, 400);
     }
     await setDocumentStatus(documentId, user, state);
-    const body: DocumentStatusResponse = { statuses: await activeDocumentStatuses(documentId) };
+    // Without documents:read the caller sees only its own status, as GET would refuse it the list.
+    const statuses = await activeDocumentStatuses(documentId);
+    const body: DocumentStatusResponse = {
+      statuses: hasScope(c, 'documents:read') ? statuses : statuses.filter((s) => s.by === user.id),
+    };
     return c.json(body, 200);
   });
 

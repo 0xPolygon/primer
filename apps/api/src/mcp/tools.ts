@@ -960,7 +960,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
     },
 
     // Same rules as POST /api/documents/:id/status (routes/events.ts).
-    primer_set_status: async (args, user) => {
+    primer_set_status: async (args, user, scopes) => {
       const documentId = typeof args.document_id === 'string' ? args.document_id : '';
       if (!documentId) return err('bad_request', '`document_id` is required.');
       if (args.state !== 'working' && args.state !== 'idle') {
@@ -972,7 +972,10 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         return err('forbidden', 'only the document owner, editors and responders may set a status');
       }
       await setDocumentStatus(documentId, user, args.state);
-      return ok({ statuses: await activeDocumentStatuses(documentId) });
+      // Without documents:read the caller sees only its own status.
+      const statuses = await activeDocumentStatuses(documentId);
+      const mayRead = scopes == null || scopes.includes('documents:read');
+      return ok({ statuses: mayRead ? statuses : statuses.filter((s) => s.by === user.id) });
     },
 
     // ── Thread replies (same core and rules as the REST routes) ─────

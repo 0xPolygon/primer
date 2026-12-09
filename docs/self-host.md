@@ -38,7 +38,7 @@ Register an OIDC client with your provider:
 
 - redirect URI `<AUTH_BASE_URL>/auth/callback`;
 - scopes `openid profile email` (Primer uses standard discovery);
-- the authorization-code flow with a client secret.
+- the authorization-code flow with a client secret sent in the token request body (`client_secret_post`).
 
 A person's Primer user id is the provider's `sub`, created or updated on first
 sign-in. Keep `sub` stable: a new `sub` is a new user.
