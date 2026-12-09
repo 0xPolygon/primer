@@ -16,6 +16,7 @@ export const PUBLIC_PATHS = new Set([
   '/oauth/token',
   '/oauth/revoke',
   '/oauth/device_authorization',
+  '/oauth/device/code',
   '/oauth/device/consent',
 ]);
 
@@ -111,9 +112,6 @@ export function authMiddleware(
       }
       return c.json({ error: 'unauthenticated' }, 401);
     }
-    // The path, plus a device link's user_code so it survives sign-in.
-    const code = c.req.query('user_code');
-    const returnTo = encodeURIComponent(code ? `${path}?user_code=${encodeURIComponent(code)}` : path);
-    return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
+    return c.redirect(`/auth/login?return_to=${encodeURIComponent(path)}`, 302);
   };
 }

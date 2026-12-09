@@ -30,10 +30,12 @@ export function htmlPage(c: Context, title: string, body: string, status = 200) 
 body{font-family:system-ui;max-width:38rem;margin:2rem auto;line-height:1.5;padding:0 1rem}
 h1{font-size:1.5rem;line-height:1.3}
 .note{background:#f4f4f5;padding:.5rem .75rem;border-radius:.25rem;font-size:.9em;color:#27272a}
+.warn{background:#fef3c7;padding:.5rem .75rem;border-radius:.25rem;color:#78350f}
+button:disabled{opacity:.5;cursor:not-allowed}
 label{display:block;margin:.35rem 0}button{padding:.5rem 1rem;margin-right:.5rem;font:inherit;border-radius:.375rem}
 button.primary{background:#18181b;color:#fff;border:1px solid #18181b}
 input[type=text]{width:100%;padding:.4rem;box-sizing:border-box;font:inherit}
-@media (prefers-color-scheme:dark){.note{background:#27272a;color:#e4e4e7}button.primary{background:#fafafa;color:#18181b;border-color:#fafafa}}</style>
+@media (prefers-color-scheme:dark){.note{background:#27272a;color:#e4e4e7}.warn{background:#451a03;color:#fde68a}button.primary{background:#fafafa;color:#18181b;border-color:#fafafa}}</style>
 ${body}`,
     status as 200,
   );
@@ -168,6 +170,9 @@ export function renderConsent(
     unverifiedLabel: boolean;
     clientLabel?: string | null;
     userCode?: string;
+    /** Device flow: where the sign-in was started. Asking for it turns on the
+     *  "I started this sign-in myself" confirmation. */
+    requesterIp?: string;
   },
 ) {
   const name = sanitizeLabel(opts.clientName);
@@ -182,7 +187,12 @@ export function renderConsent(
   const device = opts.unverifiedLabel
     ? `<p class="note">The device supplies the app name${clientLabel ? ` and its own label, &ldquo;${esc(clientLabel)}&rdquo;` : ''}; Primer has not verified them.${
         opts.userCode ? ` Check that your device shows the code <strong>${esc(opts.userCode)}</strong>.` : ''
-      }</p>`
+      }</p>${opts.requesterIp ? `\n<p>Sign-in started from IP address <strong>${esc(opts.requesterIp)}</strong>.</p>` : ''}`
+    : '';
+  // Allow stays disabled until the person confirms; the server checks it too.
+  const confirm = opts.requesterIp !== undefined;
+  const started = confirm
+    ? `<label class="warn"><input type="checkbox" name="started_here" value="on" onchange="document.getElementById('allow').disabled=!this.checked"> I started this sign-in myself, on my own device</label>`
     : '';
   return htmlPage(
     c,
@@ -198,7 +208,8 @@ ${boxes}
 ${full}
 </fieldset>
 <label>Name this access <input type="text" name="label" maxlength="64" value="${esc(name)}"></label>
-<button class="primary" type="submit" name="decision" value="allow">Allow</button>
+${started}
+<button class="primary" id="allow" type="submit" name="decision" value="allow"${confirm ? ' disabled' : ''}>Allow</button>
 <button type="submit" name="decision" value="deny">Deny</button>
 </form>`,
   );
