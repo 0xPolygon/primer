@@ -198,11 +198,13 @@ export function registerDocumentRoutes(
 
     await transactionWithRecord(user, async (tx, record) => {
       // The values before, read under the row lock, so the record says what changed.
+      // NO KEY UPDATE: an event writer holding the event-ordering lock takes
+      // KEY SHARE on this row (its foreign key), which FOR UPDATE would block.
       const [before] = await tx
         .select({ title: documents.title, description: documents.description, visibility: documents.visibility })
         .from(documents)
         .where(eq(documents.id, docId))
-        .for('update');
+        .for('no key update');
       await tx.update(documents).set(updates).where(eq(documents.id, docId));
       const changed: PrimerEventPayloads['document-updated'] = {};
       if (updates.title !== undefined && updates.title !== before.title) {
@@ -323,7 +325,7 @@ export function registerDocumentRoutes(
       const [locked] = (await tx.execute(sql`
         SELECT deleted_at AS "deletedAt",
                EXISTS(SELECT 1 FROM external_shares WHERE document_id = ${docId} AND revoked_at IS NULL) AS "shared"
-        FROM documents WHERE id = ${docId} FOR UPDATE
+        FROM documents WHERE id = ${docId} FOR NO KEY UPDATE
       `)) as unknown as { deletedAt: Date | string | null; shared: boolean }[];
       if (!locked || locked.deletedAt === null) return 'ok' as const;
       const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;

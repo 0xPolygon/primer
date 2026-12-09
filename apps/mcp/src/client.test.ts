@@ -308,6 +308,16 @@ describe('PrimerClient error mapping', () => {
     }
   });
 
+  it("keeps a collaborator route's refusal code from `error`", async () => {
+    const mockFetch = vi.fn(async () => jsonResponse({ error: 'collaborator_exists', message: 'that user is already a collaborator' }, 409));
+    const client = makeClient(mockFetch as unknown as typeof fetch);
+
+    await expect(client.addCollaborator('d1', 'u-2', 'editor')).rejects.toMatchObject({
+      status: 409,
+      refusal: { code: 'collaborator_exists' },
+    });
+  });
+
   it('maps 403 to forbidden', async () => {
     const mockFetch = vi.fn(async () => jsonResponse({ error: 'forbidden' }, 403));
     const client = makeClient(mockFetch as unknown as typeof fetch);

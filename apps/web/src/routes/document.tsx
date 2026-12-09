@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react';
 import { Navigate, Link, useParams, useNavigate, useLocation } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type {
   InboundProtocolMessage,
   OutboundProtocolMessage,
@@ -267,17 +267,17 @@ function DocumentPageInner() {
   const onDocChangeRef = useRef<(row: EventRowDTO) => void>(() => {});
   onDocChangeRef.current = (row: EventRowDTO) => {
     if (row.type === 'status') {
-      void queryClient.invalidateQueries({ queryKey: ['status', docId] });
+      void refetchFresh(queryClient, ['status', docId]);
       return;
     }
     // comment.created, thread.resolved, thread.updated
-    void queryClient.invalidateQueries({ queryKey: ['threads'] });
+    void refetchFresh(queryClient, ['threads']);
   };
   const onResyncRef = useRef<() => void>(() => {});
   onResyncRef.current = () => {
-    void queryClient.invalidateQueries({ queryKey: ['threads'] });
-    void queryClient.invalidateQueries({ queryKey: ['versions', docId] });
-    void queryClient.invalidateQueries({ queryKey: ['status', docId] });
+    void refetchFresh(queryClient, ['threads']);
+    void refetchFresh(queryClient, ['versions', docId]);
+    void refetchFresh(queryClient, ['status', docId]);
   };
 
   const onComposerDirtyChange = useCallback((dirty: boolean) => {
@@ -347,7 +347,7 @@ function DocumentPageInner() {
     if (!docId) return;
     relayedEventsRef.current = [];
     const follower = createVersionFollower({
-      refreshVersions: () => queryClient.refetchQueries({ queryKey: ['versions', docId], exact: true }),
+      refreshVersions: () => refetchFresh(queryClient, ['versions', docId]),
       readState: () => followStateRef.current(),
       // A new navigation re-latches the newest version (lib/viewedVersion.ts).
       navigateToLatest: (id) => navigateRef.current(`/d/${id}`, { replace: true }),
@@ -1114,4 +1114,15 @@ function DocumentPageInner() {
     </div>
     </DraftReporterContext.Provider>
   );
+}
+
+/**
+ * Re-reads `queryKey` from the server now. A read already in flight may have
+ * been answered before the change that prompted this one, and React Query
+ * would hand back that same request while the cache is still empty, so it is
+ * cancelled first.
+ */
+async function refetchFresh(queryClient: QueryClient, queryKey: readonly unknown[]): Promise<void> {
+  await queryClient.cancelQueries({ queryKey });
+  await queryClient.invalidateQueries({ queryKey });
 }
