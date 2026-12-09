@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Y from '@y/y';
-import type { CommentDTO, LivePageInfo, PageTextAnchor, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { LivePageInfo, PageTextAnchor, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
 import type { BridgeFeature, InboundProtocolMessage, OutboundProtocolMessage, SerializableRect } from '../companion/protocol.ts';
 import { handleOpenExternal } from '../companion/client.ts';
 import { ArtifactIframe } from '../components/ArtifactIframe.tsx';
+import { CommentRow, DeletedCommentRow } from '../components/ThreadCard.tsx';
+import { commentRowModels } from '../lib/commentRows.ts';
 import { api } from '../lib/fetch.ts';
 import { useArtifactEvents } from '../lib/useArtifactEvents.tsx';
 import { useMediaQuery } from '../lib/useMediaQuery.ts';
@@ -532,6 +534,7 @@ function useThreads(versionId: string) {
     await refresh();
   };
   return {
+    versionId,
     all,
     refresh,
     open: all.filter((t) => t.resolvedAt === null),
@@ -617,6 +620,9 @@ function PageComments({
               key={t.id}
               thread={t}
               orphaned={range === null}
+              viewerId={viewer.id}
+              versionId={threads.versionId}
+              onChanged={() => void threads.refresh()}
               mayResolve={viewer.isOwner || t.comments[0]?.authorId === viewer.id}
               canReply={viewer.canComment}
               onShow={() => onShow(t.anchor.pid, range)}
@@ -633,6 +639,9 @@ function PageComments({
 function ThreadItem(props: {
   thread: PageThread;
   orphaned: boolean;
+  viewerId: string;
+  versionId: string;
+  onChanged: () => void;
   mayResolve: boolean;
   canReply: boolean;
   onShow: () => void;
@@ -653,13 +662,22 @@ function ThreadItem(props: {
       {orphaned && thread.resolvedAt === null && (
         <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300">Text removed. Resolve this thread when it no longer applies.</p>
       )}
-      <ul className="mt-1 space-y-1">
-        {thread.comments.map((c: CommentDTO) => (
-          <li key={c.id} className="text-sm text-neutral-900 dark:text-neutral-100">
-            <span className="font-medium">{c.authorDisplayName}</span> {c.deletedAt ? <em className="text-neutral-600 dark:text-neutral-400">deleted</em> : c.body}
-          </li>
-        ))}
-      </ul>
+      <div className="mt-1 text-xs">
+        {commentRowModels(thread, props.viewerId, Date.now()).map((r, i) =>
+          r.mode === 'deleted' ? (
+            <DeletedCommentRow key={r.comment.id} comment={r.comment} isReply={i > 0} canUndo={r.canUndo} versionId={props.versionId} onChanged={props.onChanged} />
+          ) : (
+            <CommentRow
+              key={r.comment.id}
+              comment={r.comment}
+              isReply={i > 0}
+              isAuthor={r.comment.authorId === props.viewerId}
+              versionId={props.versionId}
+              onChanged={props.onChanged}
+            />
+          ),
+        )}
+      </div>
       <div className="mt-2 flex items-center gap-1">
         {props.canReply && thread.resolvedAt === null && (
           <input

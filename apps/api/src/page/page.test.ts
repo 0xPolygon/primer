@@ -61,6 +61,7 @@ async function uploadPage(app: ReturnType<typeof createApp>, html: string): Prom
   const fd = new FormData();
   fd.append('file', new Blob([html], { type: 'text/html' }), 'page.html');
   fd.append('title', 'Live page');
+  fd.append('mode', 'live');
   const up = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
   expect(up.status).toBe(200);
   return ((await up.json()) as UploadResponse).documentId;
@@ -154,6 +155,7 @@ describe('live HTML pages', () => {
     const fd = new FormData();
     fd.append('file', new Blob([PAGE], { type: 'text/html' }), 'page.html');
     fd.append('title', 'Live page');
+    fd.append('mode', 'live');
     const up = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
     expect(up.status).toBe(200);
     const { documentId } = (await up.json()) as UploadResponse;

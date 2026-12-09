@@ -61,10 +61,8 @@ export function UploadPage() {
       fd.append('file', file);
       fd.append('title', title);
       if (description) fd.append('description', description);
-      // Until /api/me says whether the server runs live documents, a Markdown
-      // or HTML upload takes the server's default unless Immutable was picked.
-      if (!livable || (me.data && !serverRunsLive) || mode === 'immutable') fd.append('mode', 'immutable');
-      else if (serverRunsLive) fd.append('mode', 'live');
+      // The server makes an upload without a mode immutable: ask for live.
+      fd.append('mode', liveAvailable && mode === 'live' ? 'live' : 'immutable');
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
       if (!res.ok) {

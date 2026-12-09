@@ -15,7 +15,7 @@ describe('transformHtml', () => {
     // User <script> is preserved — the iframe sandbox is the JS defense.
     expect(out.html).toContain('document.querySelector("h1").click();');
     // Companion script is injected by inject.ts after sanitization.
-    expect(out.html).toContain('<script src="/companion/v1.js"');
+    expect(out.html).toContain('<script src="/companion/v1.js?v=');
     // Storage polyfill is injected at the top of <head>.
     expect(out.html).toContain(STORAGE_POLYFILL_JS);
     expect(out.html).toMatch(/<head><script>/);
@@ -95,7 +95,7 @@ describe('transformHtml', () => {
     expect(out.html).toContain('d="M0,0 L7,3 L0,6 Z"');
     expect(out.html).toContain('marker-end="url(#ah)"');
     expect(out.html).toContain('data-theme="light"');
-    expect(out.html).toContain('<script src="/companion/v1.js"');
+    expect(out.html).toContain('<script src="/companion/v1.js?v=');
     expect(out.html).toContain(STORAGE_POLYFILL_JS);
   });
 });

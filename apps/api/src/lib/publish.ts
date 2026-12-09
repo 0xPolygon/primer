@@ -54,6 +54,9 @@ export interface PublishInput {
   /** New documents only: the mode the caller asked for, unparsed
    *  (`parseDocumentMode`). Fixed at creation. */
   mode?: unknown;
+  /** New documents only: an omitted `mode` is live when the server runs live
+   *  documents (hosted MCP). Otherwise it is immutable. */
+  liveByDefault?: boolean;
   /** A live document's frozen export (live/freeze.ts). Besides these, a live
    *  document gains later versions only as a live HTML page's new base
    *  (page/service.ts); its threads stay on version 1 either way. */
@@ -291,7 +294,7 @@ async function publishDocumentUnlocked(
   // upload of one): the previous base's pids, empty for a new page.
   let pagePrevious: PidInfo[] | null = null;
   if (existingId === undefined) {
-    const parsed = parseDocumentMode(input.mode, input.format, hubConfigured());
+    const parsed = parseDocumentMode(input.mode, input.format, hubConfigured(), input.liveByDefault);
     if (!parsed.ok) return refuse(400, 'bad_request', parsed.message, "Pass mode 'immutable'.", 'validation_failed');
     mode = parsed.mode;
     if (mode === 'live' && input.format === 'html') pagePrevious = [];

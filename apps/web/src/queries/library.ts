@@ -4,13 +4,18 @@ import { api } from '../lib/fetch.ts';
 
 const LIBRARY_KEY = ['library'] as const;
 
+/** An older server sends documents without `present`: read it as nobody. */
+export function withPresent(body: LibraryResponse): LibraryResponse {
+  return { ...body, documents: body.documents.map((d) => ({ ...d, present: d.present ?? [] })) };
+}
+
 export function useLibraryQuery() {
   return useQuery({
     queryKey: LIBRARY_KEY,
     queryFn: async ({ signal }): Promise<LibraryResponse> => {
       const res = await api('/api/library', { signal });
       if (!res.ok) throw new Error(`library fetch failed: ${res.status}`);
-      return res.json();
+      return withPresent((await res.json()) as LibraryResponse);
     },
     staleTime: 30_000,
     // Live documents show who is in them now: keep that fresh while the library is open.

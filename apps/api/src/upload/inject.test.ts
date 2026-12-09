@@ -37,19 +37,19 @@ describe('injectCompanionScript', () => {
   it('adds the script tag as the last child of <body>', () => {
     const out = inject('<html><body><p>hi</p></body></html>');
     expect(out).toMatch(
-      /<p>hi<\/p><script src="\/companion\/v1\.js" defer=""><\/script><\/body>/
+      /<p>hi<\/p><script src="\/companion\/v1\.js\?v=[0-9a-f]{12}" defer=""><\/script><\/body>/
     );
   });
 
   it('works when source has no explicit <body> (parse5 normalizes)', () => {
     const out = inject('<p>standalone</p>');
     expect(out).toContain('<body>');
-    expect(out).toContain('<script src="/companion/v1.js"');
+    expect(out).toContain('<script src="/companion/v1.js?v=');
   });
 
   it('adds exactly one script tag even when called once', () => {
     const out = inject('<html><body></body></html>');
-    const matches = out.match(/<script src="\/companion\/v1\.js"/g);
+    const matches = out.match(/<script src="\/companion\/v1\.js\?v=/g);
     expect(matches?.length).toBe(1);
   });
 });
@@ -188,10 +188,10 @@ describe('injection composition', () => {
     expect(out).toContain(STORAGE_POLYFILL_JS);
     // Companion is the LAST child of <body>.
     expect(out).toMatch(
-      /<p>hi<\/p><script src="\/companion\/v1\.js" defer=""><\/script><\/body>/
+      /<p>hi<\/p><script src="\/companion\/v1\.js\?v=[0-9a-f]{12}" defer=""><\/script><\/body>/
     );
     // Exactly one of each.
-    expect(out.match(/<script src="\/companion\/v1\.js"/g)?.length).toBe(1);
+    expect(out.match(/<script src="\/companion\/v1\.js\?v=/g)?.length).toBe(1);
     expect(
       out.match(new RegExp(STORAGE_POLYFILL_JS.split('\n')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))?.length,
     ).toBe(1);

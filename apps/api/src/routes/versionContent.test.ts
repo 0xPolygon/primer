@@ -44,7 +44,7 @@ describe('GET /api/versions/:versionId/content', () => {
 
       const html = await res.text();
       expect(html).toContain('<h1>Sample</h1>');
-      expect(html).toContain('<script src="/companion/v1.js"');
+      expect(html).toContain('<script src="/companion/v1.js?v=');
     } finally {
       await rm(root, { recursive: true, force: true });
     }

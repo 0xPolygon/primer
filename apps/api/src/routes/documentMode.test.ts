@@ -10,6 +10,7 @@ import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS } from '../test/harness.ts';
+import { parseDocumentMode } from '../lib/documentMode.ts';
 
 // y/hub is configured; a new live document's content is seeded into its room.
 const seeded = vi.hoisted(() => [] as { documentId: string; creatorId: string; markdown: string }[]);
@@ -44,9 +45,27 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
 describe('documents.mode', () => {
   beforeEach(() => void (seeded.length = 0));
 
-  it('creating a document defaults to live, seeded with its content as its creator', async () => {
+  it('an upload without a mode is immutable, as existing REST and stdio clients expect', async () => {
     await withApp(async (app) => {
       const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });
+      expect(res.status).toBe(200);
+      const { documentId } = (await res.json()) as UploadResponse;
+      expect(seeded).toEqual([]);
+      const detail = await app.request(`/api/documents/${documentId}`);
+      expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
+    });
+  });
+
+  it('only hosted MCP (liveByDefault) makes an omitted mode live', () => {
+    expect(parseDocumentMode(undefined, 'html', true)).toEqual({ ok: true, mode: 'immutable' });
+    expect(parseDocumentMode(undefined, 'html', true, true)).toEqual({ ok: true, mode: 'live' });
+    expect(parseDocumentMode(undefined, 'text', true, true)).toEqual({ ok: true, mode: 'immutable' });
+    expect(parseDocumentMode(undefined, 'markdown', false, true)).toEqual({ ok: true, mode: 'immutable' });
+  });
+
+  it('creating a live document seeds it with its content as its creator', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('live') });
       expect(res.status).toBe(200);
       const { documentId } = (await res.json()) as UploadResponse;
       expect(seeded).toEqual([{ documentId, creatorId: 'mock-user-1', markdown: '# Hello\n\nbody' }]);

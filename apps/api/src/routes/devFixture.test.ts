@@ -33,7 +33,7 @@ describe('GET /dev/fixtures/anchoring.html', () => {
 
     const body = await res.text();
     expect(body).toContain('Primer anchoring fixture');
-    expect(body).toContain('<script src="/companion/v1.js"');
+    expect(body).toContain('<script src="/companion/v1.js?v=');
   });
 
   it('is NOT registered when NODE_ENV=production', async () => {

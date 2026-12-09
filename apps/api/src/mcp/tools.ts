@@ -553,6 +553,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         filename: `content.${FORMAT_EXTENSION[format]}`,
         format,
         mode: args.mode,
+        liveByDefault: true,
       });
       if (!result.ok) return refusalErr(result.refusal);
       return ok({

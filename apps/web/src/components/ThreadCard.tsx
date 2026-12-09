@@ -123,16 +123,19 @@ const footerButtonClass =
  * feedback had been left. The row stays, and its author gets an Undo for as
  * long as the server will honour one.
  */
-function DeletedCommentRow({
+export function DeletedCommentRow({
   comment,
   isReply,
   canUndo,
   versionId,
+  onChanged,
 }: {
   comment: CommentDTO;
   isReply: boolean;
   canUndo: boolean;
   versionId: string;
+  /** Fires after a restore, for lists that don't read the threads query. */
+  onChanged?: () => void;
 }) {
   const restore = useRestoreComment(versionId, comment.id);
 
@@ -149,7 +152,7 @@ function DeletedCommentRow({
         {canUndo && (
           <button
             type="button"
-            onClick={() => restore.mutate()}
+            onClick={() => restore.mutate(undefined, { onSuccess: () => onChanged?.() })}
             disabled={restore.isPending}
             className="rounded px-1 py-0.5 text-[11px] font-medium text-blue-600 underline decoration-dotted hover:bg-blue-50 disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-950/40"
           >
@@ -164,12 +167,13 @@ function DeletedCommentRow({
   );
 }
 
-function CommentRow({
+export function CommentRow({
   comment,
   isReply,
   isAuthor,
   versionId,
   onStartEditing,
+  onChanged,
 }: {
   comment: CommentDTO;
   isReply: boolean;
@@ -178,6 +182,8 @@ function CommentRow({
   /** Fires when this comment enters edit mode — used to focus the parent
    *  thread's anchor in the iframe. */
   onStartEditing?: () => void;
+  /** Fires after an edit or delete, for lists that don't read the threads query. */
+  onChanged?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -244,7 +250,7 @@ function CommentRow({
             <button
               type="button"
               disabled={del.isPending}
-              onClick={() => del.mutate(undefined, { onSuccess: () => setConfirmingDelete(false) })}
+              onClick={() => del.mutate(undefined, { onSuccess: () => (setConfirmingDelete(false), onChanged?.()) })}
               className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-red-700 disabled:opacity-50"
             >
               Delete
@@ -280,7 +286,7 @@ function CommentRow({
               onClick={() => {
                 edit.mutate(
                   { body: draft.trim(), mentions: editMentions },
-                  { onSuccess: () => setEditing(false) }
+                  { onSuccess: () => (setEditing(false), onChanged?.()) }
                 );
               }}
               className="rounded bg-neutral-900 px-2.5 py-1 text-xs text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200"

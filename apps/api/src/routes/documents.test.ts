@@ -492,7 +492,7 @@ describe('POST /api/documents/:docId/versions', () => {
       expect(combined).toContain('data-theme="light"');
       // Primer-authored Markdown carries the theme-ownership marker.
       expect(combined).toContain('data-primer-theme="managed"');
-      expect(combined).toContain('<script src="/companion/v1.js"');
+      expect(combined).toContain('<script src="/companion/v1.js?v=');
       expect(combined).not.toContain('---'); // frontmatter stripped
     } finally {
       await rm(root, { recursive: true, force: true });
