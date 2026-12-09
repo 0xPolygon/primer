@@ -14,6 +14,7 @@ import {
   type Visibility,
 } from '../lib/permissions.ts';
 import { hasScope, insufficientScope } from '../auth/scopes.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 export function registerDocumentRoutes(
   app: Hono<{ Variables: AppVariables }>,
@@ -191,7 +192,14 @@ export function registerDocumentRoutes(
       if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
     }
 
-    await db.update(documents).set({ ...updates, updatedVia: user.via }).where(eq(documents.id, docId));
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx.update(documents).set(updates).where(eq(documents.id, docId));
+      const fields = (['title', 'description'] as const).filter((f) => f in updates);
+      if (fields.length > 0) record({ documentId: docId, type: 'document-updated', payload: { fields } });
+      if (updates.visibility !== undefined && updates.visibility !== existing.visibility) {
+        record({ documentId: docId, type: 'visibility-changed', payload: { visibility: updates.visibility } });
+      }
+    });
     // A publish-only credential learns the outcome, never the document's metadata.
     if (!hasScope(c, 'documents:read') && !hasScope(c, 'documents:write')) {
       return c.json({ id: docId, visibility: updates.visibility! }, 200);
@@ -250,7 +258,10 @@ export function registerDocumentRoutes(
       deletedAt = existing.deletedAt;
     } else {
       deletedAt = new Date();
-      await db.update(documents).set({ deletedAt, deletedVia: user.via }).where(eq(documents.id, docId));
+      await transactionWithRecord(user, async (tx, record) => {
+        await tx.update(documents).set({ deletedAt }).where(eq(documents.id, docId));
+        record({ documentId: docId, type: 'document-deleted', payload: {} });
+      });
     }
 
     return c.json({ id: docId, deletedAt: deletedAt.toISOString() }, 200);
@@ -284,7 +295,7 @@ export function registerDocumentRoutes(
     // Restoring brings back any unrevoked external share, so that needs
     // documents:share_external too. Checked under the row lock, so the share
     // state read is the one the restore acts on.
-    const outcome = await db.transaction(async (tx) => {
+    const outcome = await transactionWithRecord(user, async (tx, record) => {
       const [locked] = (await tx.execute(sql`
         SELECT deleted_at AS "deletedAt",
                EXISTS(SELECT 1 FROM external_shares WHERE document_id = ${docId} AND revoked_at IS NULL) AS "shared"
@@ -294,7 +305,8 @@ export function registerDocumentRoutes(
       const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
       if (Date.now() - new Date(locked.deletedAt).getTime() > THIRTY_DAYS_MS) return 'expired' as const;
       if (locked.shared && !hasScope(c, 'documents:share_external')) return 'needs_share_external' as const;
-      await tx.update(documents).set({ deletedAt: null, deletedVia: user.via }).where(eq(documents.id, docId));
+      await tx.update(documents).set({ deletedAt: null }).where(eq(documents.id, docId));
+      record({ documentId: docId, type: 'document-restored', payload: {} });
       return 'ok' as const;
     });
     if (outcome === 'expired') {
@@ -464,14 +476,16 @@ export function registerDocumentRoutes(
     await deps.storage.put(storageKey, transformedBytes);
 
     try {
-      await db.insert(versions).values({
-        id: versionId,
-        documentId: docId,
-        versionNumber: nextNumber,
-        storageKey,
-        sizeBytes: transformedBytes.byteLength,
-        versionNote,
-        createdVia: user.via,
+      await transactionWithRecord(user, async (tx, record) => {
+        await tx.insert(versions).values({
+          id: versionId,
+          documentId: docId,
+          versionNumber: nextNumber,
+          storageKey,
+          sizeBytes: transformedBytes.byteLength,
+          versionNote,
+        });
+        record({ documentId: docId, versionId, type: 'version-added', payload: { versionNumber: nextNumber } });
       });
     } catch (err) {
       try { await deps.storage.delete(storageKey); } catch {}

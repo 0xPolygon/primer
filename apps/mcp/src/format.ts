@@ -12,7 +12,7 @@ import { isElementPathAnchor, isTextRangeAnchor } from '@polygonlabs/primer-api-
  *
  *   > <selectorText OR innerText OR "(no quote)">
  *   [open|resolved]
- *   **<author>** — <body> (<createdAt>)
+ *   **<author>** [(via <authorization>, agent <agent>)] — <body> (<createdAt>)
  *   ...
  *
  * Tombstoned (`deletedAt != null`) comments render as a single `(deleted)`
@@ -61,12 +61,23 @@ function anchorQuote(anchor: ThreadDTO['anchor']): string {
   return '(no quote)';
 }
 
-/** Author labels carry grant and agent names: untrusted text inside `**…**`. */
+/** Names and labels are untrusted text inside `**…**`. */
 function escapeMarkdown(s: string): string {
   return s.replace(/[\\`*_[\]<>]/g, '\\$&');
 }
 
+/** The principal first, then the authorization and agent labels. */
+function renderAuthor(comment: CommentDTO): string {
+  const via = comment.via;
+  const extra: string[] = [];
+  if (via?.kind === 'api_key' || via?.kind === 'oauth_grant') {
+    extra.push(`via ${escapeMarkdown(via.label || (via.kind === 'api_key' ? 'an API key' : 'an app'))}`);
+  }
+  if (via?.agent) extra.push(`agent ${escapeMarkdown(via.agent.label)}`);
+  return `**${escapeMarkdown(comment.authorDisplayName)}**${extra.length > 0 ? ` (${extra.join(', ')})` : ''}`;
+}
+
 function renderComment(comment: CommentDTO): string {
   if (comment.deletedAt !== null) return '(deleted)';
-  return `**${escapeMarkdown(comment.authorDisplayName)}** — ${comment.body} (${comment.createdAt})`;
+  return `${renderAuthor(comment)} — ${comment.body} (${comment.createdAt})`;
 }

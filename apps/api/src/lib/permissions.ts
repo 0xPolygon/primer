@@ -39,17 +39,17 @@ export function canManage(role: EffectiveRole): boolean {
 }
 
 /**
- * Editing, deleting or restoring a comment. Its author's own act (a session,
- * or an authorization holding `decide`) may touch any of their comments; any
- * other authorization only the comments it wrote itself.
+ * Editing, deleting or restoring a comment (D8). A session acts for its
+ * principal and may touch any of their comments; an authorization only the
+ * comments it wrote itself.
  */
 export function mayEditComment(
   user: { id: string; via: Provenance },
   comment: { authorId: string; via: Provenance | null },
 ): boolean {
   if (comment.authorId !== user.id) return false;
-  if (user.via.ownAct) return true;
-  return user.via.authId !== null && comment.via?.authId === user.via.authId;
+  if (user.via.kind === 'session') return true;
+  return user.via.authId !== null && comment.via?.kind === user.via.kind && comment.via.authId === user.via.authId;
 }
 
 /**

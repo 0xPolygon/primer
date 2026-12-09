@@ -182,12 +182,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
-        },
-        "updated_via": {
-          "name": "updated_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -473,12 +467,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "granted_via": {
-          "name": "granted_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -787,24 +775,6 @@
         "deleted_at": {
           "name": "deleted_at",
           "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_via": {
-          "name": "created_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_via": {
-          "name": "updated_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_via": {
-          "name": "deleted_via",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         }
@@ -1198,12 +1168,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "created_via": {
-          "name": "created_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -2696,12 +2660,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "created_via": {
-          "name": "created_via",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {

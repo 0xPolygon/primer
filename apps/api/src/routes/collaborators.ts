@@ -20,6 +20,7 @@ import {
   type CollaboratorRole,
   type Visibility,
 } from '../lib/permissions.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 async function loadDocForManage(
   docId: string,
@@ -129,14 +130,16 @@ export function registerCollaboratorRoutes(
     const id = uuidv7();
     const createdAt = new Date();
     try {
-      await db.insert(documentCollaborators).values({
-        id,
-        documentId: docId,
-        userId: targetUserId,
-        role,
-        grantedBy: user.id,
-        grantedVia: user.via,
-        createdAt,
+      await transactionWithRecord(user, async (tx, record) => {
+        await tx.insert(documentCollaborators).values({
+          id,
+          documentId: docId,
+          userId: targetUserId,
+          role,
+          grantedBy: user.id,
+          createdAt,
+        });
+        record({ documentId: docId, type: 'collaborator-added', payload: { userId: targetUserId, role } });
       });
     } catch (err) {
       const pgErr = err as { code?: string; cause?: { code?: string } };
@@ -198,10 +201,13 @@ export function registerCollaboratorRoutes(
       .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
     if (!existing) return c.json({ error: 'not_found' }, 404);
 
-    await db
-      .update(documentCollaborators)
-      .set({ role })
-      .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx
+        .update(documentCollaborators)
+        .set({ role })
+        .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+      record({ documentId: docId, type: 'collaborator-role-changed', payload: { userId: targetUserId, role } });
+    });
 
     const [row] = await db
       .select({
@@ -233,9 +239,13 @@ export function registerCollaboratorRoutes(
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    await db
-      .delete(documentCollaborators)
-      .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+    await transactionWithRecord(user, async (tx, record) => {
+      const removed = await tx
+        .delete(documentCollaborators)
+        .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)))
+        .returning({ userId: documentCollaborators.userId });
+      if (removed.length > 0) record({ documentId: docId, type: 'collaborator-removed', payload: { userId: targetUserId } });
+    });
     return new Response(null, { status: 204 });
   });
 }

@@ -42,8 +42,6 @@ CREATE TABLE IF NOT EXISTS "rate_limit_buckets" (
 --> statement-breakpoint
 ALTER TABLE "comments" ADD COLUMN IF NOT EXISTS "via" jsonb;
 --> statement-breakpoint
-ALTER TABLE "comments" ADD COLUMN IF NOT EXISTS "updated_via" jsonb;
---> statement-breakpoint
 ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "client_id" text;
 --> statement-breakpoint
 ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "requested_scopes" text[];
@@ -54,17 +52,7 @@ ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "grant_id" uuid;
 --> statement-breakpoint
 ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "label" text;
 --> statement-breakpoint
-ALTER TABLE "document_collaborators" ADD COLUMN IF NOT EXISTS "granted_via" jsonb;
---> statement-breakpoint
-ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "created_via" jsonb;
---> statement-breakpoint
-ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "updated_via" jsonb;
---> statement-breakpoint
-ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "deleted_via" jsonb;
---> statement-breakpoint
 ALTER TABLE "events" ADD COLUMN IF NOT EXISTS "via" jsonb;
---> statement-breakpoint
-ALTER TABLE "external_shares" ADD COLUMN IF NOT EXISTS "created_via" jsonb;
 --> statement-breakpoint
 ALTER TABLE "oauth_access_tokens" ADD COLUMN IF NOT EXISTS "grant_id" uuid;
 --> statement-breakpoint
@@ -85,8 +73,6 @@ ALTER TABLE "oauth_refresh_tokens" ADD COLUMN IF NOT EXISTS "grant_id" uuid;
 ALTER TABLE "oauth_refresh_tokens" ADD COLUMN IF NOT EXISTS "resource_path" text;
 --> statement-breakpoint
 ALTER TABLE "threads" ADD COLUMN IF NOT EXISTS "resolved_via" jsonb;
---> statement-breakpoint
-ALTER TABLE "versions" ADD COLUMN IF NOT EXISTS "created_via" jsonb;
 --> statement-breakpoint
 DO $$ BEGIN
   ALTER TABLE "oauth_consent_requests" ADD CONSTRAINT "oauth_consent_requests_session_id_sessions_id_fk" FOREIGN KEY ("session_id") REFERENCES "public"."sessions"("id") ON DELETE cascade ON UPDATE no action;

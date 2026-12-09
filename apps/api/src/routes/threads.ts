@@ -11,7 +11,8 @@ import { db } from '../db/client.ts';
 import { validateAndCleanMentions } from '../notifications/mentions.ts';
 import type { Visibility } from '../lib/permissions.ts';
 import { effectiveRole, canRead, canComment, loadCollaboratorRole } from '../lib/permissions.ts';
-import { actorLabel, viaDTO } from '../lib/provenance.ts';
+import { viaDTO } from '../lib/provenance.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 async function loadDocContextForVersion(
   versionId: string,
@@ -96,7 +97,7 @@ function commentToDTO(row: CommentRow): CommentDTO {
     id: row.id,
     threadId: row.threadId,
     authorId: row.authorId,
-    authorDisplayName: actorLabel(row.authorDisplayName, row.via),
+    authorDisplayName: row.authorDisplayName,
     body: isTombstoned ? '' : row.body,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
@@ -113,8 +114,7 @@ function threadToDTO(row: ThreadRow, threadComments: CommentRow[]): ThreadDTO {
     anchor: row.anchor as ThreadDTO['anchor'],
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
-    resolvedByDisplayName:
-      row.resolvedByDisplayName === null ? null : actorLabel(row.resolvedByDisplayName, row.resolvedVia),
+    resolvedByDisplayName: row.resolvedByDisplayName,
     resolvedVia: viaDTO(row.resolvedVia),
     createdAt: row.createdAt.toISOString(),
     comments: threadComments.map(commentToDTO),
@@ -431,10 +431,13 @@ export function registerThreadRoutes(
     if (authz === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (authz === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    await db
-      .update(threads)
-      .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
-      .where(eq(threads.id, threadId));
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx
+        .update(threads)
+        .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
+        .where(eq(threads.id, threadId));
+      record({ documentId: ctx.docId, type: 'thread-reopened', payload: { threadId } });
+    });
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);

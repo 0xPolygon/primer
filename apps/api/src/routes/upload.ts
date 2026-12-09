@@ -6,10 +6,10 @@ import { documents, versions } from '../db/schema.ts';
 import { validateUpload } from '../upload/validate.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
-import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
 import { resolveCreateVisibility } from '../lib/permissions.ts';
 import { insufficientScope, tokenScopes } from '../auth/scopes.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 export function registerUploadRoute(
   app: Hono<{ Variables: AppVariables }>,
@@ -92,14 +92,13 @@ export function registerUploadRoute(
     await deps.storage.put(storageKey, transformedBytes);
 
     try {
-      await db.transaction(async (tx) => {
+      await transactionWithRecord(user, async (tx, record) => {
         await tx.insert(documents).values({
           id: documentId,
           title: validated.title,
           description: validated.description,
           uploaderId: user.id,
           visibility,
-          createdVia: user.via,
         });
         await tx.insert(versions).values({
           id: versionId,
@@ -108,8 +107,8 @@ export function registerUploadRoute(
           storageKey,
           sizeBytes: transformedBytes.byteLength,
           versionNote: null,
-          createdVia: user.via,
         });
+        record({ documentId, versionId, type: 'document-created', payload: { visibility } });
       });
     } catch (err) {
       logger.warn({ err, storageKey }, 'db insert failed; attempting compensating delete');

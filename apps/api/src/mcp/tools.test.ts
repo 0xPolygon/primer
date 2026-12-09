@@ -895,6 +895,20 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
     audience: 'artifact',
   };
 
+  it('refuses a write in the `primer` namespace (D16)', async () => {
+    await seedUser('tools-ev-reserved');
+    const { docId } = await seedDocOwnedBy('tools-ev-reserved');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const sent = await handlers.primer_send_events(
+        { documentId: docId, events: [{ ...validEvent, namespace: 'primer/lifecycle' }] },
+        asUserArg('tools-ev-reserved'),
+      );
+      expect(sent.isError).toBe(true);
+      expect(JSON.parse(sent.content[0].text).code).toBe('bad_request');
+    });
+  });
+
   it('writes an atomic batch and reads it back, audience-aware', async () => {
     await seedUser('tools-ev-owner');
     await seedUser('tools-ev-collab');

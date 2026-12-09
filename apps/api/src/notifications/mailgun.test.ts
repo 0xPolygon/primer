@@ -12,7 +12,7 @@ function args(over: Partial<NotifyCommentArgs> = {}): NotifyCommentArgs {
     doc: { id: 'doc-1', title: 'Test Doc' },
     version: { id: 'v-1', versionNumber: 3 },
     thread: { id: 'thread-abc' },
-    comment: { id: '0198c5a0-0000-7000-8000-0000000000c1', body: 'hello @Alice', createdAt: NOW },
+    comment: { id: 'c-1', body: 'hello @Alice', createdAt: NOW },
     mentionedUserIds: ['mock-user-2'],
     participantUserIds: [],
     uploaderUserId: null,
@@ -258,7 +258,7 @@ describe('MailgunNotifier.notifyComment', () => {
 
 function collabArgs(over: Partial<NotifyCollaboratorAddedArgs> = {}): NotifyCollaboratorAddedArgs {
   return {
-    docId: '0198c5a0-0000-7000-8000-0000000000d1',
+    docId: 'doc-1',
     docTitle: 'Test Doc',
     addedUserId: 'mock-user-2',
     addedByUserId: 'mock-user-1',
@@ -314,10 +314,10 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
     expect(form.to).toBe('two@p.t');
     expect(form.subject).toBe(`You were added to 'Test Doc' on Primer`);
     expect(form.text).toContain('User One added you as an editor');
-    expect(form.text).toContain('https://primer.example/d/0198c5a0-0000-7000-8000-0000000000d1');
+    expect(form.text).toContain('https://primer.example/d/doc-1');
     expect(form.html).toContain('User One');
     expect(form.html).toContain('added you as an <strong>editor</strong>');
-    expect(form.html).toContain('href="https://primer.example/d/0198c5a0-0000-7000-8000-0000000000d1"');
+    expect(form.html).toContain('href="https://primer.example/d/doc-1"');
   });
 
   it('renders commenter role text', async () => {
