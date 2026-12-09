@@ -11,7 +11,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import { LEGACY_FULL_ACCESS, expandConsent } from '@polygonlabs/primer-api-types';
+import { FULL_ACCESS } from '@polygonlabs/primer-api-types';
 import { createApp, type AppVariables } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
@@ -31,17 +31,18 @@ const SCRATCH_DB = `${testUrl.pathname.slice(1)}_upgrade_scratch`;
 const scratchUrl = new URL(testUrl);
 scratchUrl.pathname = `/${SCRATCH_DB}`;
 
-// What 0015 must produce, as literals: the SQL backfill and the read path
-// (normalizeStoredScopes) both have to match them.
-const LEGACY_KEY = [
-  'documents:read', 'documents:write', 'comments:write', 'events:write', 'collaborators:manage',
-  'users:read', 'documents:publish', 'documents:share_external', 'documents:delete',
-];
-const D15 = [
-  'documents:read', 'documents:write', 'comments:write', 'events:write', 'collaborators:manage',
-  'users:read', 'documents:publish',
+// The cutover table (spec "Cutover"), as literals the SQL backfill must match:
+// unscoped keys and OAuth grants get all five bundles; scoped keys and service
+// tokens keep exactly their scopes.
+const ALL_FIVE = [
+  'documents:read', 'users:read',
+  'documents:write', 'comments:write', 'events:write', 'folders:write',
+  'collaborators:manage', 'documents:publish',
+  'documents:share_external',
+  'documents:delete',
 ];
 const PADD = ['documents:read', 'documents:write', 'events:write', 'collaborators:manage', 'users:read'];
+const SERVICE = ['documents:read', 'documents:write'];
 const sorted = (xs: readonly string[]) => [...xs].sort();
 
 let scratch: ReturnType<typeof postgres>;
@@ -129,7 +130,7 @@ beforeAll(async () => {
   await scratch`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, scopes) VALUES
                 (${ids.padd}, 'padd-user', 'padd', ${paddKey.tokenHash}, ${paddKey.tokenPrefix}, ${PADD}),
                 (${ids.service}, 'service-claude', 'claude tag', ${serviceKey.tokenHash}, ${serviceKey.tokenPrefix},
-                 ${['documents:read', 'documents:write']})`;
+                 ${SERVICE})`;
   await scratch`INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types) VALUES
                 (${ids.clientRow}, ${CLIENT_ID}, 'Claude', '["https://claude.ai/api/mcp/auth_callback"]'::jsonb,
                  '["authorization_code","refresh_token"]'::jsonb)`;
@@ -156,30 +157,35 @@ afterAll(async () => {
 });
 
 describe('upgrading a database that already holds credentials', () => {
-  it('no credential widens beyond D15', async () => {
-    expect(sorted(LEGACY_KEY)).toEqual(sorted(LEGACY_FULL_ACCESS));
-    expect(sorted(D15)).toEqual(sorted(expandConsent('read write share')!));
+  it('writes the cutover table: nothing left unscoped, nothing added to scoped keys', async () => {
+    expect(sorted(ALL_FIVE)).toEqual(sorted(FULL_ACCESS));
 
     const keys = await scratch`SELECT id, scopes FROM api_tokens`;
     const scopesOf = (id: string) => sorted(keys.find((k) => k.id === id)!.scopes);
-    expect(scopesOf(ids.pat)).toEqual(sorted(LEGACY_KEY));
-    expect(scopesOf(ids.padd)).toEqual(sorted([...PADD, 'documents:publish']));
-    expect(scopesOf(ids.service)).toEqual(sorted(['documents:read', 'documents:write', 'documents:publish']));
+    expect(scopesOf(ids.pat)).toEqual(sorted(ALL_FIVE));
+    expect(scopesOf(ids.padd)).toEqual(sorted(PADD));
+    expect(scopesOf(ids.service)).toEqual(sorted(SERVICE));
+    const [{ n: unscoped }] = await scratch`SELECT count(*) AS n FROM api_tokens WHERE scopes IS NULL`;
+    expect(Number(unscoped)).toBe(0);
 
     const [grant] = await scratch`SELECT scopes, label, resource_path FROM oauth_consents WHERE id = ${ids.consent}`;
-    expect(sorted(grant.scopes)).toEqual(sorted(D15));
+    expect(sorted(grant.scopes)).toEqual(sorted(ALL_FIVE));
     expect(grant).toMatchObject({ label: 'Claude', resource_path: '/mcp' });
-    const [refreshRow] = await scratch`SELECT grant_id FROM oauth_refresh_tokens WHERE id = ${ids.refresh}`;
-    expect(refreshRow.grant_id).toBe(ids.consent);
-
-    const [{ n }] = await scratch`
-      SELECT (SELECT count(*) FROM api_tokens WHERE 'decide' = ANY(scopes))
-           + (SELECT count(*) FROM oauth_consents WHERE scopes ? 'decide') AS n`;
-    expect(Number(n)).toBe(0);
+    for (const table of ['oauth_refresh_tokens', 'oauth_access_tokens']) {
+      const rows = await scratch.unsafe(`SELECT grant_id, scopes FROM ${table}`);
+      expect(rows.map((r) => ({ grant: r.grant_id, scopes: sorted(r.scopes) }))).toEqual([
+        { grant: ids.consent, scopes: sorted(ALL_FIVE) },
+      ]);
+    }
   });
 
-  it('no document stranded', async () => {
+  it('every existing credential authenticates with its cutover scopes', async () => {
     await copyMigratedRows();
+    expect(sorted(await resolvedScopes(pat.token))).toEqual(sorted(ALL_FIVE));
+    expect(sorted(await resolvedScopes(paddKey.token))).toEqual(sorted(PADD));
+    expect(sorted(await resolvedScopes(serviceKey.token))).toEqual(sorted(SERVICE));
+    expect(sorted(await resolvedScopes(access.token))).toEqual(sorted(ALL_FIVE));
+
     const a = app();
     const tokens: Record<string, string> = {
       'mock-user-1': pat.token,
@@ -194,7 +200,7 @@ describe('upgrading a database that already holds credentials', () => {
     }
   });
 
-  it('pre-cutover refresh still works', async () => {
+  it('a pre-cutover refresh token rotates and keeps every scope', async () => {
     await copyMigratedRows();
     const a = app();
     const res = await a.request('/oauth/token', {
@@ -204,7 +210,7 @@ describe('upgrading a database that already holds credentials', () => {
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { access_token: string; scope: string };
-    expect(body.scope).toBe('read write share');
+    expect(body.scope).toBe('read write share share_external delete');
 
     const bearer = { authorization: `Bearer ${body.access_token}` };
     expect((await a.request('/api/me', { headers: bearer })).status).toBe(200);
@@ -216,25 +222,18 @@ describe('upgrading a database that already holds credentials', () => {
     expect(mcp.status).toBe(200);
   });
 
-  it('rows written by an old replica after the migration', async () => {
+  it('refuses a stored scope list that is empty or unrecognised', async () => {
     await copyMigratedRows();
-    const oldKey = generateToken();
-    await testSql`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, scopes)
-                  VALUES (${uuidv7()}, 'mock-user-1', 'old replica', ${oldKey.tokenHash}, ${oldKey.tokenPrefix}, NULL)`;
-    expect(sorted(await resolvedScopes(oldKey.token))).toEqual(sorted(LEGACY_KEY));
-
-    // A token under the grant, then an old replica's consent upsert.
-    const token = generateAccessToken();
-    await testSql`INSERT INTO oauth_access_tokens (id, token_hash, user_id, client_id, scopes, grant_id, expires_at)
-                  VALUES (${uuidv7()}, ${token.tokenHash}, 'oauth-user', ${CLIENT_ID}, ${JSON.stringify(D15)}::jsonb,
-                          ${ids.consent}, now() + interval '1 hour')`;
-    await testSql`UPDATE oauth_consents SET scopes = '["primer"]'::jsonb WHERE id = ${ids.consent}`;
-    expect(sorted(await resolvedScopes(token.token))).toEqual(sorted(D15));
+    for (const scopes of [[], ['bogus']]) {
+      const k = generateToken();
+      await testSql`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, scopes)
+                    VALUES (${uuidv7()}, 'mock-user-1', 'broken', ${k.tokenHash}, ${k.tokenPrefix}, ${scopes})`;
+      expect(await resolvedScopes(k.token)).toBeNull();
+    }
   });
 
   it('re-running 0015 changes nothing', async () => {
-    // A key narrowed after the cutover (write without publish) and a grant
-    // narrowed to read must stay as they are.
+    // A key and a grant narrowed after the cutover must stay as they are.
     const narrowKey = uuidv7();
     const k = generateToken();
     await scratch`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, scopes)
@@ -245,6 +244,7 @@ describe('upgrading a database that already holds credentials', () => {
       keys: await scratch`SELECT id, scopes FROM api_tokens ORDER BY id`,
       grants: await scratch`SELECT id, scopes, label, resource_path FROM oauth_consents ORDER BY id`,
       refresh: await scratch`SELECT id, grant_id, scopes FROM oauth_refresh_tokens ORDER BY id`,
+      access: await scratch`SELECT id, grant_id, scopes FROM oauth_access_tokens ORDER BY id`,
     });
     const before = await snapshot();
     const file = readFileSync(join(drizzleDir, '0015_identity_authorizations.sql'), 'utf8');

@@ -204,7 +204,7 @@ export const apiTokens = pgTable(
     name: text('name').notNull(),                  // e.g. "device: my-laptop" or a manual label
     tokenHash: text('token_hash').notNull(),       // sha-256 hex of the full secret
     tokenPrefix: text('token_prefix').notNull(),   // first 8 chars of the random part, for display
-    scopes: text('scopes').array(),                // ApiTokenScope[]; null only from a pre-0015 replica (normalizeStoredScopes)
+    scopes: text('scopes').array(),                // ApiTokenScope[]; empty or unrecognised = refused (auth/scopes.ts)
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),   // nullable = no expiry
@@ -262,7 +262,7 @@ export const oauthClients = pgTable(
 
 // An OAuth grant: one per (user, client). Codes, tokens and device
 // authorizations point at it; deleting it revokes them all (auth/oauth/grants.ts).
-// The SQL name predates grants and is kept so old replicas keep working.
+// The SQL name predates grants.
 export const oauthGrants = pgTable(
   'oauth_consents',
   {
@@ -362,13 +362,6 @@ export const oauthConsentRequests = pgTable('oauth_consent_requests', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   consumedAt: timestamp('consumed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-// Fixed-window counters shared by every replica (lib/dbRateLimit.ts).
-export const rateLimitBuckets = pgTable('rate_limit_buckets', {
-  key: text('key').primaryKey(),
-  count: integer('count').notNull(),
-  resetAt: timestamp('reset_at', { withTimezone: true }).notNull(),
 });
 
 export const folders = pgTable(

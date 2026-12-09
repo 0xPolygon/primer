@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import type { AppVariables } from '../app.ts';
-import { LEGACY_FULL_ACCESS, type ApiTokensListResponse } from '@polygonlabs/primer-api-types';
+import type { ApiTokensListResponse } from '@polygonlabs/primer-api-types';
 import {
   listTokensForUser,
   mintTokenForUser,
@@ -27,7 +27,7 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw, { allowFull: true, omittedScopes: LEGACY_FULL_ACCESS });
+    const parsed = parseCreateTokenBody(raw, { allowFull: true });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }

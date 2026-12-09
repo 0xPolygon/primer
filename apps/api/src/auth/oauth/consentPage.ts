@@ -45,8 +45,10 @@ export function errorPage(c: Context, error: string, description: string, status
 
 /**
  * The bundles an OAuth `scope` parameter asks for, in table order; `primer`
- * (the claude.ai connector, pre-bundle clients) stands for the default
- * bundles. Null when it names anything unknown.
+ * (the claude.ai connector, pre-bundle clients) and an absent scope stand for
+ * the default bundles. Null when it names anything unknown. The consent page
+ * offers every bundle whatever was asked; this only decides whether an
+ * existing grant already covers the request.
  */
 export function requestedBundles(wire: string | null | undefined): ConsentScope[] | null {
   const names = (wire ?? '').split(/\s+/).filter((s) => s.length > 0);
@@ -80,12 +82,12 @@ export interface ConsentRequestRow {
   deviceAuthorizationId: string | null;
 }
 
-/** Stores a pending consent bound to this session; returns the form's CSRF token. */
+/** Stores a pending consent bound to this session, offering every bundle;
+ *  returns the form's CSRF token. */
 export async function createConsentRequest(input: {
   sid: string;
   userId: string;
   clientId: string;
-  requested: readonly ConsentScope[];
   resourcePath: ResourcePath;
   redirectUri?: string;
   codeChallenge?: string;
@@ -102,7 +104,7 @@ export async function createConsentRequest(input: {
        requested, resource_path, device_authorization_id, expires_at)
     VALUES (${uuidv7()}, ${hashHex(csrf)}, ${input.sid}, ${input.userId}, ${input.clientId},
             ${input.redirectUri ?? null}, ${input.codeChallenge ?? null}, ${input.state ?? null},
-            ${sql.raw(`ARRAY[${input.requested.map((b) => `'${b}'`).join(',')}]::text[]`)},
+            ${sql.raw(`ARRAY[${CONSENT_SCOPES.map((b) => `'${b}'`).join(',')}]::text[]`)},
             ${input.resourcePath}, ${input.deviceAuthorizationId ?? null}, ${expiresAt.toISOString()})
   `);
   return csrf;
@@ -132,14 +134,14 @@ export async function consumeConsentRequest(
 }
 
 /**
- * The bundles the person approved: the ticked ones, or every requested one
- * under "Full access". Null when a ticked bundle was never requested.
+ * The bundles the person approved: the ticked ones, or every offered one
+ * under "Full access". Null when a ticked bundle was not offered.
  */
-export function approvedBundles(form: URLSearchParams, requested: readonly string[]): ConsentScope[] | null {
-  const ticked = form.get('full_access') === 'on' ? [...requested] : form.getAll('scope');
+export function approvedBundles(form: URLSearchParams, offered: readonly string[]): ConsentScope[] | null {
+  const ticked = form.get('full_access') === 'on' ? [...offered] : form.getAll('scope');
   const out: ConsentScope[] = [];
   for (const b of ticked) {
-    if (!isConsentScope(b) || !requested.includes(b)) return null;
+    if (!isConsentScope(b) || !offered.includes(b)) return null;
     if (!out.includes(b)) out.push(b);
   }
   return CONSENT_SCOPES.filter((b) => out.includes(b));
@@ -152,13 +154,14 @@ export function approvedLabel(form: URLSearchParams, clientName: string): string
 
 const TICKED_BY_DEFAULT: readonly ConsentScope[] = DEFAULT_CONSENT;
 
-/** The consent page for both the auth-code and the device flow. */
+/** The consent page for both the auth-code and the device flow. It offers
+ *  every bundle, whatever the client asked for: read, write and share ticked,
+ *  share_external and delete not, plus a Full access switch. */
 export function renderConsent(
   c: Context,
   opts: {
     action: string;
     clientName: string;
-    requested: readonly ConsentScope[];
     account: { email: string; displayName: string };
     csrf: string;
     /** Device flow: the client and its label are self-asserted by the device. */
@@ -169,16 +172,13 @@ export function renderConsent(
 ) {
   const name = sanitizeLabel(opts.clientName);
   const clientLabel = opts.clientLabel ? sanitizeLabel(opts.clientLabel) : '';
-  const boxes = opts.requested
+  const boxes = CONSENT_SCOPES
     .map(
       (b) =>
         `<label><input type="checkbox" name="scope" value="${esc(b)}"${TICKED_BY_DEFAULT.includes(b) ? ' checked' : ''}> <strong>${esc(b)}</strong>: ${esc(CONSENT_SCOPE_DESCRIPTIONS[b])}</label>`,
     )
     .join('\n');
-  const full =
-    opts.requested.length === CONSENT_SCOPES.length
-      ? `<label><input type="checkbox" name="full_access" value="on"> <strong>Full access</strong>: everything above, including acting as you</label>`
-      : '';
+  const full = `<label><input type="checkbox" name="full_access" value="on"> <strong>Full access</strong>: everything above</label>`;
   const device = opts.unverifiedLabel
     ? `<p class="note">The device supplies the app name${clientLabel ? ` and its own label, &ldquo;${esc(clientLabel)}&rdquo;` : ''}; Primer has not verified them.${
         opts.userCode ? ` Check that your device shows the code <strong>${esc(opts.userCode)}</strong>.` : ''

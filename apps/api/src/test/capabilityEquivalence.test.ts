@@ -1,27 +1,28 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import type { UploadResponse } from '@polygonlabs/primer-api-types';
+import { FULL_ACCESS, type UploadResponse } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
-import { apiTokens, comments, documents, threads, users, versions } from '../db/schema.ts';
-import { generateToken } from '../auth/tokens.ts';
-import { bearer, seedGrant, seedKey, seedLegacyOAuthToken, withCredentialApp, type App } from './credentials.ts';
+import { comments, documents, threads, users, versions } from '../db/schema.ts';
+import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './credentials.ts';
 
 /**
- * B2: a credential minted before the deploy does what it did on master, except
- * for the declared differences. `master` holds master's outcomes as literals,
- * read from master's code: unscoped keys and OAuth tokens were unrestricted
- * (only sessionOnly routes refused them); scoped keys were limited to
- * ROUTE_SCOPES, with delete, restore, external share, folders and token
- * management NOT_GRANTABLE; uploads ignored `visibility` and created org
- * documents; widening to org was refused to scoped keys in the handler; a
- * comment's author could edit it through any credential. `now` lists only
- * the declared differences. Anything else that changed fails the test.
+ * The spec's cutover: each existing credential type, as migration 0015 leaves
+ * it, checked on the operations below against master's outcomes. `master`
+ * holds master's outcomes as literals, read from master's code: unscoped keys
+ * and OAuth tokens were unrestricted (only sessionOnly routes refused them);
+ * scoped keys were limited to ROUTE_SCOPES, with delete, restore, external
+ * share, folders and token management NOT_GRANTABLE; uploads ignored
+ * `visibility` and created org documents; widening to org was refused to
+ * scoped keys in the handler; a comment's author could edit it through any
+ * credential. `now` holds the spec's three declared differences (and the
+ * self-revocation that difference 1 keeps). This checks the table and those
+ * differences on these operations; it does not prove nothing else changed.
  */
 
-type Cred = 'pat' | 'padd' | 'claudeTag' | 'oauth' | 'oauthLegacy';
+type Cred = 'pat' | 'padd' | 'claudeTag' | 'oauth';
 type Outcome = 'org' | 'private' | 'ok' | 'denied' | 'not_found';
-const CREDS: readonly Cred[] = ['pat', 'padd', 'claudeTag', 'oauth', 'oauthLegacy'];
+const CREDS: readonly Cred[] = ['pat', 'padd', 'claudeTag', 'oauth'];
 
 interface Ctx {
   app: App;
@@ -80,33 +81,31 @@ const ROWS: Row[] = [
   {
     op: 'read own document',
     run: async (ctx) => outcome('read', await req(ctx, 'GET', `/api/documents/${(await seedDoc(ctx.userId, 'private')).documentId}`)),
-    master: { pat: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok', oauthLegacy: 'ok' },
+    master: { pat: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
   },
   {
     op: 'create without visibility',
     run: (ctx) => upload(ctx),
-    master: { pat: 'org', padd: 'org', claudeTag: 'org', oauth: 'org', oauthLegacy: 'org' },
-    now: { pat: 'private', padd: 'private', claudeTag: 'private', oauth: 'private', oauthLegacy: 'private' },
-    declared: 'D7: an authorization creates private documents unless it asks for org',
+    master: { pat: 'org', padd: 'org', claudeTag: 'org', oauth: 'org' },
+    now: { pat: 'private', padd: 'private', claudeTag: 'private', oauth: 'private' },
+    declared: 'Difference 3 (D10): an authorization creates private documents unless it asks for org',
   },
   {
     op: 'create with visibility=org',
     run: (ctx) => upload(ctx, 'org'),
-    master: { pat: 'org', padd: 'org', claudeTag: 'org', oauth: 'org', oauthLegacy: 'org' },
+    master: { pat: 'org', padd: 'org', claudeTag: 'org', oauth: 'org' },
   },
   {
     op: 'narrow to private',
     run: async (ctx) =>
       outcome('narrow', await req(ctx, 'PATCH', `/api/documents/${(await seedDoc(ctx.userId, 'org')).documentId}`, { visibility: 'private' })),
-    master: { pat: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok', oauthLegacy: 'ok' },
+    master: { pat: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
   },
   {
     op: 'widen to org',
     run: async (ctx) =>
       outcome('widen', await req(ctx, 'PATCH', `/api/documents/${(await seedDoc(ctx.userId, 'private')).documentId}`, { visibility: 'org' })),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok', oauthLegacy: 'ok' },
-    now: { padd: 'ok', claudeTag: 'ok' },
-    declared: 'D15: keys holding documents:write also get documents:publish',
+    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
   },
   {
     op: 'add a collaborator by email',
@@ -119,52 +118,46 @@ const ROWS: Row[] = [
       const { id } = (await lookup.json()) as { id: string };
       return outcome('collaborator', await req(ctx, 'POST', `/api/documents/${documentId}/collaborators`, { userId: id, role: 'editor' }));
     },
-    master: { pat: 'ok', padd: 'ok', claudeTag: 'denied', oauth: 'ok', oauthLegacy: 'ok' },
+    master: { pat: 'ok', padd: 'ok', claudeTag: 'denied', oauth: 'ok' },
   },
   {
     op: "edit the principal's session comment",
     run: async (ctx) =>
       outcome('edit', await req(ctx, 'PATCH', `/api/comments/${(await seedDoc(ctx.userId, 'org')).commentId}`, { body: 'edited' })),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok', oauthLegacy: 'ok' },
-    now: { pat: 'denied', oauth: 'denied', oauthLegacy: 'denied' },
-    declared: 'B4/B10: an authorization edits only comments it wrote, unless it holds decide',
+    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    now: { pat: 'denied', oauth: 'denied' },
+    declared: 'Difference 2 (D8): an authorization edits only comments it wrote',
   },
   {
     op: 'delete',
     run: async (ctx) => outcome('delete', await req(ctx, 'DELETE', `/api/documents/${(await seedDoc(ctx.userId, 'org')).documentId}`)),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok', oauthLegacy: 'ok' },
-    now: { oauth: 'denied', oauthLegacy: 'denied' },
-    declared: 'D15: OAuth grants get read, write and share; delete is opt-in',
+    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
   },
   {
     op: 'external share',
     run: async (ctx) =>
       outcome('share', await req(ctx, 'POST', `/api/documents/${(await seedDoc(ctx.userId, 'org')).documentId}/external-share`, {})),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok', oauthLegacy: 'ok' },
-    now: { oauth: 'denied', oauthLegacy: 'denied' },
-    declared: 'D15: OAuth grants get read, write and share; share_external is opt-in',
+    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
   },
   {
     op: 'folders',
     run: async (ctx) => outcome('folders', await req(ctx, 'POST', '/api/folders', { name: 'Mine' })),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok', oauthLegacy: 'ok' },
-    now: { pat: 'denied', oauth: 'denied', oauthLegacy: 'denied' },
-    declared: 'B1: folders are session-only for every bearer',
+    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
   },
   {
     op: 'list tokens',
     run: async (ctx) => outcome('list', await req(ctx, 'GET', '/api/tokens')),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok', oauthLegacy: 'ok' },
-    now: { pat: 'denied', oauth: 'denied', oauthLegacy: 'denied' },
-    declared: 'B1: token listing is session-only for every bearer',
+    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
+    now: { pat: 'denied', oauth: 'denied' },
+    declared: 'Difference 1 (D2): managing keys and grants is session-only',
   },
   {
     // Last: it revokes the credential.
     op: 'DELETE /api/tokens/:self',
     run: async (ctx) => outcome('revoke', await req(ctx, 'DELETE', `/api/tokens/${ctx.keyId ?? uuidv7()}`)),
-    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'not_found', oauthLegacy: 'not_found' },
+    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'not_found' },
     now: { padd: 'ok', claudeTag: 'ok' },
-    declared: 'Task 1: any key may revoke itself (logout); it can still touch no other credential',
+    declared: 'Difference 1 (D2): self-revocation stays, now for every key; no other credential is reachable',
   },
 ];
 
@@ -172,12 +165,9 @@ const ROWS: Row[] = [
 async function seedCredential(cred: Cred, userId: string): Promise<{ token: string; keyId: string | null }> {
   switch (cred) {
     case 'pat': {
-      // An unscoped device PAT, as master stored it (scopes NULL): the read path
-      // and the backfill both give it LEGACY_FULL_ACCESS.
-      const { token, tokenHash, tokenPrefix } = generateToken();
-      const id = uuidv7();
-      await db.insert(apiTokens).values({ id, userId, name: 'primer-mcp', tokenHash, tokenPrefix, scopes: null });
-      return { token, keyId: id };
+      // An unscoped key (master stored NULL): 0015 gives it all five bundles.
+      const key = await seedKey(userId, 'primer-mcp', FULL_ACCESS);
+      return { token: key.token, keyId: key.id };
     }
     case 'padd': {
       const key = await seedKey(userId, 'padd', [
@@ -186,24 +176,21 @@ async function seedCredential(cred: Cred, userId: string): Promise<{ token: stri
         'events:write',
         'collaborators:manage',
         'users:read',
-        'documents:publish',
       ]);
       return { token: key.token, keyId: key.id };
     }
     case 'claudeTag': {
-      const key = await seedKey(userId, 'Claude Tag', ['documents:read', 'documents:write', 'documents:publish']);
+      const key = await seedKey(userId, 'Claude Tag', ['documents:read', 'documents:write']);
       return { token: key.token, keyId: key.id };
     }
     case 'oauth':
-      return { token: await seedGrant(userId, 'Claude', ['read', 'write', 'share']), keyId: null };
-    case 'oauthLegacy':
-      // An access token minted before the deploy: no grant_id, scope 'primer'.
-      return { token: await seedLegacyOAuthToken(userId), keyId: null };
+      // A consent (scope 'primer'): 0015 makes it a grant with all five bundles.
+      return { token: await seedGrant(userId, 'Claude', ['read', 'write', 'share', 'share_external', 'delete']), keyId: null };
   }
 }
 
-describe('capability equivalence at cutover (B2)', () => {
-  it('every migrated credential keeps master outcomes except the declared differences', async () => {
+describe('capabilities at cutover', () => {
+  it('each migrated credential matches master on these operations, but for the declared differences', async () => {
     await withCredentialApp(async (app) => {
       const actual: Record<string, Record<Cred, Outcome>> = {};
       for (const cred of CREDS) {
