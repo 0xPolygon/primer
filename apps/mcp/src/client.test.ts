@@ -200,6 +200,17 @@ describe('PrimerClient.createDocument', () => {
     expect(await file.text()).toBe('<p>hi</p>');
     expect(fd.get('title')).toBe('HTML Doc');
     expect(fd.get('description')).toBeNull();
+    expect(fd.get('visibility')).toBeNull();
+  });
+
+  it('create sends visibility', async () => {
+    const mockFetch = vi.fn(async () => jsonResponse({ documentId: 'd', versionId: 'v', url: '/d/d' }, 200));
+    const client = makeClient(mockFetch as unknown as typeof fetch);
+
+    await client.createDocument({ title: 'T', content: 'x', format: 'markdown', visibility: 'org' });
+
+    const [, init] = firstCall(mockFetch);
+    expect((init.body as FormData).get('visibility')).toBe('org');
   });
 });
 
