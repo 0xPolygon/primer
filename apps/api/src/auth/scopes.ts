@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
-import { expandBundles, DEFAULT_CONSENT, isApiTokenScope, LEGACY_FULL_ACCESS } from '@polygonlabs/primer-api-types';
+import { bundleOf, expandBundles, DEFAULT_CONSENT, isApiTokenScope, LEGACY_FULL_ACCESS } from '@polygonlabs/primer-api-types';
 import type { AppVariables } from '../app.ts';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -167,12 +167,29 @@ function isSessionOnly(method: string, path: string): boolean {
   return COMPILED_SESSION_ONLY.some((r) => r.method === m && r.re.test(path));
 }
 
+/** Whether the request may use `scope`: always for a session. */
+export function hasScope(c: Context<{ Variables: AppVariables }>, scope: ApiTokenScope): boolean {
+  const scopes = tokenScopes(c);
+  return scopes === null || scopes.includes(scope);
+}
+
+/** 403 naming the consent bundle that holds the missing scope (RFC 6750 §3.1). */
+export function insufficientScope(c: Context<{ Variables: AppVariables }>, scope: ApiTokenScope): Response {
+  const bundle = bundleOf(scope);
+  c.header('WWW-Authenticate', `Bearer error="insufficient_scope", scope="${bundle}"`);
+  return c.json(
+    { error: 'insufficient_scope', scope: bundle, message: `This authorization lacks the "${bundle}" scope.` },
+    403,
+  );
+}
+
 /**
  * Enforces bearer scopes. Requests without scopes (browser sessions, mock
  * auth, public paths) pass through untouched. A bearer gets 403
  * `session_required` on SESSION_ONLY routes, and may otherwise only call
  * routes in ROUTE_SCOPES whose scope it holds; everything else is 403
- * `insufficient_scope` — default deny.
+ * `insufficient_scope` — default deny. Handlers add argument checks
+ * (hasScope / insufficientScope) where an argument needs more power.
  */
 export const scopeMiddleware: MiddlewareHandler<{ Variables: AppVariables }> = async (c, next) => {
   const scopes = tokenScopes(c);
@@ -190,14 +207,6 @@ export const scopeMiddleware: MiddlewareHandler<{ Variables: AppVariables }> = a
 
   const route = findScopedRoute(c.req.method, c.req.path);
   if (route && (route.scope === null || scopes.includes(route.scope))) return next();
-
-  return c.json(
-    {
-      error: 'insufficient_scope',
-      message: route?.scope
-        ? `This API token lacks the "${route.scope}" scope.`
-        : 'This API token cannot call this endpoint.',
-    },
-    403,
-  );
+  if (route?.scope) return insufficientScope(c, route.scope);
+  return c.json({ error: 'insufficient_scope', message: 'This authorization cannot call this endpoint.' }, 403);
 };

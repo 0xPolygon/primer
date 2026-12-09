@@ -13,6 +13,7 @@ import type { Notifier, NotifyCommentArgs, NotifyCollaboratorAddedArgs } from '.
 import type { Collaborator, CollaboratorsListResponse } from '@polygonlabs/primer-api-types';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
+import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 
 class SpyNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -496,6 +497,34 @@ describe('DELETE /api/documents/:docId/collaborators/:userId', () => {
         { method: 'DELETE', headers: asUser('mock-user-1') },
       );
       expect(res.status).toBe(204);
+    });
+  });
+});
+
+describe('adding a collaborator by email', () => {
+  it('needs users:read to find the person by email', async () => {
+    await withCredentialApp(async (app) => {
+      await db.insert(users).values({ id: 'collab-by-email', email: 'pat@polygon.technology', displayName: 'Pat' });
+      const { documentId } = await uploadFixture(app);
+      const manageOnly = await seedKey('mock-user-1', 'padd', ['collaborators:manage']);
+
+      const lookup = await app.request('/api/users/lookup?email=pat@polygon.technology', {
+        headers: bearer(manageOnly.token),
+      });
+      expect(lookup.status).toBe(403);
+      expect(await lookup.json()).toMatchObject({ error: 'insufficient_scope', scope: 'read' });
+
+      const withRead = await seedKey('mock-user-1', 'padd', ['collaborators:manage', 'users:read']);
+      const found = await app.request('/api/users/lookup?email=pat@polygon.technology', {
+        headers: bearer(withRead.token),
+      });
+      expect(found.status).toBe(200);
+      const add = await app.request(`/api/documents/${documentId}/collaborators`, {
+        method: 'POST',
+        headers: bearer(withRead.token),
+        body: JSON.stringify({ userId: 'collab-by-email', role: 'editor' }),
+      });
+      expect(add.status).toBe(201);
     });
   });
 });

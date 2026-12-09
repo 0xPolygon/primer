@@ -49,6 +49,11 @@ export function toProvenanceDTO(p: Provenance): ProvenanceDTO {
   return dto;
 }
 
+/** A stored provenance column on the wire; NULL (a pre-cutover row) stays null. */
+export function viaDTO(p: Provenance | null | undefined): ProvenanceDTO | null {
+  return p ? toProvenanceDTO(p) : null;
+}
+
 /**
  * How a write's author is shown: "Mudit", "Mudit via AidenHQ", or
  * "Researcher (via Mudit, AidenHQ)". Plain text: escape it where rendered.

@@ -135,6 +135,7 @@ export function registerCollaboratorRoutes(
         userId: targetUserId,
         role,
         grantedBy: user.id,
+        grantedVia: user.via,
         createdAt,
       });
     } catch (err) {

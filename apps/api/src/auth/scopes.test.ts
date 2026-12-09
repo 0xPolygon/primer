@@ -12,12 +12,14 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { SERVICE_USER_ID } from './admin.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { bearer as bearerHeaders, seedKey } from '../test/credentials.ts';
 import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseRequestedScopes } from './scopes.ts';
 import { TOOL_NAMES, TOOL_SCOPES, toolsForScopes } from '../mcp/tools.ts';
 import type { ApiTokenScope, CreateTokenResponse } from '@polygonlabs/primer-api-types';
 import {
   API_TOKEN_SCOPES,
   CONSENT_SCOPES,
+  FULL_ACCESS,
   LEGACY_FULL_ACCESS,
   SCOPE_BUNDLES,
   expandConsent,
@@ -460,6 +462,32 @@ describe('a scope only narrows the document role', () => {
       // The same editor with the scope gets through: the role allowed it all along.
       const scoped = await mintServiceToken(app, ['events:write']);
       expect((await sendEvents(app, scoped.token, docId)).status).toBe(201);
+    });
+  });
+});
+
+describe('session-only routes', () => {
+  it('refuse a bearer holding every scope; a bearer deletes only its own token', async () => {
+    await withApp(async (app) => {
+      const key = await seedKey(ADMIN_ID, 'everything', FULL_ACCESS);
+      for (const route of SESSION_ONLY) {
+        const path = route.path.replace(/:[A-Za-z]+/g, '00000000-0000-0000-0000-000000000000');
+        const res = await app.request(path, {
+          method: route.method,
+          headers: bearerHeaders(key.token),
+          body: route.method === 'GET' ? undefined : '{}',
+        });
+        expect({ route, status: res.status }).toEqual({ route, status: 403 });
+        expect(((await res.json()) as { error: string }).error).toBe('session_required');
+      }
+
+      const other = await app.request('/api/tokens/00000000-0000-0000-0000-000000000000', {
+        method: 'DELETE',
+        headers: bearerHeaders(key.token),
+      });
+      expect(other.status).toBe(404);
+      const self = await app.request(`/api/tokens/${key.id}`, { method: 'DELETE', headers: bearerHeaders(key.token) });
+      expect(self.status).toBe(200);
     });
   });
 });
