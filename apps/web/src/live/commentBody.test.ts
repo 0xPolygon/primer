@@ -26,5 +26,10 @@ describe('live comment bodies', () => {
     ];
     expect(mentionsIn('@Ann Lee please look', users)).toEqual(['u-ann']);
     expect(mentionsIn('no one here, not @Bob', users)).toEqual([]);
+    // The longest name wins, and a name two people share notifies no one.
+    const more = [...users, { id: 'u-ann2', displayName: 'Ann', email: 'a@x.test' }];
+    expect(mentionsIn('@Ann Lee and @Bo', more)).toEqual(['u-ann', 'u-bo']);
+    const twins = [...users, { id: 'u-bo2', displayName: 'Bo', email: 'b2@x.test' }];
+    expect(mentionsIn('@Bo hi', twins)).toEqual([]);
   });
 });

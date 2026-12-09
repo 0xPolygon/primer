@@ -1,5 +1,4 @@
 import type { MentionableUser } from '@polygonlabs/primer-api-types';
-import { reconcileMentions } from '../components/reconcileMentions.ts';
 
 type InlinePart = { type?: string; text?: string; href?: string; content?: unknown };
 
@@ -35,7 +34,28 @@ export function textToBody(text: string): { type: 'paragraph'; content: string }
   return text.split('\n').map((line) => ({ type: 'paragraph', content: line }));
 }
 
-/** The people a comment's text mentions: every `@<displayName>` of a known user. */
+/**
+ * The people a comment's text mentions: each `@<displayName>` of a known
+ * user, longest name first so `@Ann Lee` never also notifies `Ann`. A name
+ * two people share is skipped rather than guessed. At most MAX_MENTIONS, as
+ * the API allows.
+ */
 export function mentionsIn(text: string, users: ReadonlyArray<MentionableUser>): string[] {
-  return reconcileMentions(text, new Set(users.map((u) => u.id)), users);
+  const byName = new Map<string, MentionableUser[]>();
+  for (const u of users) byName.set(u.displayName, [...(byName.get(u.displayName) ?? []), u]);
+  const names = [...byName.keys()].filter((n) => n.length > 0).sort((a, b) => b.length - a.length);
+  if (names.length === 0) return [];
+  const pattern = new RegExp(`@(${names.map(escapeRegex).join('|')})(?=\\W|$)`, 'g');
+  const out = new Set<string>();
+  for (const m of text.matchAll(pattern)) {
+    const matched = byName.get(m[1]!);
+    if (matched?.length === 1) out.add(matched[0]!.id);
+  }
+  return [...out].slice(0, MAX_MENTIONS);
+}
+
+const MAX_MENTIONS = 25;
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
