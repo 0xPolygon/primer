@@ -108,7 +108,7 @@ export function registerUploadRoute(
           sizeBytes: transformedBytes.byteLength,
           versionNote: null,
         });
-        record({ documentId, versionId, type: 'document-created', payload: { visibility } });
+        record({ documentId, versionId, type: 'document-created', payload: { title: validated.title, visibility } });
       });
     } catch (err) {
       logger.warn({ err, storageKey }, 'db insert failed; attempting compensating delete');

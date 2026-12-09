@@ -8,11 +8,12 @@ import {
   type ThreadsListResponse,
   type UploadResponse,
 } from '@polygonlabs/primer-api-types';
+import { eq } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
 import { ROUTE_SCOPES } from '../auth/scopes.ts';
 import { TOOL_NAMES, TOOL_SCOPES } from '../mcp/tools.ts';
-import { asUser } from './harness.ts';
+import { asUser, asUserJson } from './harness.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './credentials.ts';
 
 /**
@@ -21,9 +22,10 @@ import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './crede
  * resolution or the event it wrote, or else a `primer` event. COVERED drives
  * each write route and MCP write tool through one API key and reads back the
  * `via` it left. Two lists hold the only token-callable writes with no
- * document to record on, each checked below: SELF, a bearer revoking its own
+ * document record, each checked below: SELF, a bearer revoking its own
  * credential, which is all it may revoke; and PERSONAL, the caller's own
- * folders, which no one else sees. A write in none of them fails the test.
+ * folders and filing documents in them: no one else sees them, and filing
+ * changes nothing anyone can see or do. A write in none of them fails the test.
  */
 
 const ANCHOR = { type: 'text-range', selectorText: 't', prefix: '', suffix: '', containerPath: 'body' };
@@ -156,12 +158,6 @@ const COVERED: Record<string, Step> = {
     const listed = await ok(app.request(`/api/documents/${s.documentId}/events?namespace=padd`, { headers: h }));
     return [((await listed.json()) as EventsListResponse).events.find((e) => e.id === written.id)?.via];
   },
-  'PUT /api/documents/:docId/folder': async (app, h, s) => {
-    const res = await json(app, h, 'POST', '/api/folders', { name: 'Filed' });
-    const { id } = (await res.json()) as { id: string };
-    await json(app, h, 'PUT', `/api/documents/${s.documentId}/folder`, { folderId: id });
-    return recorded(app, h, s.documentId, 'document-filed');
-  },
   'POST /api/documents/:docId/collaborators': async (app, h, s) => {
     await json(app, h, 'POST', `/api/documents/${s.documentId}/collaborators`, { userId: PEER, role: 'responder' });
     return recorded(app, h, s.documentId, 'collaborator-added');
@@ -229,8 +225,14 @@ const COVERED: Record<string, Step> = {
 /** A bearer may call these only on its own credential. */
 const SELF = ['DELETE /api/tokens/:id'];
 
-/** The caller's own folders: per person, seen by no one else, on no document. */
-const PERSONAL = ['POST /api/folders', 'PATCH /api/folders/:folderId', 'DELETE /api/folders/:folderId'];
+/** The caller's own folders and filing in them: per person, seen by no one
+ *  else, changing nothing anyone can see or do with the document. */
+const PERSONAL = [
+  'POST /api/folders',
+  'PATCH /api/folders/:folderId',
+  'DELETE /api/folders/:folderId',
+  'PUT /api/documents/:docId/folder',
+];
 
 function requiredWrites(): string[] {
   const routes = ROUTE_SCOPES.filter((r) => r.method !== 'GET' && r.path !== '/mcp').map((r) => `${r.method} ${r.path}`);
@@ -280,16 +282,22 @@ describe('write record coverage (D7)', () => {
     });
   });
 
-  it("a bearer's folder writes reach only its principal's own folders", async () => {
+  it("a bearer's folder writes reach only its principal's own folders, and filing records nothing", async () => {
     await seedPeople();
     const mine = await seedKey(OWNER, 'mine', ALL);
     await withCredentialApp(async (app) => {
+      const doc = await ok(app.request('/api/upload', { method: 'POST', headers: asUser(OWNER), body: form('Doc') }));
+      const { documentId } = (await doc.json()) as UploadResponse;
       const peerFolder = await json(app, asUser(PEER), 'POST', '/api/folders', { name: 'Peer' });
       const { id: peerId } = (await peerFolder.json()) as { id: string };
       const h = bearer(mine.token);
       const own = await json(app, h, 'POST', '/api/folders', { name: 'Mine' });
       const { id: ownId } = (await own.json()) as { id: string };
       await json(app, h, 'PATCH', `/api/folders/${ownId}`, { name: 'Renamed' });
+      const before = await primerEvents(app, asUser(OWNER), documentId);
+      await json(app, h, 'PUT', `/api/documents/${documentId}/folder`, { folderId: ownId });
+      await json(app, h, 'PUT', `/api/documents/${documentId}/folder`, { folderId: null });
+      expect(await primerEvents(app, asUser(OWNER), documentId)).toEqual(before);
       const req = (method: string, path: string, body?: unknown) =>
         app.request(path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
       expect((await req('PATCH', `/api/folders/${peerId}`, { name: 'x' })).status).toBe(404);
@@ -315,7 +323,65 @@ describe('write record coverage (D7)', () => {
         ['collaborator-added', OWNER, 'oauth_grant', 'Connector'],
       ]);
       expect(events[1].via?.authId).toBe(key.id);
-      expect(events[2].payload).toEqual({ userId: PEER, role: 'editor' });
+      expect(events[2].payload).toEqual({
+        person: { id: PEER, email: 'prov-peer@x.test', name: 'Peer' },
+        role: 'editor',
+      });
+    });
+  });
+
+  it('each record reads from the event alone, and only the actor and the owner read it', async () => {
+    await seedPeople();
+    const ACTOR = 'prov-actor';
+    const COMMENTER = 'prov-commenter';
+    await db.insert(users).values([
+      { id: ACTOR, email: 'prov-actor@x.test', displayName: 'Actor' },
+      { id: COMMENTER, email: 'prov-commenter@x.test', displayName: 'Commenter' },
+    ]);
+    await withCredentialApp(async (app) => {
+      const owner = asUserJson(OWNER);
+      const res = await ok(app.request('/api/upload', { method: 'POST', headers: noJson(owner), body: form('Plan') }));
+      const { documentId: d, versionId } = (await res.json()) as UploadResponse;
+      await json(app, owner, 'PATCH', `/api/documents/${d}`, { visibility: 'private' });
+      await json(app, owner, 'POST', `/api/documents/${d}/collaborators`, { userId: COMMENTER, role: 'commenter' });
+      await json(app, owner, 'POST', `/api/documents/${d}/collaborators`, { userId: ACTOR, role: 'editor' });
+      // An editor, not the owner, makes changes too.
+      const actor = asUserJson(ACTOR);
+      await json(app, actor, 'PATCH', `/api/documents/${d}`, { title: 'Plan v2', description: 'Why' });
+      await json(app, actor, 'PATCH', `/api/versions/${versionId}`, { versionNote: 'first cut' });
+      await json(app, owner, 'POST', `/api/documents/${d}/collaborators`, { userId: PEER, role: 'commenter' });
+      await json(app, owner, 'PATCH', `/api/documents/${d}/collaborators/${PEER}`, { role: 'responder' });
+      // The peer's row changes afterwards: the record keeps what was true then.
+      await db.update(users).set({ email: 'renamed@x.test', displayName: 'Renamed' }).where(eq(users.id, PEER));
+      await json(app, owner, 'DELETE', `/api/documents/${d}/collaborators/${PEER}`);
+      await json(app, owner, 'POST', `/api/documents/${d}/external-share`, {});
+      const added = await json(app, owner, 'POST', `/api/documents/${d}/external-share/recipients`, { email: 'guest@outside.test' });
+      const recipientId = ((await added.json()) as { recipient: { id: string } }).recipient.id;
+      await json(app, owner, 'DELETE', `/api/documents/${d}/external-share/recipients/${recipientId}`);
+      await json(app, owner, 'POST', `/api/documents/${d}/external-share/publish`, { versionId });
+
+      const peerThen = { id: PEER, email: 'prov-peer@x.test', name: 'Peer' };
+      const payloads = (await primerEvents(app, owner, d)).map((e) => [e.type, e.authorId, e.payload]);
+      expect(payloads).toEqual([
+        ['document-created', OWNER, { title: 'Plan', visibility: 'org' }],
+        ['visibility-changed', OWNER, { from: 'org', to: 'private' }],
+        ['collaborator-added', OWNER, { person: { id: COMMENTER, email: 'prov-commenter@x.test', name: 'Commenter' }, role: 'commenter' }],
+        ['collaborator-added', OWNER, { person: { id: ACTOR, email: 'prov-actor@x.test', name: 'Actor' }, role: 'editor' }],
+        ['document-updated', ACTOR, { title: { from: 'Plan', to: 'Plan v2' }, description: { from: null, to: 'Why' } }],
+        ['version-note-updated', ACTOR, { versionNumber: 1, note: 'first cut' }],
+        ['collaborator-added', OWNER, { person: peerThen, role: 'commenter' }],
+        ['collaborator-role-changed', OWNER, { person: peerThen, from: 'commenter', to: 'responder' }],
+        ['collaborator-removed', OWNER, { person: { id: PEER, email: 'renamed@x.test', name: 'Renamed' }, role: 'responder' }],
+        ['external-share-created', OWNER, { shareId: expect.any(String) }],
+        ['external-recipient-added', OWNER, { shareId: expect.any(String), recipientId, email: 'guest@outside.test' }],
+        ['external-recipient-removed', OWNER, { shareId: expect.any(String), recipientId, email: 'guest@outside.test' }],
+        ['external-share-published', OWNER, { shareId: expect.any(String), versionNumber: 1 }],
+      ]);
+
+      // The actor reads only its own records: not who was given access. A
+      // commenter reads none of them.
+      expect((await primerEvents(app, actor, d)).map((e) => e.type)).toEqual(['document-updated', 'version-note-updated']);
+      expect(await primerEvents(app, asUser(COMMENTER), d)).toEqual([]);
     });
   });
 });

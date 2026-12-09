@@ -2,7 +2,13 @@ import type { Hono } from 'hono';
 import { eq, desc, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { AppVariables, AppDeps } from '../app.ts';
-import type { DocumentDetailResponse, DocumentDetail, AddVersionResponse, DocumentSummary } from '@polygonlabs/primer-api-types';
+import type {
+  DocumentDetailResponse,
+  DocumentDetail,
+  AddVersionResponse,
+  DocumentSummary,
+  PrimerEventPayloads,
+} from '@polygonlabs/primer-api-types';
 import { documents, versions, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
@@ -193,11 +199,27 @@ export function registerDocumentRoutes(
     }
 
     await transactionWithRecord(user, async (tx, record) => {
+      // The values before, read under the row lock, so the record says what changed.
+      const [before] = await tx
+        .select({ title: documents.title, description: documents.description, visibility: documents.visibility })
+        .from(documents)
+        .where(eq(documents.id, docId))
+        .for('update');
       await tx.update(documents).set(updates).where(eq(documents.id, docId));
-      const fields = (['title', 'description'] as const).filter((f) => f in updates);
-      if (fields.length > 0) record({ documentId: docId, type: 'document-updated', payload: { fields } });
-      if (updates.visibility !== undefined && updates.visibility !== existing.visibility) {
-        record({ documentId: docId, type: 'visibility-changed', payload: { visibility: updates.visibility } });
+      const changed: PrimerEventPayloads['document-updated'] = {};
+      if (updates.title !== undefined && updates.title !== before.title) {
+        changed.title = { from: before.title, to: updates.title };
+      }
+      if (updates.description !== undefined && updates.description !== before.description) {
+        changed.description = { from: before.description, to: updates.description };
+      }
+      if (changed.title || changed.description) record({ documentId: docId, type: 'document-updated', payload: changed });
+      if (updates.visibility !== undefined && updates.visibility !== before.visibility) {
+        record({
+          documentId: docId,
+          type: 'visibility-changed',
+          payload: { from: before.visibility as Visibility, to: updates.visibility },
+        });
       }
     });
     // A publish-only credential learns the outcome, never the document's metadata.
@@ -259,8 +281,12 @@ export function registerDocumentRoutes(
     } else {
       deletedAt = new Date();
       await transactionWithRecord(user, async (tx, record) => {
-        await tx.update(documents).set({ deletedAt }).where(eq(documents.id, docId));
-        record({ documentId: docId, type: 'document-deleted', payload: {} });
+        const [row] = await tx
+          .update(documents)
+          .set({ deletedAt })
+          .where(eq(documents.id, docId))
+          .returning({ title: documents.title });
+        record({ documentId: docId, type: 'document-deleted', payload: { title: row.title } });
       });
     }
 
@@ -306,7 +332,7 @@ export function registerDocumentRoutes(
       if (Date.now() - new Date(locked.deletedAt).getTime() > THIRTY_DAYS_MS) return 'expired' as const;
       if (locked.shared && !hasScope(c, 'documents:share_external')) return 'needs_share_external' as const;
       await tx.update(documents).set({ deletedAt: null }).where(eq(documents.id, docId));
-      record({ documentId: docId, type: 'document-restored', payload: {} });
+      record({ documentId: docId, type: 'document-restored', payload: { title: existing.title } });
       return 'ok' as const;
     });
     if (outcome === 'expired') {
