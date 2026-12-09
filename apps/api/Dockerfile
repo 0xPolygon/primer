@@ -35,7 +35,7 @@ RUN pnpm --filter @polygonlabs/primer-api-types --filter @primer/web --filter @p
 # Self-contained API directory with production dependencies only; sources and
 # tests are removed so the runtime image carries compiled output alone.
 RUN pnpm --filter @primer/api deploy --prod --legacy /out/api \
- && rm -rf /out/api/src /out/api/scripts /out/api/container-tests /out/api/*.test.* /out/api/vitest*.ts \
+ && rm -rf /out/api/src /out/api/scripts /out/api/container-tests /out/api/image-tests /out/api/*.test.* /out/api/vitest*.ts \
  && mkdir -p /out/web && cp -r apps/web/dist /out/web/dist
 
 FROM ${NODE_IMAGE} AS runtime
