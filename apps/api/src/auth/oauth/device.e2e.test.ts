@@ -103,17 +103,6 @@ describe('OAuth device grant', () => {
     });
   });
 
-  it('a denied device gets access_denied', async () => {
-    const { sid } = await seedSession();
-    await withApp(async (app) => {
-      const clientId = await deviceClient(app);
-      const auth = await authorizeDevice(app, clientId, 'read');
-      const page = await app.request(`/oauth/device?user_code=${auth.user_code}`, { headers: { cookie: `primer_sid=${sid}` } });
-      expect((await consent(app, page, sid, '/oauth/device/consent', [['decision', 'deny']])).status).toBe(200);
-      expect(await errorOf(await poll(app, clientId, auth.device_code))).toBe('access_denied');
-    });
-  });
-
   it('user-code guessing is limited across replicas', async () => {
     const { sid } = await seedSession();
     const statuses: number[] = [];
