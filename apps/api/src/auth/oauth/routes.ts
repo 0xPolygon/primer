@@ -4,6 +4,7 @@ import { registerOAuthRegistrationRoute } from './register.ts';
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
 import { registerOAuthTokenRoute } from './token.ts';
 import { registerOAuthRevocationRoute } from './revoke.ts';
+import { registerOAuthDeviceRoutes } from './device.ts';
 import { oauthRateLimitMiddleware } from './rateLimit.ts';
 
 export interface OAuthRoutesDeps {
@@ -24,4 +25,5 @@ export function registerOAuthRoutes(app: Hono<any>, deps: OAuthRoutesDeps): void
   registerOAuthAuthorizationRoutes(app, { sessionCookieName: deps.sessionCookieName });
   registerOAuthTokenRoute(app);
   registerOAuthRevocationRoute(app);
+  registerOAuthDeviceRoutes(app, { issuer: deps.issuer, sessionCookieName: deps.sessionCookieName });
 }

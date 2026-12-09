@@ -12,9 +12,16 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { SERVICE_USER_ID } from './admin.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
-import { NOT_GRANTABLE, ROUTE_SCOPES, findScopedRoute, parseRequestedScopes } from './scopes.ts';
-import { TOOL_NAMES, toolsForScopes } from '../mcp/tools.ts';
+import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseRequestedScopes } from './scopes.ts';
+import { TOOL_NAMES, TOOL_SCOPES, toolsForScopes } from '../mcp/tools.ts';
 import type { ApiTokenScope, CreateTokenResponse } from '@polygonlabs/primer-api-types';
+import {
+  API_TOKEN_SCOPES,
+  CONSENT_SCOPES,
+  LEGACY_FULL_ACCESS,
+  SCOPE_BUNDLES,
+  expandConsent,
+} from '@polygonlabs/primer-api-types';
 
 const ADMIN_ID = 'admin-user';
 const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;
@@ -115,16 +122,16 @@ describe('route scope table', () => {
     );
   }
 
-  it('classifies every registered route as scoped or deliberately not grantable', async () => {
+  it('classifies every registered route as scoped or session-only, never both', async () => {
     await withApp(async (app) => {
       const registered = app.routes
         .filter((r) => r.method !== 'ALL')
         .filter((r) => !isPublicOrDev(r.path))
         .map((r) => `${r.method} ${r.path}`);
-      const classified = new Set([
-        ...ROUTE_SCOPES.map((r) => `${r.method} ${r.path}`),
-        ...NOT_GRANTABLE.map((r) => `${r.method} ${r.path}`),
-      ]);
+      const scoped = ROUTE_SCOPES.map((r) => `${r.method} ${r.path}`);
+      const sessionOnly = SESSION_ONLY.map((r) => `${r.method} ${r.path}`);
+      expect(scoped.filter((r) => sessionOnly.includes(r))).toEqual([]);
+      const classified = new Set([...scoped, ...sessionOnly]);
 
       const unclassified = registered.filter((r) => !classified.has(r));
       expect(unclassified).toEqual([]);
@@ -140,7 +147,8 @@ describe('route scope table', () => {
     expect(findScopedRoute('GET', '/api/users/lookup')?.scope).toBe('users:read');
     expect(findScopedRoute('GET', '/api/documents/abc/collaborators')?.scope).toBe('collaborators:manage');
     expect(findScopedRoute('HEAD', '/api/documents/abc')?.scope).toBe('documents:read');
-    expect(findScopedRoute('DELETE', '/api/documents/abc')).toBeUndefined();
+    expect(findScopedRoute('DELETE', '/api/documents/abc')?.scope).toBe('documents:delete');
+    expect(findScopedRoute('PUT', '/api/documents/abc/folder')).toBeUndefined();
     expect(findScopedRoute('GET', '/api/documents/abc/collaborators/extra/segment')).toBeUndefined();
     expect(findScopedRoute('GET', '/api/documents/../tokens')).toBeUndefined();
   });
@@ -153,6 +161,33 @@ describe('route scope table', () => {
       'primer_create_document',
       'primer_add_version',
     ]);
+  });
+});
+
+describe('scope bundles', () => {
+  it('partition the fine scopes', () => {
+    const members = CONSENT_SCOPES.flatMap((b) => SCOPE_BUNDLES[b]);
+    expect([...members].sort()).toEqual([...API_TOKEN_SCOPES].sort());
+    expect(new Set(members).size).toBe(members.length);
+  });
+
+  it("expand the connector's legacy 'primer' scope to read + write + share", () => {
+    expect(expandConsent('primer')!.sort()).toEqual(
+      [
+        'collaborators:manage',
+        'comments:write',
+        'documents:publish',
+        'documents:read',
+        'documents:write',
+        'events:write',
+        'users:read',
+      ].sort(),
+    );
+    expect(expandConsent('read bogus')).toBeNull();
+  });
+
+  it('give every MCP tool a scope decision', () => {
+    for (const name of TOOL_NAMES) expect(TOOL_SCOPES[name]).not.toBeUndefined();
   });
 });
 
@@ -180,7 +215,7 @@ describe('minting scoped tokens', () => {
       expect(summary.scopes).toEqual(['documents:read', 'users:read']);
 
       const unrestricted = await mintUnrestrictedToken(app);
-      expect(unrestricted.summary.scopes).toBeNull();
+      expect(unrestricted.summary.scopes).toEqual([...LEGACY_FULL_ACCESS]);
 
       const unscopedService = await app.request('/api/service-tokens', {
         method: 'POST',
@@ -245,7 +280,6 @@ describe('enforcing scopes', () => {
         ['POST', `/api/documents/${docId}/external-share`, {}],
         ['PUT', `/api/documents/${docId}/folder`, { folderId: null }],
         ['GET', '/api/tokens'],
-        ['DELETE', '/api/tokens/00000000-0000-0000-0000-000000000000'],
         ['GET', '/api/device/pending?userCode=ABCD-EFGH'],
       ];
       for (const [method, path, body] of denied) {
@@ -255,12 +289,20 @@ describe('enforcing scopes', () => {
           body: body === undefined ? undefined : JSON.stringify(body),
         });
         expect({ method, path, status: res.status }).toEqual({ method, path, status: 403 });
-        expect(((await res.json()) as { error: string }).error).toBe('insufficient_scope');
+        const sessionOnly = path.includes('/folder') || path.startsWith('/api/tokens') || path.startsWith('/api/device');
+        expect(((await res.json()) as { error: string }).error).toBe(sessionOnly ? 'session_required' : 'insufficient_scope');
       }
+
+      // A bearer revokes only itself; other credentials look absent.
+      const other = await app.request('/api/tokens/00000000-0000-0000-0000-000000000000', {
+        method: 'DELETE',
+        headers: bearer(token),
+      });
+      expect(other.status).toBe(404);
     });
   });
 
-  it('leaves unrestricted tokens and browser sessions as they were', async () => {
+  it('leaves legacy unscoped tokens and browser sessions as they were', async () => {
     await withApp(async (app) => {
       const { token } = await mintUnrestrictedToken(app);
       const up = await upload(app, token);

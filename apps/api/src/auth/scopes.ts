@@ -1,19 +1,20 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
-import { isApiTokenScope } from '@polygonlabs/primer-api-types';
+import { expandBundles, DEFAULT_CONSENT, isApiTokenScope, LEGACY_FULL_ACCESS } from '@polygonlabs/primer-api-types';
 import type { AppVariables } from '../app.ts';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /**
- * A route a scoped API token may call, and the scope it needs. `scope: null`
- * means any scoped token may call it (identity, and the MCP transport, which
- * gates each tool by scope itself — see mcp/transport.ts).
+ * A route a bearer (API key or OAuth grant) may call, and the scope it needs.
+ * `scope: null` means any bearer may call it (identity, the MCP transport,
+ * which gates each tool by scope itself — see mcp/transport.ts — and routes
+ * whose handler limits a bearer to its own credential).
  *
  * Patterns use Hono's `:param` syntax and must match the registered route
  * exactly; scopes.test.ts fails if a registered route is in neither this
- * table nor NOT_GRANTABLE, so a new route is unreachable with a scoped token
- * until someone decides which scope it belongs to.
+ * table nor SESSION_ONLY, so a new route is unreachable with a bearer until
+ * someone decides which scope it belongs to.
  */
 export interface ScopedRoute {
   method: Method;
@@ -59,37 +60,46 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/users/lookup', scope: 'users:read' },
   { method: 'GET', path: '/api/users', scope: 'users:read' },
   { method: 'GET', path: '/api/users/mentionable', scope: 'users:read' },
+
+  { method: 'DELETE', path: '/api/documents/:docId', scope: 'documents:delete' },
+  { method: 'POST', path: '/api/documents/:docId/restore', scope: 'documents:delete' },
+
+  { method: 'GET', path: '/api/documents/:docId/external-share', scope: 'documents:share_external' },
+  { method: 'POST', path: '/api/documents/:docId/external-share', scope: 'documents:share_external' },
+  { method: 'DELETE', path: '/api/documents/:docId/external-share', scope: 'documents:share_external' },
+  { method: 'POST', path: '/api/documents/:docId/external-share/recipients', scope: 'documents:share_external' },
+  { method: 'DELETE', path: '/api/documents/:docId/external-share/recipients/:recipientId', scope: 'documents:share_external' },
+  { method: 'POST', path: '/api/documents/:docId/external-share/publish', scope: 'documents:share_external' },
+  { method: 'GET', path: '/api/documents/:docId/external-share/views', scope: 'documents:share_external' },
+
+  // A bearer sees and revokes only its own credential (the handlers check).
+  { method: 'GET', path: '/api/authorizations', scope: null },
+  { method: 'DELETE', path: '/api/authorizations/:kind/:id', scope: null },
+  { method: 'DELETE', path: '/api/tokens/:id', scope: null },
 ];
 
 /**
- * Routes deliberately left without a scope: a scoped token gets 403 on them.
+ * Routes no bearer may call, scoped or not: a credential that could call them
+ * could mint itself a wider one, or they belong to the person's own browser.
  * Listed (with the reason) so the coverage test can tell "decided" from
- * "forgotten". Unrestricted tokens are unaffected by this list.
+ * "forgotten".
  */
-export const NOT_GRANTABLE: readonly { method: Method; path: string; reason: string }[] = [
-  { method: 'DELETE', path: '/api/documents/:docId', reason: 'destructive; owner action in the UI' },
-  { method: 'POST', path: '/api/documents/:docId/restore', reason: 'pairs with delete' },
-  { method: 'GET', path: '/api/documents/:docId/external-share', reason: 'external sharing leaves the org' },
-  { method: 'POST', path: '/api/documents/:docId/external-share', reason: 'external sharing leaves the org' },
-  { method: 'DELETE', path: '/api/documents/:docId/external-share', reason: 'external sharing leaves the org' },
-  { method: 'POST', path: '/api/documents/:docId/external-share/recipients', reason: 'external sharing leaves the org' },
-  { method: 'DELETE', path: '/api/documents/:docId/external-share/recipients/:recipientId', reason: 'external sharing leaves the org' },
-  { method: 'POST', path: '/api/documents/:docId/external-share/publish', reason: 'external sharing leaves the org' },
-  { method: 'GET', path: '/api/documents/:docId/external-share/views', reason: 'external sharing leaves the org' },
+export const SESSION_ONLY: readonly { method: Method; path: string; reason: string }[] = [
   { method: 'POST', path: '/api/folders', reason: 'per-user library organisation' },
   { method: 'PATCH', path: '/api/folders/:folderId', reason: 'per-user library organisation' },
   { method: 'DELETE', path: '/api/folders/:folderId', reason: 'per-user library organisation' },
   { method: 'PUT', path: '/api/documents/:docId/folder', reason: 'per-user library organisation' },
-  { method: 'GET', path: '/api/tokens', reason: 'token management' },
-  { method: 'POST', path: '/api/tokens', reason: 'token management (session-only)' },
-  { method: 'DELETE', path: '/api/tokens/:id', reason: 'token management' },
-  { method: 'GET', path: '/api/service-tokens', reason: 'token management (session-only)' },
-  { method: 'POST', path: '/api/service-tokens', reason: 'token management (session-only)' },
-  { method: 'DELETE', path: '/api/service-tokens/:id', reason: 'token management (session-only)' },
-  { method: 'GET', path: '/api/device/pending', reason: 'device login is for humans' },
-  { method: 'POST', path: '/api/device/approve', reason: 'device login (session-only)' },
-  { method: 'POST', path: '/api/device/deny', reason: 'device login (session-only)' },
-  { method: 'GET', path: '/api/admin/stats', reason: 'admin (session-only)' },
+  { method: 'GET', path: '/api/tokens', reason: 'credential management' },
+  { method: 'POST', path: '/api/tokens', reason: 'credential management' },
+  { method: 'PATCH', path: '/api/authorizations/:kind/:id', reason: 'credential management' },
+  { method: 'GET', path: '/api/service-tokens', reason: 'credential management' },
+  { method: 'POST', path: '/api/service-tokens', reason: 'credential management' },
+  { method: 'DELETE', path: '/api/service-tokens/:id', reason: 'credential management' },
+  { method: 'GET', path: '/oauth/device', reason: 'device approval' },
+  { method: 'GET', path: '/api/device/pending', reason: 'device approval' },
+  { method: 'POST', path: '/api/device/approve', reason: 'device approval' },
+  { method: 'POST', path: '/api/device/deny', reason: 'device approval' },
+  { method: 'GET', path: '/api/admin/stats', reason: 'admin' },
   { method: 'POST', path: '/auth/logout', reason: 'browser session' },
 ];
 
@@ -106,18 +116,27 @@ const COMPILED = ROUTE_SCOPES.map((r) => ({ ...r, re: compile(r.path) }));
 /**
  * Looks up the scoped-route entry for a request. HEAD is matched as GET,
  * mirroring Hono's routing. Returns undefined for anything not in
- * ROUTE_SCOPES (including NOT_GRANTABLE routes).
+ * ROUTE_SCOPES (including SESSION_ONLY routes).
  */
 export function findScopedRoute(method: string, path: string): ScopedRoute | undefined {
   const m = method === 'HEAD' ? 'GET' : method;
   return COMPILED.find((r) => r.method === m && r.re.test(path));
 }
 
-/** Parses the `scopes` column; unknown values are dropped (fail closed). */
-export function parseStoredScopes(raw: unknown): ApiTokenScope[] | null {
-  if (raw === null || raw === undefined) return null;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(isApiTokenScope);
+/**
+ * The fine scopes a stored credential holds. Migration 0015 converts every
+ * row, but replicas still on the old code keep writing legacy values during a
+ * deploy, so reads convert them the same way: a NULL key is a pre-cutover
+ * unscoped key (LEGACY_FULL_ACCESS); an OAuth row holding no fine scope (e.g.
+ * `["primer"]`) is a pre-grant consent (read + write + share). Unknown names
+ * are dropped (fail closed).
+ */
+export function normalizeStoredScopes(raw: unknown, kind: 'api_key' | 'oauth'): ApiTokenScope[] {
+  if (kind === 'api_key' && (raw === null || raw === undefined)) return [...LEGACY_FULL_ACCESS];
+  const list = Array.isArray(raw) ? raw : [];
+  const fine = list.filter(isApiTokenScope);
+  if (kind === 'oauth' && fine.length === 0) return expandBundles(DEFAULT_CONSENT);
+  return fine;
 }
 
 /**
@@ -136,20 +155,35 @@ export function parseRequestedScopes(
   return { ok: true, scopes: [...set].sort() as ApiTokenScope[] };
 }
 
-/** The request's token scopes, or null when unrestricted (or not a token). */
+/** The request's bearer scopes, or null for a browser session (or mock auth). */
 export function tokenScopes(c: Context<{ Variables: AppVariables }>): readonly ApiTokenScope[] | null {
   return c.get('tokenScopes') ?? null;
 }
 
+const COMPILED_SESSION_ONLY = SESSION_ONLY.map((r) => ({ ...r, re: compile(r.path) }));
+
+function isSessionOnly(method: string, path: string): boolean {
+  const m = method === 'HEAD' ? 'GET' : method;
+  return COMPILED_SESSION_ONLY.some((r) => r.method === m && r.re.test(path));
+}
+
 /**
- * Enforces token scopes. Requests without scopes (browser sessions, mock
- * auth, unrestricted tokens, public paths) pass through untouched. A scoped
- * token may only call routes in ROUTE_SCOPES whose scope it holds; everything
- * else is 403 `insufficient_scope` — default deny.
+ * Enforces bearer scopes. Requests without scopes (browser sessions, mock
+ * auth, public paths) pass through untouched. A bearer gets 403
+ * `session_required` on SESSION_ONLY routes, and may otherwise only call
+ * routes in ROUTE_SCOPES whose scope it holds; everything else is 403
+ * `insufficient_scope` — default deny.
  */
 export const scopeMiddleware: MiddlewareHandler<{ Variables: AppVariables }> = async (c, next) => {
   const scopes = tokenScopes(c);
   if (scopes === null) return next();
+
+  if (isSessionOnly(c.req.method, c.req.path)) {
+    return c.json(
+      { error: 'session_required', message: 'This operation requires a signed-in browser session.' },
+      403,
+    );
+  }
 
   const route = findScopedRoute(c.req.method, c.req.path);
   if (route && (route.scope === null || scopes.includes(route.scope))) return next();

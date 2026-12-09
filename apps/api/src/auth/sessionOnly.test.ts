@@ -75,9 +75,6 @@ describe('session-only routes', () => {
     ['personal token of an admin', '/api/tokens'],
     ['service token', '/api/service-tokens'],
   ] as const)('%s gets 403 on every credential-management route', async (_label, mintPath) => {
-    // An unrestricted token is stopped by sessionOnly; a scoped one already
-    // by the scope check, since none of these routes has a scope.
-    const expectedError = mintPath === '/api/tokens' ? 'session_required' : 'insufficient_scope';
     await withApp(async (app) => {
       const { token, summary } = await mint(app, mintPath);
       const routes: [string, string, unknown?][] = [
@@ -96,7 +93,7 @@ describe('session-only routes', () => {
           body: body === undefined ? undefined : JSON.stringify(body),
         });
         expect({ method, path, status: res.status }).toEqual({ method, path, status: 403 });
-        expect(((await res.json()) as { error: string }).error).toBe(expectedError);
+        expect(((await res.json()) as { error: string }).error).toBe('session_required');
       }
 
       // Nothing was minted by the rejected calls.
@@ -132,14 +129,14 @@ describe('session-only routes', () => {
     });
   });
 
-  it('session callers keep access; bearers can still list and revoke their own tokens', async () => {
+  it('session callers keep access; a bearer may revoke itself but not list tokens', async () => {
     await withApp(async (app) => {
       const stats = await app.request('/api/admin/stats', { headers: asUserJson(ADMIN_ID) });
       expect(stats.status).toBe(200);
 
       const { token, summary } = await mint(app, '/api/tokens');
       const list = await app.request('/api/tokens', { headers: bearerJson(token) });
-      expect(list.status).toBe(200);
+      expect(list.status).toBe(403);
 
       const revoke = await app.request(`/api/tokens/${summary.id}`, {
         method: 'DELETE',

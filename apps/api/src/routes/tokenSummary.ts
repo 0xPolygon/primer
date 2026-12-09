@@ -4,7 +4,9 @@ import { db } from '../db/client.ts';
 import { apiTokens } from '../db/schema.ts';
 import { generateToken } from '../auth/tokens.ts';
 import type { ApiTokenScope, ApiTokenSummary, CreateTokenResponse } from '@polygonlabs/primer-api-types';
-import { parseRequestedScopes, parseStoredScopes } from '../auth/scopes.ts';
+import { LEGACY_FULL_ACCESS } from '@polygonlabs/primer-api-types';
+import { normalizeStoredScopes, parseRequestedScopes } from '../auth/scopes.ts';
+import { recheckAccess } from '../auth/revocation.ts';
 
 export const MAX_ACTIVE_TOKENS_PER_USER = 25;
 export const MAX_TOKEN_NAME_LENGTH = 100;
@@ -37,7 +39,7 @@ export function toSummary(row: TokenRow): ApiTokenSummary {
     id: row.id,
     name: row.name,
     tokenPrefix: row.tokenPrefix,
-    scopes: parseStoredScopes(row.scopes),
+    scopes: normalizeStoredScopes(row.scopes, 'api_key'),
     createdAt: toIso(row.createdAt),
     lastUsedAt: toIsoNullable(row.lastUsedAt),
     expiresAt: toIsoNullable(row.expiresAt),
@@ -87,7 +89,7 @@ export function parseCreateTokenBody(
 
 /**
  * Mints a never-expiring API token for `userId`, limited to `scopes`
- * (null = unrestricted). Returns 'token_limit' when
+ * (null = LEGACY_FULL_ACCESS). Returns 'token_limit' when
  * the user is at the active-token cap. The plaintext token in the result is
  * shown to the caller exactly once and never stored.
  */
@@ -108,6 +110,7 @@ export async function mintTokenForUser(
   const minted = generateToken();
   const id = uuidv7();
   const createdAt = new Date();
+  scopes ??= [...LEGACY_FULL_ACCESS];
   await db.insert(apiTokens).values({
     id,
     userId,
@@ -142,10 +145,10 @@ export async function mintTokenForUser(
  */
 export async function revokeTokenForUser(userId: string, id: string): Promise<boolean> {
   const rows = (await db.execute(sql`
-    SELECT id FROM api_tokens
+    SELECT id, token_hash AS "tokenHash" FROM api_tokens
     WHERE id = ${id} AND user_id = ${userId}
     LIMIT 1
-  `)) as unknown as { id: string }[];
+  `)) as unknown as { id: string; tokenHash: string }[];
   if (rows.length === 0) return false;
 
   await db.execute(sql`
@@ -153,5 +156,6 @@ export async function revokeTokenForUser(userId: string, id: string): Promise<bo
     SET revoked_at = now()
     WHERE id = ${id} AND user_id = ${userId} AND revoked_at IS NULL
   `);
+  await recheckAccess({ credentialHash: rows[0].tokenHash });
   return true;
 }

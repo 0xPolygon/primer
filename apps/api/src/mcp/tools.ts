@@ -39,7 +39,8 @@ export type PrimerErrorCode =
 
 export interface TextContent { type: 'text'; text: string; }
 export interface ToolResult { isError?: boolean; content: TextContent[]; }
-export type AuthUser = { id: string; email: string; displayName: string };
+import type { AuthUser } from '../app.ts';
+export type { AuthUser };
 export type ToolHandler = (args: Record<string, unknown>, user: AuthUser) => Promise<ToolResult>;
 
 export interface ToolDeps {
@@ -1016,7 +1017,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         return err('bad_request', `versionId does not belong to this document: ${foreign[0]}`);
       }
 
-      const rows = await insertEventBatch(documentId, user.id, validated.events);
+      const rows = await insertEventBatch(documentId, user, validated.events);
       publishDocEvents(documentId, rows);
       return ok({ events: rows });
     },
@@ -1112,6 +1113,7 @@ async function loadThreadsForVersions(
     resolvedAt: t.resolvedAt?.toISOString() ?? null,
     resolvedBy: t.resolvedBy,
     resolvedByDisplayName: t.resolvedByDisplayName,
+    resolvedVia: null,
     createdAt: t.createdAt.toISOString(),
     comments: (commentsByThread.get(t.id) ?? []).map((c) => ({
       id: c.id,
@@ -1123,6 +1125,7 @@ async function loadThreadsForVersions(
       updatedAt: c.updatedAt?.toISOString() ?? null,
       deletedAt: c.deletedAt?.toISOString() ?? null,
       mentions: c.mentions,
+      via: null,
     })),
   }));
 

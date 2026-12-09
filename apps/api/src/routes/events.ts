@@ -40,6 +40,7 @@ import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { bodyLimit } from 'hono/body-limit';
 import type { AppVariables } from '../app.ts';
+import type { UserResolver } from '../auth/resolver.ts';
 import {
   type EventRowDTO,
   type EventsListResponse,
@@ -75,7 +76,12 @@ import {
 // rejected before it is fully read.
 const MAX_EVENTS_BODY_BYTES = MAX_EVENTS_PER_BATCH * (MAX_EVENT_PAYLOAD_BYTES + 4 * 1024);
 
-export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export interface EventRoutesDeps {
+  /** Re-resolves an open stream's credentials on a recheck (auth/revocation.ts). */
+  resolver: UserResolver;
+}
+
+export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, _deps: EventRoutesDeps): void {
   // ── Write: atomic batch ────────────────────────────────────────────
   // Body is uniformly { events: [event…] } — a single send is a batch of
   // one. Each event carries its own namespace/type/payload/audience
@@ -123,7 +129,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): voi
       );
     }
 
-    const rows = await insertEventBatch(documentId, user.id, validated.events);
+    const rows = await insertEventBatch(documentId, user, validated.events);
     // After commit — the rows are visible, so a listener that re-reads sees
     // at least what it is being pushed (at-least-once, duplicates legal).
     publishDocEvents(documentId, rows);

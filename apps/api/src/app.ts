@@ -39,13 +39,29 @@ import { registerHealthRoutes, type DatabaseCheck } from './routes/health.ts';
 import type { Storage } from './storage/types.ts';
 import type { Notifier } from './notifications/notifier.ts';
 import type { OktaAdapter } from './auth/okta.ts';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import { registerAuthorizationRoutes } from './routes/authorizations.ts';
+import { agentHeaderMiddleware } from './middleware/agentHeader.ts';
+import type { ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
+
+/** The principal a request acts for, and how it reached Primer. */
+export type AuthUser = { id: string; email: string; displayName: string; via: Provenance };
 
 export type AppVariables = {
-  user: { id: string; email: string; displayName: string };
+  user: AuthUser;
   authMethod?: 'bearer' | 'cookie' | 'mock';
-  /** Set only for scoped API tokens; absent = unrestricted. See auth/scopes.ts. */
+  /** Always set for a bearer (every key and grant is scoped); absent for a
+   *  session. See auth/scopes.ts. */
   tokenScopes?: readonly ApiTokenScope[];
+  /** The bearer's credential; absent for a session. `id` is api_tokens.id or
+   *  the grant id (null for an OAuth token minted before grants existed). */
+  authorization?: {
+    kind: 'api_key' | 'oauth_grant';
+    id: string | null;
+    label: string;
+    resourcePath?: '/' | '/mcp';
+  };
+  /** Set on a recheck of an open connection: resolve, don't slide the session. */
+  validateOnly?: boolean;
 };
 
 export interface AppDeps {
@@ -72,6 +88,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
 
   const resolver = deps.userResolver ?? mockResolver;
   app.use('*', authMiddleware(resolver, issuer.length > 0 ? { issuer } : undefined));
+  app.use('*', agentHeaderMiddleware);
   app.use('*', scopeMiddleware);
   app.use('*', csrfMiddleware);
 
@@ -102,7 +119,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerMermaidAssetRoute(app);
   registerThreadRoutes(app, deps);
   registerCommentRoutes(app, deps);
-  registerEventRoutes(app);
+  registerEventRoutes(app, { resolver });
   registerFolderRoutes(app);
   registerDocumentFolderRoutes(app);
   registerLibraryRoute(app);
@@ -114,6 +131,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerUserRoutes(app);
   registerDeviceRoutes(app, { baseUrl: deps.authBaseUrl ?? process.env.AUTH_BASE_URL ?? '' });
   registerTokenRoutes(app);
+  registerAuthorizationRoutes(app);
   registerServiceTokenRoutes(app, { adminEmails });
 
   if (issuer.length > 0) {

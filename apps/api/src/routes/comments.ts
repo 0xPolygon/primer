@@ -102,6 +102,7 @@ function commentToDTO(row: CommentRow): CommentDTO {
     updatedAt: row.updatedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     mentions: row.mentions,
+    via: null,
   };
 }
 
@@ -166,6 +167,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
     resolvedByDisplayName: row.resolvedByDisplayName,
+    resolvedVia: null,
     createdAt: row.createdAt.toISOString(),
     comments: commentRows.map(commentToDTO),
   };

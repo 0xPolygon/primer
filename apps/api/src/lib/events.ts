@@ -17,6 +17,7 @@
 // can widen its own or anyone's access by submitting one.
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
+import type { AuthUser } from '../app.ts';
 import {
   EVENT_NAMESPACE_RE,
   EVENT_TYPE_RE,
@@ -293,6 +294,7 @@ interface EventDbRow {
 
 function rowToDTO(r: EventDbRow): EventRowDTO {
   const dto: EventRowDTO = {
+    via: null,
     id: Number(r.id),
     documentId: r.documentId,
     authorId: r.authorId,
@@ -321,9 +323,10 @@ const SELECT_COLUMNS = sql`
  *  logical write across several events without losing all-or-nothing. */
 export async function insertEventBatch(
   documentId: string,
-  authorId: string,
+  author: AuthUser,
   batch: ValidatedEvent[],
 ): Promise<EventRowDTO[]> {
+  const authorId = author.id;
   return db.transaction(async (tx) => {
     const rows: EventRowDTO[] = [];
     for (const ev of batch) {
