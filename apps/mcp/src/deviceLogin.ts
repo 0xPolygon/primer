@@ -167,31 +167,53 @@ async function failFrom(res: Response): Promise<never> {
   throw new PrimerApiError('bad_request', message, res.status);
 }
 
-/** Audience the tokens are bound to (RFC 8707); the same value on every request. */
-function resourceOf(baseUrl: string): string {
-  return `${stripTrailingSlash(baseUrl)}/mcp`;
+/**
+ * Answers that mean "this server predates the OAuth device grant": master's
+ * auth middleware 302s an unknown non-API path to the login page, and some
+ * proxies answer 401 or 404 or an HTML page. Probes never follow redirects.
+ */
+const OLD_SERVER_STATUSES = new Set([302, 401, 404]);
+
+function isOldServer(res: Response, alsoStatuses: readonly number[] = []): boolean {
+  if (OLD_SERVER_STATUSES.has(res.status) || alsoStatuses.includes(res.status)) return true;
+  return res.ok && !(res.headers.get('content-type') ?? '').toLowerCase().includes('application/json');
 }
 
+async function probe(fetchImpl: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetchImpl(url, { ...init, redirect: 'manual' });
+  } catch (err) {
+    throw new PrimerApiError('network', err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** RFC 8707 audience: the issuer's MCP resource, from the server's own metadata. Null on an older server. */
+async function discoverResource(fetchImpl: typeof fetch, baseUrl: string): Promise<string | null> {
+  const res = await probe(fetchImpl, `${baseUrl}/.well-known/oauth-authorization-server`, { method: 'GET' });
+  if (isOldServer(res)) return null;
+  if (!res.ok) return failFrom(res);
+  const meta = (await parseJsonBody(res)) as { issuer?: unknown } | null;
+  if (!meta || typeof meta.issuer !== 'string' || meta.issuer === '') return null;
+  return `${stripTrailingSlash(meta.issuer)}/mcp`;
+}
+
+/** The registered client id, or null when the server predates the device grant (master answers 400). */
 async function registerClient(
   fetchImpl: typeof fetch,
   baseUrl: string,
   clientLabel: string,
-): Promise<string> {
-  let res: Response;
-  try {
-    res = await fetchImpl(`${baseUrl}/oauth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        client_name: clientLabel,
-        redirect_uris: ['http://127.0.0.1/callback'],
-        grant_types: [DEVICE_GRANT, 'refresh_token'],
-        token_endpoint_auth_method: 'none',
-      }),
-    });
-  } catch (err) {
-    throw new PrimerApiError('network', err instanceof Error ? err.message : String(err));
-  }
+): Promise<string | null> {
+  const res = await probe(fetchImpl, `${baseUrl}/oauth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      client_name: clientLabel,
+      redirect_uris: ['http://127.0.0.1/callback'],
+      grant_types: [DEVICE_GRANT, 'refresh_token'],
+      token_endpoint_auth_method: 'none',
+    }),
+  });
+  if (isOldServer(res, [400])) return null;
   if (!res.ok) return failFrom(res);
   const parsed = (await parseJsonBody(res)) as { client_id?: string } | null;
   if (!parsed || typeof parsed.client_id !== 'string') {
@@ -206,25 +228,37 @@ export async function startDeviceLogin(opts: StartLoginOpts): Promise<DeviceStar
   const baseUrl = stripTrailingSlash(opts.baseUrl);
   const fetchImpl = resolveFetch(opts.fetchImpl);
   const label = opts.clientLabel ?? 'Primer MCP';
+  const legacy = () => startLegacyLogin(baseUrl, fetchImpl, opts.clientLabel);
 
-  let clientId = await loadClientId(baseUrl, { path: opts.storePath });
-  if (!clientId) {
-    try {
-      clientId = await registerClient(fetchImpl, baseUrl, label);
-    } catch (e) {
-      if (e instanceof PrimerApiError && e.status === 404) return startLegacyLogin(baseUrl, fetchImpl, opts.clientLabel);
-      throw e;
+  const resource = await discoverResource(fetchImpl, baseUrl);
+  if (!resource) return legacy();
+
+  const authorize = (clientId: string) =>
+    probe(fetchImpl, `${baseUrl}/oauth/device_authorization`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: clientId, scope: SCOPES, resource }).toString(),
+    });
+  const register = async (): Promise<string | null> => {
+    const id = await registerClient(fetchImpl, baseUrl, label);
+    if (id) await saveClientId(baseUrl, id, { path: opts.storePath });
+    return id;
+  };
+
+  const cached = await loadClientId(baseUrl, { path: opts.storePath });
+  let clientId = cached ?? (await register());
+  if (!clientId) return legacy();
+  let res = await authorize(clientId);
+  // A cached client the server no longer knows: register afresh once.
+  if (cached && res.status === 401) {
+    const body = (await parseJsonBody(res.clone())) as JsonErrorBody | null;
+    if (body?.error === 'invalid_client') {
+      clientId = await register();
+      if (!clientId) return legacy();
+      res = await authorize(clientId);
     }
-    await saveClientId(baseUrl, clientId, { path: opts.storePath });
   }
-
-  const res = await postForm(fetchImpl, `${baseUrl}/oauth/device_authorization`, {
-    client_id: clientId,
-    scope: SCOPES,
-    resource: resourceOf(baseUrl),
-  });
-  // An older server has no OAuth device endpoint: use the legacy flow.
-  if (res.status === 404) return startLegacyLogin(baseUrl, fetchImpl, opts.clientLabel);
+  if (isOldServer(res)) return legacy();
   if (!res.ok) return failFrom(res);
 
   const p = (await parseJsonBody(res)) as {
@@ -276,7 +310,6 @@ export async function pollOnce(opts: PollOpts): Promise<PollState> {
           grant_type: DEVICE_GRANT,
           device_code: opts.deviceCode,
           client_id: opts.clientId ?? '',
-          resource: resourceOf(baseUrl),
         })
       : await postJson(fetchImpl, `${baseUrl}/api/device/token`, { deviceCode: opts.deviceCode });
 

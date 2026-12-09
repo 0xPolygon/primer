@@ -143,6 +143,39 @@ describe('formatComments', () => {
     expect(out).toContain('**Bob** — Still here.');
   });
 
+  it('escapes Markdown in author labels (grant and agent names are untrusted)', () => {
+    const out = formatComments({
+      asOf: '2026-06-05T12:00:00.000Z',
+      threads: [
+        {
+          id: 't1',
+          versionId: 'v1',
+          anchor: { ...baseAnchor, selectorText: 'snippet' },
+          resolvedAt: null,
+          resolvedBy: null,
+          resolvedByDisplayName: null,
+          resolvedVia: null,
+          createdAt: '2026-06-05T10:00:00.000Z',
+          comments: [
+            {
+              id: 'c1',
+              threadId: 't1',
+              authorId: 'u1',
+              authorDisplayName: 'R*e_s`[x](y)<b>\\ (via Mudit, AidenHQ)',
+              body: 'hi',
+              createdAt: '2026-06-05T10:00:00.000Z',
+              updatedAt: null,
+              deletedAt: null,
+              mentions: [],
+              via: null,
+            },
+          ],
+        },
+      ],
+    });
+    expect(out).toContain('**R\\*e\\_s\\`\\[x\\](y)\\<b\\>\\\\ (via Mudit, AidenHQ)** — hi');
+  });
+
   it('handles the empty case with a clear message', () => {
     const threads: ThreadsListResponse = {
       asOf: '2026-06-05T12:00:00.000Z',
