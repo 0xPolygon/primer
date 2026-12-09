@@ -8,6 +8,7 @@ import {
   canRead, canEdit, effectiveRole, loadCollaboratorRole,
   type Visibility,
 } from '../lib/permissions.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.patch('/api/versions/:versionId', async (c) => {
@@ -61,7 +62,10 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): v
     if (!canRead(row.visibility as Visibility, eff)) return c.json({ error: 'not_found' }, 404);
     if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
 
-    await db.update(versions).set({ versionNote }).where(eq(versions.id, versionId));
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx.update(versions).set({ versionNote }).where(eq(versions.id, versionId));
+      record({ documentId: row.documentId, versionId, type: 'version-note-updated', payload: {} });
+    });
 
     const [updated] = await db
       .select({

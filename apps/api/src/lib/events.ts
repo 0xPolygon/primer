@@ -28,8 +28,11 @@ import {
   MAX_EVENT_PAYLOAD_BYTES,
   MAX_EVENTS_PER_BATCH,
   isEventAudience,
+  PRIMER_EVENT_NAMESPACE,
   type EventAudience,
   type EventRowDTO,
+  type PrimerEventPayloads,
+  type PrimerEventType,
 } from '@polygonlabs/primer-api-types';
 import {
   canRead,
@@ -164,6 +167,12 @@ export async function validateVersionFilter(
 
 // ───────────────────────── Batch validation ─────────────────────────
 
+/** `primer` and everything beneath it hold Primer's own events (D16): no
+ *  client (page, REST or MCP) writes there. */
+function isReservedNamespace(namespace: string): boolean {
+  return namespace === PRIMER_EVENT_NAMESPACE || namespace.startsWith(`${PRIMER_EVENT_NAMESPACE}/`);
+}
+
 export interface ValidatedEvent {
   namespace: string;
   type: string;
@@ -213,6 +222,12 @@ export function validateEventBatch(raw: unknown): BatchValidation {
       return {
         ok: false,
         message: `events[${i}].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")`,
+      };
+    }
+    if (isReservedNamespace(e.namespace)) {
+      return {
+        ok: false,
+        message: `events[${i}].namespace "${PRIMER_EVENT_NAMESPACE}" is reserved for Primer's own events`,
       };
     }
     if (
@@ -319,6 +334,28 @@ const SELECT_COLUMNS = sql`
   created_at AS "createdAt", via
 `;
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function insertRows(
+  tx: Tx,
+  documentId: string,
+  author: AuthUser,
+  batch: Pick<ValidatedEvent, 'namespace' | 'type' | 'audience' | 'payloadJson' | 'versionId'>[],
+): Promise<EventRowDTO[]> {
+  const viaJson = JSON.stringify(author.via);
+  const rows: EventRowDTO[] = [];
+  for (const ev of batch) {
+    const [row] = (await tx.execute(sql`
+      INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
+      VALUES (${documentId}, ${ev.versionId}, ${author.id}, ${ev.audience},
+              ${ev.namespace}, ${ev.type}, ${ev.payloadJson}::jsonb, ${viaJson}::jsonb)
+      RETURNING ${SELECT_COLUMNS}
+    `)) as unknown as EventDbRow[];
+    rows.push(rowToDTO(row));
+  }
+  return rows;
+}
+
 /** Inserts a validated batch in ONE transaction, in array order. Sequential
  *  inserts inside the transaction guarantee strictly increasing (not
  *  necessarily contiguous) ids in array order, and commit makes all rows
@@ -329,21 +366,57 @@ export async function insertEventBatch(
   author: AuthUser,
   batch: ValidatedEvent[],
 ): Promise<EventRowDTO[]> {
-  const authorId = author.id;
-  const viaJson = JSON.stringify(author.via);
-  return db.transaction(async (tx) => {
-    const rows: EventRowDTO[] = [];
-    for (const ev of batch) {
-      const [row] = (await tx.execute(sql`
-        INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
-        VALUES (${documentId}, ${ev.versionId}, ${authorId}, ${ev.audience},
-                ${ev.namespace}, ${ev.type}, ${ev.payloadJson}::jsonb, ${viaJson}::jsonb)
-        RETURNING ${SELECT_COLUMNS}
-      `)) as unknown as EventDbRow[];
-      rows.push(rowToDTO(row));
+  return db.transaction((tx) => insertRows(tx, documentId, author, batch));
+}
+
+// ───────────────────────── The write record (D7) ─────────────────────────
+// A change to who can see or do something, and every other write whose
+// record no returned column carries, is recorded as one event in the
+// server-only `primer` namespace, carrying `via`. Audience `author`: the
+// acting principal and the document owner read it.
+
+export interface ChangeRecord<T extends PrimerEventType = PrimerEventType> {
+  documentId: string;
+  /** The version the change concerns, when there is one. */
+  versionId?: string;
+  type: T;
+  payload: PrimerEventPayloads[T];
+}
+
+export type RecordChange = <T extends PrimerEventType>(record: ChangeRecord<T>) => void;
+
+/** Runs `fn` in a transaction and writes the records it adds in that same
+ *  transaction, so a change never commits without its record. Open streams
+ *  get the rows after commit. */
+export async function transactionWithRecord<T>(
+  author: AuthUser,
+  fn: (tx: Tx, record: RecordChange) => Promise<T>,
+): Promise<T> {
+  let records: ChangeRecord[] = [];
+  let written: EventRowDTO[] = [];
+  const value = await db.transaction(async (tx) => {
+    records = [];
+    written = [];
+    const result = await fn(tx, (r) => {
+      records.push(r as ChangeRecord);
+    });
+    for (const r of records) {
+      written.push(
+        ...(await insertRows(tx, r.documentId, author, [
+          {
+            namespace: PRIMER_EVENT_NAMESPACE,
+            type: r.type,
+            audience: 'author',
+            payloadJson: JSON.stringify(r.payload),
+            versionId: r.versionId ?? null,
+          },
+        ])),
+      );
     }
-    return rows;
+    return result;
   });
+  for (const row of written) publishDocEvents(row.documentId, [row]);
+  return value;
 }
 
 // ───────────────────────── Filters ─────────────────────────

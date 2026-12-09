@@ -689,17 +689,17 @@ describe('POST /api/comments/:cid/restore', () => {
 });
 
 describe('an authorization edits only its own comments', () => {
-  it('needs decide for the principal’s other comments; a session edits them all', async () => {
+  it('a session edits all its principal’s comments; a key only those it wrote', async () => {
     await withCredentialApp(async (app) => {
       const { threadId, commentId: sessionComment } = await seedDocVersionThread();
       const edit = (id: string, headers: Record<string, string>) =>
         app.request(`/api/comments/${id}`, { method: 'PATCH', headers, body: JSON.stringify({ body: 'edited' }) });
+      const remove = (id: string, headers: Record<string, string>) =>
+        app.request(`/api/comments/${id}`, { method: 'DELETE', headers });
 
       const plain = await seedKey('mock-user-1', 'padd', ['comments:write']);
       expect((await edit(sessionComment, bearer(plain.token))).status).toBe(403);
-
-      const decider = await seedKey('mock-user-1', 'aiden', ['comments:write', 'decide']);
-      expect((await edit(sessionComment, bearer(decider.token))).status).toBe(200);
+      expect((await remove(sessionComment, bearer(plain.token))).status).toBe(403);
 
       const posted = await app.request(`/api/threads/${threadId}/comments`, {
         method: 'POST',
@@ -709,6 +709,11 @@ describe('an authorization edits only its own comments', () => {
       const keyComment = ((await posted.json()) as { comment: CommentDTO }).comment.id;
       expect((await edit(keyComment, bearer(plain.token))).status).toBe(200);
       expect((await edit(keyComment, asUserJson('mock-user-1'))).status).toBe(200);
+
+      const other = await seedKey('mock-user-1', 'aiden', ['comments:write']);
+      expect((await edit(keyComment, bearer(other.token))).status).toBe(403);
+      expect((await remove(keyComment, bearer(other.token))).status).toBe(403);
+      expect((await remove(keyComment, bearer(plain.token))).status).toBe(200);
 
       const legacy = await seedLegacyOAuthToken('mock-user-1');
       expect((await edit(sessionComment, bearer(legacy))).status).toBe(403);

@@ -22,6 +22,7 @@ import type {
   EventsListResponse,
   SendEventsResponse,
 } from '@polygonlabs/primer-api-types';
+import { PRIMER_EVENT_NAMESPACE } from '@polygonlabs/primer-api-types';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
 import { publishDocEvents } from '../lib/events.ts';
@@ -101,7 +102,10 @@ async function listAll(
     headers: asUser(userId),
   });
   expect(res.status).toBe(200);
-  return (await res.json()) as EventsListResponse;
+  const page = (await res.json()) as EventsListResponse;
+  // These tests are about what clients write; leave out Primer's own record
+  // of the upload (namespace `primer`).
+  return { ...page, events: page.events.filter((e) => e.namespace !== PRIMER_EVENT_NAMESPACE) };
 }
 
 const ev = (over: Record<string, unknown> = {}) => ({
@@ -187,6 +191,25 @@ describe('POST /api/documents/:id/events — batch write', () => {
         expect(status).toBe(400);
       }
       expect((await listAll(app, documentId, OWNER)).events).toHaveLength(0);
+    });
+  });
+
+  it('refuses a client write in the `primer` namespace or beneath it (D16)', async () => {
+    await withCredentialApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const key = await seedKey(OWNER, 'padd', ['events:write']);
+      for (const namespace of ['primer', 'primer/anything']) {
+        for (const headers of [asUserJson(OWNER), bearer(key.token)]) {
+          const res = await app.request(`/api/documents/${documentId}/events`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ events: [ev({ namespace })] }),
+          });
+          expect(res.status, namespace).toBe(400);
+        }
+      }
+      // `primerx` is an ordinary namespace.
+      expect((await postEvents(app, documentId, OWNER, [ev({ namespace: 'primerx' })])).status).toBe(201);
     });
   });
 
@@ -903,7 +926,7 @@ describe('publish flow primitives (issue #78 identity requirements)', () => {
   });
 });
 
-describe('own_act on the events API', () => {
+describe('via on the events API', () => {
   it('records the session or authorization that wrote each event', async () => {
     await withCredentialApp(async (app) => {
       const { documentId } = await uploadFixture(app);
@@ -917,14 +940,11 @@ describe('own_act on the events API', () => {
         return ((await res.json()) as SendEventsResponse).events[0];
       };
 
-      expect((await post(asUserJson(OWNER))).via?.ownAct).toBe(true);
+      expect((await post(asUserJson(OWNER))).via).toEqual({ kind: 'session', authId: null, label: null, agent: null });
 
       const key = await seedKey(OWNER, 'padd', ['events:write']);
       const viaKey = await post(bearer(key.token));
-      expect(viaKey.via).toMatchObject({ kind: 'api_key', ownAct: false, authId: key.id, label: 'padd' });
-
-      const decider = await seedKey(OWNER, 'aiden', ['events:write', 'decide']);
-      expect((await post(bearer(decider.token))).via?.ownAct).toBe(true);
+      expect(viaKey.via).toEqual({ kind: 'api_key', authId: key.id, label: 'padd', agent: null });
 
       await db.update(apiTokens).set({ name: 'renamed' }).where(eq(apiTokens.id, key.id));
       const listed = await listAll(app, documentId, OWNER);

@@ -10,7 +10,7 @@ import { transformHtml } from '../upload/htmlPipeline.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
 import { quoteAnchor } from './quoteAnchor.ts';
 import { logger } from '../logger.ts';
-import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
+import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance, ProvenanceDTO } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import {
   canRead, canComment, canEdit, effectiveRole, loadCollaboratorRole, resolveCreateVisibility, type Visibility,
@@ -25,11 +25,12 @@ import {
   listEvents,
   parseSince,
   publishDocEvents,
+  transactionWithRecord,
   validateEventBatch,
   validateEventFilters,
   validateVersionFilter,
 } from '../lib/events.ts';
-import { actorLabel, viaDTO } from '../lib/provenance.ts';
+import { viaDTO } from '../lib/provenance.ts';
 
 export type PrimerErrorCode =
   | 'not_authenticated'
@@ -64,9 +65,19 @@ function err(code: PrimerErrorCode, message: string): ToolResult {
   return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message }) }] };
 }
 
-/** Display names carry agent and grant labels, which are untrusted text. */
+/** Names and labels are untrusted text inside markdown. */
 function escapeMarkdown(s: string): string {
   return s.replace(/[\\`*_[\]<>]/g, '\\$&');
+}
+
+/** The principal first, then the authorization and agent labels (D9). */
+function formatAuthor(name: string, via: ProvenanceDTO | null): string {
+  const extra: string[] = [];
+  if (via?.kind === 'api_key' || via?.kind === 'oauth_grant') {
+    extra.push(`via ${escapeMarkdown(via.label || (via.kind === 'api_key' ? 'an API key' : 'an app'))}`);
+  }
+  if (via?.agent) extra.push(`agent ${escapeMarkdown(via.agent.label)}`);
+  return `**${escapeMarkdown(name)}**${extra.length > 0 ? ` (${extra.join(', ')})` : ''}`;
 }
 
 // Inline port of apps/mcp/src/format.ts — avoids cross-package import.
@@ -100,7 +111,7 @@ function formatCommentsMarkdown(
     const badge = thread.resolvedAt === null ? '[open]' : '[resolved]';
     const commentLines = thread.comments.map((c: CommentDTO) => {
       if (c.deletedAt !== null) return '(deleted)';
-      return `**${escapeMarkdown(c.authorDisplayName)}** — ${c.body} (${c.createdAt})`;
+      return `${formatAuthor(c.authorDisplayName, c.via)} — ${c.body} (${c.createdAt})`;
     });
     return [`> ${quote}`, badge, ...commentLines, ''].join('\n');
   });
@@ -532,14 +543,13 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       await deps.storage.put(storageKey, transformedBytes);
 
       try {
-        await db.transaction(async (tx) => {
+        await transactionWithRecord(user, async (tx, record) => {
           await tx.insert(documents).values({
             id: documentId,
             title,
             description: description ?? null,
             uploaderId: user.id,
             visibility,
-            createdVia: user.via,
           });
           await tx.insert(versions).values({
             id: versionId,
@@ -548,8 +558,8 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
             storageKey,
             sizeBytes: transformedBytes.byteLength,
             versionNote: null,
-            createdVia: user.via,
           });
+          record({ documentId, versionId, type: 'document-created', payload: { visibility } });
         });
       } catch (e) {
         try { await deps.storage.delete(storageKey); } catch {}
@@ -638,14 +648,16 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       await deps.storage.put(storageKey, transformedBytes);
 
       try {
-        await db.insert(versions).values({
-          id: versionId,
-          documentId,
-          versionNumber: nextNumber,
-          storageKey,
-          sizeBytes: transformedBytes.byteLength,
-          versionNote,
-          createdVia: user.via,
+        await transactionWithRecord(user, async (tx, record) => {
+          await tx.insert(versions).values({
+            id: versionId,
+            documentId,
+            versionNumber: nextNumber,
+            storageKey,
+            sizeBytes: transformedBytes.byteLength,
+            versionNote,
+          });
+          record({ documentId, versionId, type: 'version-added', payload: { versionNumber: nextNumber } });
         });
       } catch (e) {
         try { await deps.storage.delete(storageKey); } catch {}
@@ -968,7 +980,8 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         documentId: r.documentId,
         documentTitle: r.documentTitle,
         authorId: r.authorId,
-        authorDisplayName: actorLabel(r.authorDisplayName, r.via),
+        authorDisplayName: r.authorDisplayName,
+        via: viaDTO(r.via),
         body: r.deletedAt !== null ? '' : r.body,
         mentions: r.mentions,
         createdAt: toIso(r.createdAt),
@@ -1227,15 +1240,14 @@ async function loadThreadsForVersions(
     anchor: t.anchor as ThreadDTO['anchor'],
     resolvedAt: t.resolvedAt?.toISOString() ?? null,
     resolvedBy: t.resolvedBy,
-    resolvedByDisplayName:
-      t.resolvedByDisplayName === null ? null : actorLabel(t.resolvedByDisplayName, t.resolvedVia),
+    resolvedByDisplayName: t.resolvedByDisplayName,
     resolvedVia: viaDTO(t.resolvedVia),
     createdAt: t.createdAt.toISOString(),
     comments: (commentsByThread.get(t.id) ?? []).map((c) => ({
       id: c.id,
       threadId: c.threadId,
       authorId: c.authorId,
-      authorDisplayName: actorLabel(c.authorDisplayName, c.via),
+      authorDisplayName: c.authorDisplayName,
       body: c.deletedAt !== null ? '' : c.body,
       createdAt: c.createdAt.toISOString(),
       updatedAt: c.updatedAt?.toISOString() ?? null,
