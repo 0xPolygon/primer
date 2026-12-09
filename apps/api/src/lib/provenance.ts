@@ -1,22 +1,5 @@
 import type { ApiTokenScope, Provenance, ProvenanceDTO } from '@polygonlabs/primer-api-types';
-
-export const MAX_LABEL_LENGTH = 64;
-
-/**
- * Normalises an untrusted label (grant and key labels, client names, agent
- * labels): drops control, format and bidi characters, collapses whitespace,
- * caps the length. Callers still escape it wherever it is rendered.
- */
-export function sanitizeLabel(raw: string): string {
-  return raw
-    .normalize('NFC')
-    .replace(/\p{Cf}/gu, '')
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, MAX_LABEL_LENGTH)
-    .trim();
-}
+import { sanitizeLabel } from './actors.ts';
 
 export function sessionProvenance(userId: string): Provenance {
   return { principal: userId, kind: 'session', authId: null, label: null, agent: null, ownAct: true };

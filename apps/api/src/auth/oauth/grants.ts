@@ -3,7 +3,7 @@ import { v7 as uuidv7 } from 'uuid';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { DEFAULT_CONSENT, expandBundles } from '@polygonlabs/primer-api-types';
 import { db } from '../../db/client.ts';
-import { sanitizeLabel } from '../../lib/provenance.ts';
+import { sanitizeLabel } from '../../lib/actors.ts';
 import { normalizeStoredScopes } from '../scopes.ts';
 import { recheckAccess } from '../revocation.ts';
 
@@ -93,6 +93,8 @@ export async function createGrant(input: {
   scopes: readonly ApiTokenScope[];
   resourcePath: ResourcePath;
 }): Promise<GrantRow> {
+  // An empty stored list reads as a pre-grant consent (normalizeStoredScopes).
+  if (input.scopes.length === 0) throw new Error('a grant needs at least one scope');
   const label = sanitizeLabel(input.label);
   const existing = await findGrant(input.userId, input.clientId);
   if (existing && existing.resourcePath === input.resourcePath && covers(existing.scopes, input.scopes)) {
