@@ -29,7 +29,7 @@ Each command prints one line of JSON and exits non-zero with `{"error":"…"}` o
 ```json
 {
   "principal": { "issuer": "https://idp.example.com", "subject": "okta-sub-1", "email": "aiden@example.com", "name": "Aiden" },
-  "key": { "sha256": "<64 hex>", "prefix": "ab12cd34", "label": "AidenHQ", "scopes": ["read", "write", "share"], "expiresAt": null }
+  "key": { "sha256": "<64 hex>", "prefix": "ab12cd34", "label": "Agent platform", "scopes": ["read", "write", "share"], "expiresAt": null }
 }
 ```
 

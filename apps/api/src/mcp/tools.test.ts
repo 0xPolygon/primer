@@ -1060,28 +1060,30 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
 });
 
 describe('primer_create_document visibility', () => {
-  it('needs documents:publish to create an org document through an authorization', async () => {
+  it('needs documents:publish or documents:create_org to create an org document through an authorization', async () => {
     await seedUser('tools-key');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
-      const asKey = (scopes: ApiTokenScope[]) => ({
+      const asKey = () => ({
         id: 'tools-key',
         email: 'tools-key@x.test',
         displayName: 'tools-key',
-        via: keyProvenance('tools-key', { id: uuidv7(), name: 'padd', scopes }),
+        via: keyProvenance('tools-key', { id: uuidv7(), name: 'padd' }),
       });
       const args = { title: 'T', content: '<p>x</p>', format: 'html', visibility: 'org' };
 
       const writeOnly: ApiTokenScope[] = ['documents:write'];
-      const refused = await handlers.primer_create_document(args, asKey(writeOnly), writeOnly);
+      const refused = await handlers.primer_create_document(args, asKey(), writeOnly);
       expect(refused.isError).toBe(true);
       expect(JSON.parse(refused.content[0].text).code).toBe('insufficient_scope');
 
-      const publish: ApiTokenScope[] = ['documents:write', 'documents:publish'];
-      const created = await handlers.primer_create_document(args, asKey(publish), publish);
-      const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
-      const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
-      expect(row.visibility).toBe('org');
+      for (const extra of ['documents:publish', 'documents:create_org'] as const) {
+        const scopes: ApiTokenScope[] = ['documents:write', extra];
+        const created = await handlers.primer_create_document(args, asKey(), scopes);
+        const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
+        const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
+        expect(row.visibility, extra).toBe('org');
+      }
     });
   });
 });

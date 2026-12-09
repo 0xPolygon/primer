@@ -87,10 +87,14 @@ export type ParsedCreateToken =
 /**
  * Validates a create-token request body ({ name, scopes, expiresAt? }).
  * Scopes are required: bundle or fine names, or 'full' where `allowFull`.
- * `expiresAt` absent = 90 days from now; null = never; a string must be a
- * future ISO time.
+ * `expiresAt` absent = 90 days from now (never where `defaultExpiry` is false:
+ * admin service tokens keep master's behaviour); null = never; a string must
+ * be a future ISO time.
  */
-export function parseCreateTokenBody(raw: unknown, opts: { allowFull: boolean }): ParsedCreateToken {
+export function parseCreateTokenBody(
+  raw: unknown,
+  opts: { allowFull: boolean; defaultExpiry: boolean },
+): ParsedCreateToken {
   const body = (raw ?? null) as { name?: unknown; scopes?: unknown; expiresAt?: unknown } | null;
   const name = parseTokenName(body?.name);
   if (name === null) return { ok: false, error: 'invalid_name' };
@@ -117,7 +121,7 @@ export function parseCreateTokenBody(raw: unknown, opts: { allowFull: boolean })
   let expiresAt: Date | null;
   const rawExpiry = body?.expiresAt;
   if (rawExpiry === undefined) {
-    expiresAt = new Date(Date.now() + DEFAULT_KEY_TTL_DAYS * 86_400_000);
+    expiresAt = opts.defaultExpiry ? new Date(Date.now() + DEFAULT_KEY_TTL_DAYS * 86_400_000) : null;
   } else if (rawExpiry === null) {
     expiresAt = null;
   } else if (typeof rawExpiry === 'string' && !Number.isNaN(Date.parse(rawExpiry)) && Date.parse(rawExpiry) > Date.now()) {

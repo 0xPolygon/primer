@@ -65,6 +65,7 @@ A stored scope list that is empty or contains nothing recognised is refused, nev
 ### D5. Every new credential is chosen
 - Creating a key requires scopes, through the API as well as the form. A request without `scopes` is refused.
 - A new key gets a default expiry of 90 days. The person can choose another expiry, or none, when creating it.
+  Admin service tokens (D11) keep today's default: no expiry unless one is given.
 
 ### D6. Lifetimes
 Once someone has signed in or approved a grant, their access stays for as long as they use it:
@@ -84,6 +85,8 @@ Access ends on revoke, on the inactivity limits above, or when the principal lea
 - The events API returns `via`. Comments and threads also return `via` (author, resolver), because readers use it.
 - No record columns that nothing returns.
 - A coverage test enumerates every non-GET route and every MCP write tool, and exempts nothing a token can call.
+  Two kinds of write have no document to record on and are listed by name: a bearer revoking itself, and the caller's
+  own folders (create, rename, delete), which no one else sees. Filing a document in a folder is recorded.
 
 ### D8. Comment editing
 A session edits and deletes its principal's comments. An authorization edits and deletes only the comments it wrote.
@@ -160,9 +163,12 @@ explicitly, so nothing is left unscoped afterwards.
 | Existing credential | Before | After |
 |---|---|---|
 | Unscoped API key (including keys from the old device login) | everything the principal can do | all five scopes |
-| Scoped API key | its scopes; could not widen to org, delete or share externally | exactly its scopes; nothing added |
+| Scoped API key | its scopes; could not widen to org, delete or share externally | exactly its scopes, plus `documents:create_org` if it could create documents |
 | OAuth grant (MCP connectors) | everything the principal can do | all five scopes |
-| Admin service token | its scopes | exactly its scopes, until D11 retires it |
+| Admin service token | its scopes | exactly its scopes (plus `documents:create_org` as above), until D11 retires it |
+
+`documents:create_org` (in `share`) lets a key create org-visible documents, as create-capable keys did before, without
+the right to widen an existing document later.
 
 Declared differences for existing credentials:
 1. Managing keys and grants becomes session-only (D2). Self-revocation stays.

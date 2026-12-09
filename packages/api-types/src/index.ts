@@ -614,6 +614,9 @@ export interface PrimerEventPayloads {
   'comment-edited': { threadId: string; commentId: string };
   'comment-deleted': { threadId: string; commentId: string };
   'comment-restored': { threadId: string; commentId: string };
+  /** The actor filed the document in one of their own folders, or took it out.
+   *  The folder is private to them, so the payload names nothing. */
+  'document-filed': Record<string, never>;
 }
 
 export type PrimerEventType = keyof PrimerEventPayloads;
