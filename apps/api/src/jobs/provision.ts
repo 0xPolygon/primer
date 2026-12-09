@@ -1,14 +1,15 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { ApiTokenScope, ConsentScope } from '@polygonlabs/primer-api-types';
 import { expandBundles, FULL_ACCESS, isConsentScope } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
-import { apiTokens } from '../db/schema.ts';
+import { apiTokens, users } from '../db/schema.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
 
-/** Ensures a principal (person or service account) and optionally one scoped
- *  key exist; safe to repeat. The secret never reaches Primer: the caller
- *  mints it and sends its sha256. */
+/** Ensures a principal (an identity-provider account or a named service
+ *  account) and optionally one scoped key exist; safe to repeat. The secret
+ *  never reaches Primer: the caller mints it and sends its sha256. An existing
+ *  principal is never changed: the spec must match its email and name. */
 export interface ProvisionSpec {
   principal:
     | { issuer: string; subject: string; email: string; name: string }
@@ -62,21 +63,33 @@ function resolveKey(k: NonNullable<ProvisionSpec['key']>) {
   return { tokenHash: k.sha256, prefix: k.prefix, label, scopes, expiresAt };
 }
 
+/** A service principal gets fewer than all the scopes, never all of them. */
+function refuseFullService(principal: ProvisionSpec['principal'], scopes: readonly ApiTokenScope[]) {
+  if ('service' in principal && FULL_ACCESS.every((s) => scopes.includes(s))) {
+    throw new Error('a service principal cannot hold full access; list fewer scopes');
+  }
+}
+
 export async function provision(spec: ProvisionSpec): Promise<ProvisionResult> {
   const principal = resolvePrincipal(spec.principal);
   const key = spec.key ? resolveKey(spec.key) : null;
+  if (key) refuseFullService(spec.principal, key.scopes);
 
   return db.transaction(async (tx) => {
     let changed = false;
 
-    const users = (await tx.execute(sql`
-      INSERT INTO users (id, email, display_name)
-      VALUES (${principal.id}, ${principal.email}, ${principal.name})
-      ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name
-      WHERE users.email IS DISTINCT FROM EXCLUDED.email OR users.display_name IS DISTINCT FROM EXCLUDED.display_name
-      RETURNING id
-    `)) as unknown as unknown[];
-    if (users.length > 0) changed = true;
+    const inserted = await tx
+      .insert(users)
+      .values({ id: principal.id, email: principal.email, displayName: principal.name })
+      .onConflictDoNothing()
+      .returning({ id: users.id });
+    if (inserted.length > 0) changed = true;
+    else {
+      const [person] = await tx.select().from(users).where(eq(users.id, principal.id));
+      if (person!.email !== principal.email || person!.displayName !== principal.name) {
+        throw new Error(`${principal.id} is an existing person: provision never changes an email or name`);
+      }
+    }
 
     if (!key) return { principalId: principal.id, changed };
 
@@ -118,4 +131,38 @@ export async function provision(spec: ProvisionSpec): Promise<ProvisionResult> {
     }
     return { principalId: principal.id, keyId: row.id, changed };
   });
+}
+
+export interface KeyListing {
+  id: string;
+  label: string;
+  prefix: string;
+  scopes: string[];
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+export async function listKeys(principalId: string): Promise<KeyListing[]> {
+  const rows = await db.select().from(apiTokens).where(eq(apiTokens.userId, principalId)).orderBy(asc(apiTokens.createdAt));
+  return rows.map((r) => ({
+    id: r.id,
+    label: r.name,
+    prefix: r.tokenPrefix,
+    scopes: r.scopes ?? [],
+    expiresAt: r.expiresAt?.toISOString() ?? null,
+    revokedAt: r.revokedAt?.toISOString() ?? null,
+  }));
+}
+
+/** Revokes one key by id; revoking an already revoked key changes nothing. */
+export async function revokeKey(keyId: string): Promise<{ keyId: string; changed: boolean }> {
+  const revoked = await db
+    .update(apiTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(apiTokens.id, keyId), isNull(apiTokens.revokedAt)))
+    .returning({ id: apiTokens.id });
+  if (revoked.length > 0) return { keyId, changed: true };
+  const [row] = await db.select({ id: apiTokens.id }).from(apiTokens).where(eq(apiTokens.id, keyId));
+  if (!row) throw new Error(`no key ${keyId}`);
+  return { keyId, changed: false };
 }
