@@ -1,8 +1,8 @@
 import type { Hono } from 'hono';
 import { createClient, isRedirectUriAllowed } from './clients.ts';
-import { sanitizeAgentName } from '../../lib/actors.ts';
+import { DEVICE_CODE_GRANT } from './token.ts';
 
-const ALLOWED_GRANT_TYPES = new Set(['authorization_code', 'refresh_token']);
+const ALLOWED_GRANT_TYPES = new Set(['authorization_code', 'refresh_token', DEVICE_CODE_GRANT]);
 
 export function registerOAuthRegistrationRoute(app: Hono): void {
   app.post('/oauth/register', async (c) => {
@@ -14,8 +14,7 @@ export function registerOAuthRegistrationRoute(app: Hono): void {
       return c.json({ error: 'invalid_client_metadata', error_description: 'body must be JSON' }, 400);
     }
 
-    // Shown in attribution as the client's agent name: sanitize it here.
-    const clientName = typeof body.client_name === 'string' ? sanitizeAgentName(body.client_name) : '';
+    const clientName = typeof body.client_name === 'string' ? body.client_name.trim() : '';
     const redirectUris = Array.isArray(body.redirect_uris)
       ? body.redirect_uris.filter((s): s is string => typeof s === 'string')
       : [];
@@ -23,7 +22,8 @@ export function registerOAuthRegistrationRoute(app: Hono): void {
       ? body.grant_types.filter((s): s is string => typeof s === 'string')
       : ['authorization_code', 'refresh_token'];
 
-    if (clientName.length === 0 || redirectUris.length === 0) {
+    // A device-grant client never redirects, so it may register none.
+    if (clientName.length === 0 || (redirectUris.length === 0 && grantTypes.includes('authorization_code'))) {
       return c.json({ error: 'invalid_client_metadata', error_description: 'client_name and redirect_uris required' }, 400);
     }
     for (const uri of redirectUris) {

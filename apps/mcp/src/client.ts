@@ -67,6 +67,7 @@ export interface CreateDocumentInput {
   description?: string;
   content: string | Uint8Array;
   format: DocumentFormat;
+  visibility?: 'org' | 'private';
 }
 
 export interface AddVersionInput {
@@ -194,6 +195,9 @@ export class PrimerClient {
     fd.append('title', input.title);
     if (input.description !== undefined) {
       fd.append('description', input.description);
+    }
+    if (input.visibility !== undefined) {
+      fd.append('visibility', input.visibility);
     }
     return this.request<UploadResponse>({
       method: 'POST',

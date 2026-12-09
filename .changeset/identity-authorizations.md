@@ -1,0 +1,7 @@
+---
+"@primer/api": minor
+"@primer/web": minor
+"@polygonlabs/primer-api-types": minor
+---
+
+Everything acting for a person is now a named, scoped, revocable authorization: an OAuth grant or an API key. Settings lists both in one place, where each can be renamed or revoked, with its scopes shown as bundles (`read`, `write`, `share`, `share_external`, `delete`, `decide`), last use and expiry. New keys require scopes, offer a Full access switch and expire after 90 days unless another expiry is chosen. Writes are attributed to the authorization ("Mudit via AidenHQ"), documents created through one are private unless `visibility: "org"` is sent, and `pnpm --filter @primer/api provision` creates principals and scoped keys from a file.

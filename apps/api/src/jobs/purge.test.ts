@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { v7 as uuidv7 } from 'uuid';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import {
   documents,
@@ -19,7 +19,9 @@ import {
   purgeExpiredSessions,
   purgeStaleDeviceAuthorizations,
   purgeRevokedTokens,
+  purgeExpiredAuthState,
 } from './purge.ts';
+import { seedSession } from '../auth/oauth/testlib.ts';
 import { generateDeviceCode, generateToken } from '../auth/tokens.ts';
 
 async function seedExpiredDoc(daysOld: number, storage: FilesystemStorage) {
@@ -262,7 +264,7 @@ describe('purgeStaleDeviceAuthorizations', () => {
 });
 
 describe('purgeRevokedTokens', () => {
-  it('deletes tokens revoked >30 days ago; keeps recently revoked and never-revoked tokens', async () => {
+  it('deletes expired tokens revoked >30 days ago; keeps recently revoked, unexpired revoked and live tokens', async () => {
     const userId = `purge-tok-${Math.random().toString(36).slice(2, 8)}`;
     await db.insert(users).values({
       id: userId,
@@ -273,6 +275,8 @@ describe('purgeRevokedTokens', () => {
     const oldRevokedId = uuidv7();
     const recentRevokedId = uuidv7();
     const liveId = uuidv7();
+    const tombstoneId = uuidv7();
+    const tombstoneTok = generateToken();
     const oldTok = generateToken();
     const recentTok = generateToken();
     const liveTok = generateToken();
@@ -284,6 +288,16 @@ describe('purgeRevokedTokens', () => {
         name: 'old-revoked',
         tokenHash: oldTok.tokenHash,
         tokenPrefix: oldTok.tokenPrefix,
+        revokedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+        expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      },
+      {
+        // A revoked key that never expires stays as the tombstone `provision` checks.
+        id: tombstoneId,
+        userId,
+        name: 'old-revoked-no-expiry',
+        tokenHash: tombstoneTok.tokenHash,
+        tokenPrefix: tombstoneTok.tokenPrefix,
         revokedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
       },
       {
@@ -316,6 +330,8 @@ describe('purgeRevokedTokens', () => {
     const liveRows = await db.select().from(apiTokens).where(eq(apiTokens.id, liveId));
     expect(liveRows).toHaveLength(1);
 
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.id, tombstoneId))).toHaveLength(1);
+
     // Cleanup. The users row cascades to api_tokens.
     await db.delete(users).where(eq(users.id, userId));
   });
@@ -323,5 +339,31 @@ describe('purgeRevokedTokens', () => {
   it('returns deletedCount: 0 when no tokens are past the grace window', async () => {
     const report = await purgeRevokedTokens();
     expect(report.deletedCount).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('purgeExpiredAuthState', () => {
+  it('deletes expired consent requests and spent rate-limit windows, keeps live ones', async () => {
+    const { userId, sid } = await seedSession();
+    await db.execute(sql`
+      INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types)
+      VALUES (${uuidv7()}, 'purge-client', 'Purge', '[]'::jsonb, '[]'::jsonb)`);
+    for (const [csrf, offset] of [['old', '-1 minute'], ['live', '10 minutes']] as const) {
+      await db.execute(sql`
+        INSERT INTO oauth_consent_requests (id, csrf_hash, session_id, user_id, client_id, requested, expires_at)
+        VALUES (${uuidv7()}, ${csrf}, ${sid}, ${userId}, 'purge-client', ARRAY['read']::text[],
+                now() + ${offset}::interval)`);
+    }
+    await db.execute(sql`
+      INSERT INTO rate_limit_buckets (key, count, reset_at)
+      VALUES ('spent', 3, now() - interval '1 minute'), ('live', 3, now() + interval '1 minute')`);
+
+    const report = await purgeExpiredAuthState();
+
+    expect(report.deletedCount).toBe(2);
+    const requests = (await db.execute(sql`SELECT csrf_hash FROM oauth_consent_requests`)) as unknown as { csrf_hash: string }[];
+    expect(requests.map((r) => r.csrf_hash)).toEqual(['live']);
+    const buckets = (await db.execute(sql`SELECT key FROM rate_limit_buckets`)) as unknown as { key: string }[];
+    expect(buckets.map((r) => r.key)).toEqual(['live']);
   });
 });

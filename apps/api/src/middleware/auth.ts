@@ -1,6 +1,7 @@
-import type { Context, MiddlewareHandler } from 'hono';
+import type { MiddlewareHandler } from 'hono';
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 
 export const PUBLIC_PATHS = new Set([
   '/api/health',
@@ -14,6 +15,8 @@ export const PUBLIC_PATHS = new Set([
   '/oauth/consent',
   '/oauth/token',
   '/oauth/revoke',
+  '/oauth/device_authorization',
+  '/oauth/device/consent',
 ]);
 
 function isApiPath(path: string): boolean {
@@ -70,12 +73,6 @@ export interface AuthMiddlewareOptions {
    * pointing clients to the protected-resource metadata document.
    */
   issuer?: string;
-  /**
-   * Response for an unauthenticated browser (non-API) request. Default:
-   * redirect to /auth/login. AUTH_MODE=proxy supplies a 401 page instead,
-   * because there is no login flow to redirect to.
-   */
-  unauthenticatedPage?: (c: Context<{ Variables: AppVariables }>) => Response;
 }
 
 export function authMiddleware(
@@ -88,7 +85,9 @@ export function authMiddleware(
 
     const user = await resolver(c);
     if (user) {
-      c.set('user', user);
+      if (user.via) c.set('user', { ...user, via: user.via });
+      else if (c.get('authMethod') === 'bearer') throw new Error('bearer resolver returned no provenance');
+      else c.set('user', { ...user, via: sessionProvenance(user.id) });
       return next();
     }
 
@@ -108,8 +107,9 @@ export function authMiddleware(
       }
       return c.json({ error: 'unauthenticated' }, 401);
     }
-    if (options?.unauthenticatedPage) return options.unauthenticatedPage(c);
-    const returnTo = encodeURIComponent(path);
+    // The path, plus a device link's user_code so it survives sign-in.
+    const code = c.req.query('user_code');
+    const returnTo = encodeURIComponent(code ? `${path}?user_code=${encodeURIComponent(code)}` : path);
     return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
   };
 }

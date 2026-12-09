@@ -1,3 +1,4 @@
+import { sessionUser } from '../test/harness.ts';
 // Threads across versions + lifecycle events together: an agent's MCP reply on
 // a thread carried to a newer version is one `primer.comment.created` on the
 // version the reply was posted on, delivered on the owner's stream.
@@ -13,7 +14,7 @@ import { mockMultiResolver } from '../auth/resolver.ts';
 import { buildMcpToolHandlers } from '../mcp/tools.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 
-const user = { id: 'mock-user-1', email: 'mock@example.com', displayName: 'Mock User', kind: 'person' as const, viaUserId: null };
+const user = sessionUser({ id: 'mock-user-1', email: 'mock@example.com', displayName: 'Mock User' });
 const DOC = '<h1>Plan</h1><p>The launch date is Friday.</p>';
 
 async function frames(res: Response, ms: number): Promise<EventRowDTO[]> {

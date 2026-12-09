@@ -23,6 +23,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -30,26 +31,24 @@ describe('formatComments', () => {
               threadId: 't1',
               authorId: 'u1',
               authorDisplayName: 'Alice',
-              authorKind: 'person',
-              authorVia: null,
               body: 'I disagree with this framing.',
               createdAt: '2026-06-05T10:00:00.000Z',
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
             {
               id: 'c2',
               threadId: 't1',
               authorId: 'u2',
               authorDisplayName: 'Bob',
-              authorKind: 'person',
-              authorVia: null,
               body: 'Fair point.',
               createdAt: '2026-06-05T10:05:00.000Z',
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -62,6 +61,7 @@ describe('formatComments', () => {
           resolvedAt: '2026-06-05T11:00:00.000Z',
           resolvedBy: 'u3',
           resolvedByDisplayName: 'Carol',
+          resolvedVia: null,
           createdAt: '2026-06-05T10:30:00.000Z',
           comments: [
             {
@@ -69,13 +69,12 @@ describe('formatComments', () => {
               threadId: 't2',
               authorId: 'u3',
               authorDisplayName: 'Carol',
-              authorKind: 'person',
-              authorVia: null,
               body: 'Resolved.',
               createdAt: '2026-06-05T10:30:00.000Z',
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -108,6 +107,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -115,26 +115,24 @@ describe('formatComments', () => {
               threadId: 't1',
               authorId: 'u1',
               authorDisplayName: 'Alice',
-              authorKind: 'person',
-              authorVia: null,
               body: '',
               createdAt: '2026-06-05T10:00:00.000Z',
               updatedAt: null,
               deletedAt: '2026-06-05T10:10:00.000Z',
               mentions: [],
+              via: null,
             },
             {
               id: 'c2',
               threadId: 't1',
               authorId: 'u2',
               authorDisplayName: 'Bob',
-              authorKind: 'person',
-              authorVia: null,
               body: 'Still here.',
               createdAt: '2026-06-05T10:15:00.000Z',
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -149,6 +147,41 @@ describe('formatComments', () => {
     expect(out).not.toMatch(/\*\*Alice\*\* —/);
     // The live comment still renders normally.
     expect(out).toContain('**Bob** — Still here.');
+  });
+
+  it('escapes Markdown in author labels (grant and agent names are untrusted)', () => {
+    const out = formatComments({
+      asOf: '2026-06-05T12:00:00.000Z',
+      threads: [
+        {
+          id: 't1',
+          versionId: 'v1',
+          versionNumber: 1,
+          anchor: { ...baseAnchor, selectorText: 'snippet' },
+          contextChanged: false,
+          resolvedAt: null,
+          resolvedBy: null,
+          resolvedByDisplayName: null,
+          resolvedVia: null,
+          createdAt: '2026-06-05T10:00:00.000Z',
+          comments: [
+            {
+              id: 'c1',
+              threadId: 't1',
+              authorId: 'u1',
+              authorDisplayName: 'R*e_s`[x](y)<b>\\ (via Mudit, AidenHQ)',
+              body: 'hi',
+              createdAt: '2026-06-05T10:00:00.000Z',
+              updatedAt: null,
+              deletedAt: null,
+              mentions: [],
+              via: null,
+            },
+          ],
+        },
+      ],
+    });
+    expect(out).toContain('**R\\*e\\_s\\`\\[x\\](y)\\<b\\>\\\\ (via Mudit, AidenHQ)** — hi');
   });
 
   it('handles the empty case with a clear message', () => {
@@ -174,6 +207,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -181,13 +215,12 @@ describe('formatComments', () => {
               threadId: 't1',
               authorId: 'u1',
               authorDisplayName: 'Alice',
-              authorKind: 'person',
-              authorVia: null,
               body: 'hi',
               createdAt: '2026-06-05T10:00:00.000Z',
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -217,6 +250,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -224,13 +258,12 @@ describe('formatComments', () => {
               threadId: 't1',
               authorId: 'u1',
               authorDisplayName: 'Alice',
-              authorKind: 'person',
-              authorVia: null,
               body: 'note',
               createdAt: '2026-06-05T10:00:00.000Z',
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },

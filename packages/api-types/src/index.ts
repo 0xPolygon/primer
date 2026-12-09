@@ -8,6 +8,12 @@
  * parent-side companion protocol module).
  */
 
+import type { ApiTokenScope, ConsentScope } from './scopes.js';
+import type { ProvenanceDTO } from './provenance.js';
+
+export * from './scopes.js';
+export * from './provenance.js';
+
 // ───────────────────── Anchor shapes (wire contract) ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts. These are stored in
 // threads.anchor and returned by the threads endpoints, so they live here
@@ -130,34 +136,8 @@ export interface UserDTO {
   displayName: string;
 }
 
-/** A person signs in; an agent acts through tokens, via a person. */
-export type ActorKind = 'person' | 'agent';
-
 export interface MeResponse extends UserDTO {
   isAdmin: boolean;
-  kind: ActorKind;
-  /** The person an agent acts via; null for people. */
-  viaUserId: string | null;
-}
-
-/** One of the caller's agents (GET /api/agents). */
-export interface AgentDTO {
-  id: string;
-  displayName: string;
-  createdAt: string;
-  tokens: ApiTokenSummary[];
-}
-
-export interface AgentsListResponse {
-  agents: AgentDTO[];
-}
-
-export interface CreateAgentRequest {
-  displayName: string;
-}
-
-export interface CreateAgentResponse {
-  id: string;
 }
 
 export interface VersionSummary {
@@ -193,12 +173,7 @@ export interface CommentDTO {
   id: string;
   threadId: string;
   authorId: string;
-  /** For an agent, already labelled "<name> (via <person>)" by the server,
-   *  as every display name of an actor is. */
   authorDisplayName: string;
-  authorKind: ActorKind;
-  /** Display name of the person an agent author acts via; null for people. */
-  authorVia: string | null;
   /** Empty string for a tombstoned comment — the server never discloses the
    *  text of a deleted comment, even to its author. The row keeps it, so an
    *  in-window restore brings the original text back. */
@@ -207,6 +182,7 @@ export interface CommentDTO {
   updatedAt: string | null;
   deletedAt: string | null;
   mentions: string[];
+  via: ProvenanceDTO | null;
 }
 
 /** How long after deleting a comment its author may still undo the delete.
@@ -232,6 +208,7 @@ export interface ThreadDTO {
   resolvedAt: string | null;
   resolvedBy: string | null;
   resolvedByDisplayName: string | null;
+  resolvedVia: ProvenanceDTO | null;
   createdAt: string;
   comments: CommentDTO[];
 }
@@ -311,9 +288,7 @@ export type RefusalCode =
   /** Collaborators: the owner can't be added as a collaborator. */
   | 'owner_not_collaborator'
   /** Collaborators: the role isn't available at the document's visibility. */
-  | 'invalid_role_for_visibility'
-  /** Collaborators: an actor can't grant a role above its own. */
-  | 'role_exceeds_own';
+  | 'invalid_role_for_visibility';
 
 export interface Refusal {
   code: RefusalCode;
@@ -432,48 +407,11 @@ export interface DeviceApproveResponse {
   createdAt: string;
 }
 
-/**
- * Permissions an API token can be limited to. A token minted with `scopes`
- * may call only the routes and MCP tools those scopes grant; everything else
- * answers 403 `insufficient_scope`. A scope only narrows what the user's
- * role on a document already allows; it never grants access the role doesn't
- * have. Some operations have no scope at all and are never reachable with a
- * scoped token: deleting or restoring documents, making a document
- * org-visible, external sharing, folders, and token management.
- */
-export const API_TOKEN_SCOPES = [
-  'documents:read',
-  'documents:write',
-  'comments:write',
-  'events:write',
-  'collaborators:manage',
-  'users:read',
-] as const;
-
-export type ApiTokenScope = (typeof API_TOKEN_SCOPES)[number];
-
-export const API_TOKEN_SCOPE_DESCRIPTIONS: Record<ApiTokenScope, string> = {
-  'documents:read': 'Read documents, versions, content, comments, and events',
-  'documents:write':
-    'Create documents, upload versions, edit titles, descriptions, and version notes, and make documents private, where your role on the document allows it',
-  'comments:write': 'Create, edit, resolve, and delete comments where your role on the document allows it',
-  'events:write':
-    'Write structured document events where your role on the document allows it (the owner, an editor or a responder)',
-  'collaborators:manage':
-    'Change who can access documents you own: list, add, change, and remove collaborators',
-  'users:read': 'Look up and search users',
-};
-
-export function isApiTokenScope(value: unknown): value is ApiTokenScope {
-  return typeof value === 'string' && (API_TOKEN_SCOPES as readonly string[]).includes(value);
-}
-
 export interface ApiTokenSummary {
   id: string;
   name: string;
   tokenPrefix: string;
-  /** null = unrestricted (every route an API token may call). */
-  scopes: ApiTokenScope[] | null;
+  scopes: ApiTokenScope[];
   createdAt: string;
   lastUsedAt: string | null;
   expiresAt: string | null;
@@ -486,8 +424,34 @@ export interface ApiTokensListResponse {
 
 export interface CreateTokenRequest {
   name: string;
-  /** Omit for an unrestricted token. Must be non-empty when present. */
-  scopes?: ApiTokenScope[];
+  /** Personal keys: consent bundles, or 'full' for every scope. Service
+   *  tokens: fine scopes. */
+  scopes: (ApiTokenScope | ConsentScope)[] | 'full';
+  /** ISO time; null = never expires. Absent: the route's default. */
+  expiresAt?: string | null;
+}
+
+/** One credential acting for the signed-in person: an API key or an OAuth
+ *  grant. GET /api/authorizations lists both. */
+export interface AuthorizationSummary {
+  kind: 'api_key' | 'oauth_grant';
+  id: string;
+  label: string;
+  scopes: ApiTokenScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  /** OAuth grants: the registered client's (unverified) name. */
+  clientName?: string;
+}
+
+export interface AuthorizationsListResponse {
+  authorizations: AuthorizationSummary[];
+}
+
+/** PATCH /api/authorizations/:kind/:id */
+export interface RenameAuthorizationRequest {
+  label: string;
 }
 
 /**
@@ -692,6 +656,7 @@ export interface EventRowDTO {
   type: string;
   payload: unknown;
   createdAt: string; // ISO
+  via: ProvenanceDTO | null;
 }
 
 /** POST /api/documents/:id/events — the body is uniformly a batch (a single
@@ -792,10 +757,13 @@ export interface SetDocumentStatusRequest {
   state: DocumentStatusState;
 }
 
-/** One person currently working on a document (an unexpired `working`). */
+/** One principal (through one session or authorization) currently working on
+ *  a document (an unexpired `working`). */
 export interface DocumentStatusDTO {
   by: string;
+  /** Labelled with how they act, e.g. "Mudit via AidenHQ". */
   displayName: string;
+  via: ProvenanceDTO | null;
   state: 'working';
   expiresAt: string; // ISO
 }

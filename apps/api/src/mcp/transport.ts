@@ -38,14 +38,15 @@ export async function handleMcpRequest(
   });
 
   // Scoped API tokens only see the tools their scopes grant.
-  for (const name of toolsForScopes(tokenScopes(c))) {
+  const scopes = tokenScopes(c);
+  for (const name of toolsForScopes(scopes)) {
     const config = TOOL_CONFIGS[name];
     const handler = handlers[name];
     server.registerTool(
       name,
       { description: config.description, inputSchema: config.inputSchema },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      async (args: Record<string, unknown>) => handler(args ?? {}, user, tokenScopes(c)) as any,
+      async (args: Record<string, unknown>) => handler(args ?? {}, user, scopes) as any,
     );
   }
 

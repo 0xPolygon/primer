@@ -1,21 +1,31 @@
 import { useState } from 'react';
-import { API_TOKEN_SCOPES, API_TOKEN_SCOPE_DESCRIPTIONS } from '@polygonlabs/primer-api-types';
+import {
+  API_TOKEN_SCOPES,
+  API_TOKEN_SCOPE_DESCRIPTIONS,
+  CONSENT_SCOPES,
+  CONSENT_SCOPE_DESCRIPTIONS,
+  DEFAULT_CONSENT,
+  describeScopes,
+  FULL_ACCESS,
+} from '@polygonlabs/primer-api-types';
 import type {
-  AgentDTO,
   ApiTokenScope,
   ApiTokenSummary,
+  AuthorizationSummary,
+  ConsentScope,
   CreateTokenRequest,
   CreateTokenResponse,
 } from '@polygonlabs/primer-api-types';
 import {
-  useAgents,
-  useApiTokens,
-  useCreateAgent,
-  useCreateAgentToken,
+  useAuthorizations,
+  useCreateServiceToken,
   useCreateToken,
-  useRevokeAgentToken,
-  useRevokeToken,
+  useRenameAuthorization,
+  useRevokeAuthorization,
+  useRevokeServiceToken,
+  useServiceTokens,
 } from '../queries/tokens.ts';
+import { useMe } from '../queries/me.ts';
 
 const MAX_NAME_LENGTH = 100;
 
@@ -34,25 +44,30 @@ function formatExpires(iso: string | null): string {
   return iso ? formatDateTime(iso) : 'Never';
 }
 
-function ScopeList({ scopes }: { scopes: ApiTokenSummary['scopes'] }) {
-  if (scopes === null) {
+const CHIP = 'rounded bg-neutral-100 px-2 py-0.5 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300';
+
+/** Bundles fully held, then any fine scopes outside them; Full access when all. */
+function ScopeList({ scopes }: { scopes: readonly ApiTokenScope[] }) {
+  if (FULL_ACCESS.every((s) => scopes.includes(s))) {
     return (
       <span
         className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
-        title="Can call every endpoint an API token may call"
+        title="Every permission, including acting as you"
       >
         Full access
       </span>
     );
   }
+  const { bundles, extra } = describeScopes(scopes);
   return (
     <span className="flex flex-wrap gap-1">
-      {scopes.map((s) => (
-        <span
-          key={s}
-          title={API_TOKEN_SCOPE_DESCRIPTIONS[s]}
-          className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-        >
+      {bundles.map((b) => (
+        <span key={b} title={CONSENT_SCOPE_DESCRIPTIONS[b]} className={CHIP}>
+          {b}
+        </span>
+      ))}
+      {extra.map((s) => (
+        <span key={s} title={API_TOKEN_SCOPE_DESCRIPTIONS[s]} className={`${CHIP} font-mono`}>
           {s}
         </span>
       ))}
@@ -60,85 +75,151 @@ function ScopeList({ scopes }: { scopes: ApiTokenSummary['scopes'] }) {
   );
 }
 
-interface TokenRowProps {
-  token: ApiTokenSummary;
-  onRevoke: (token: ApiTokenSummary) => void;
-  revoking: boolean;
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-neutral-500 dark:text-neutral-400">{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
 }
 
-function TokenRow({ token, onRevoke, revoking }: TokenRowProps) {
-  const isRevoked = token.revokedAt !== null;
+const BTN =
+  'shrink-0 rounded-md border px-3 py-1.5 text-sm disabled:opacity-50';
+const BTN_NEUTRAL = `${BTN} border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800`;
+const BTN_DANGER = `${BTN} border-red-300 bg-white text-red-700 hover:bg-red-50 dark:border-red-800 dark:bg-neutral-900 dark:text-red-400 dark:hover:bg-red-900/20`;
+
+function isExpired(iso: string | null): boolean {
+  return iso !== null && new Date(iso).getTime() <= Date.now();
+}
+
+interface RowProps {
+  label: string;
+  badge: string;
+  detail?: string;
+  scopes: readonly ApiTokenScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revoking: boolean;
+  onRevoke: () => void;
+  /** Absent: the row cannot be renamed. */
+  onRename?: (label: string) => void;
+  renaming?: boolean;
+}
+
+function AuthorizationRow(p: RowProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(p.label);
+  const expired = isExpired(p.expiresAt);
+
+  function save() {
+    const next = draft.trim();
+    if (next && next !== p.label) p.onRename?.(next);
+    setEditing(false);
+  }
+
   return (
     <div className="rounded border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
-          <div className="flex items-baseline gap-2">
-            <span className="font-medium text-neutral-900 dark:text-neutral-100">
-              {token.name}
-            </span>
-            {isRevoked ? (
-              <span className="rounded bg-neutral-200 px-2 py-0.5 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-                Revoked {formatDateTime(token.revokedAt)}
-              </span>
+          <div className="flex flex-wrap items-baseline gap-2">
+            {editing ? (
+              <input
+                autoFocus
+                value={draft}
+                maxLength={MAX_NAME_LENGTH}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') save();
+                  if (e.key === 'Escape') setEditing(false);
+                }}
+                aria-label="Name"
+                className="rounded-md border border-neutral-300 bg-white px-2 py-0.5 text-sm text-neutral-900 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              />
             ) : (
-              <span className="rounded bg-green-100 px-2 py-0.5 text-xs text-green-800 dark:bg-green-900/40 dark:text-green-300">
-                Active
+              <span className="font-medium text-neutral-900 dark:text-neutral-100">{p.label}</span>
+            )}
+            <span className={CHIP}>{p.badge}</span>
+            {expired && (
+              <span className="rounded bg-red-100 px-2 py-0.5 text-xs text-red-800 dark:bg-red-900/40 dark:text-red-300">
+                Expired
               </span>
             )}
           </div>
-          <div className="font-mono text-xs text-neutral-600 dark:text-neutral-400">
-            primer_pat_{token.tokenPrefix}…
-          </div>
-          <ScopeList scopes={token.scopes} />
+          {p.detail && (
+            <div className="font-mono text-xs text-neutral-600 dark:text-neutral-400">{p.detail}</div>
+          )}
+          <ScopeList scopes={p.scopes} />
           <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-xs text-neutral-600 dark:text-neutral-400 sm:grid-cols-3">
-            <div>
-              <dt className="text-neutral-500 dark:text-neutral-500">Created</dt>
-              <dd>{formatDateTime(token.createdAt)}</dd>
-            </div>
-            <div>
-              <dt className="text-neutral-500 dark:text-neutral-500">Last used</dt>
-              <dd>{formatLastUsed(token.lastUsedAt)}</dd>
-            </div>
-            <div>
-              <dt className="text-neutral-500 dark:text-neutral-500">Expires</dt>
-              <dd>{formatExpires(token.expiresAt)}</dd>
-            </div>
+            <Stat label="Created" value={formatDateTime(p.createdAt)} />
+            <Stat label="Last used" value={formatLastUsed(p.lastUsedAt)} />
+            <Stat label="Expires" value={formatExpires(p.expiresAt)} />
           </dl>
         </div>
-        {!isRevoked && (
-          <button
-            type="button"
-            disabled={revoking}
-            onClick={() => onRevoke(token)}
-            className="shrink-0 rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:bg-neutral-900 dark:text-red-400 dark:hover:bg-red-900/20"
-          >
-            {revoking ? 'Revoking…' : 'Revoke'}
+        <div className="flex shrink-0 gap-2">
+          {p.onRename &&
+            (editing ? (
+              <>
+                <button type="button" onClick={save} disabled={p.renaming} className={BTN_NEUTRAL}>
+                  Save
+                </button>
+                <button type="button" onClick={() => setEditing(false)} className={BTN_NEUTRAL}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(p.label);
+                  setEditing(true);
+                }}
+                className={BTN_NEUTRAL}
+              >
+                Rename
+              </button>
+            ))}
+          <button type="button" disabled={p.revoking} onClick={p.onRevoke} className={BTN_DANGER}>
+            {p.revoking ? 'Revoking…' : 'Revoke'}
           </button>
-        )}
+        </div>
       </div>
     </div>
   );
 }
 
+const EXPIRY_OPTIONS = [
+  { value: '90d', label: '90 days', days: 90 },
+  { value: '30d', label: '30 days', days: 30 },
+  { value: '1y', label: '1 year', days: 365 },
+  { value: 'never', label: 'Never', days: null },
+] as const;
+
 interface CreateTokenFormProps {
   placeholder: string;
   pending: boolean;
   error: Error | null;
-  /** Service tokens must be scoped; personal tokens may be full access. */
-  scopesRequired: boolean;
+  /** Personal keys pick bundles (or Full access); service tokens pick fine scopes. */
+  mode: 'personal' | 'service';
   onCreate: (req: CreateTokenRequest) => void;
 }
 
-function CreateTokenForm({ placeholder, pending, error, scopesRequired, onCreate }: CreateTokenFormProps) {
+function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: CreateTokenFormProps) {
+  const personal = mode === 'personal';
   const [name, setName] = useState('');
-  const [limitedChoice, setLimitedChoice] = useState(false);
-  const [selected, setSelected] = useState<ReadonlySet<ApiTokenScope>>(new Set());
-  const limited = scopesRequired || limitedChoice;
+  const [full, setFull] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(personal ? DEFAULT_CONSENT : []));
+  const [expiry, setExpiry] = useState<(typeof EXPIRY_OPTIONS)[number]['value']>(personal ? '90d' : 'never');
+  const options: readonly string[] = personal ? CONSENT_SCOPES : API_TOKEN_SCOPES;
+  const describe = (o: string) =>
+    personal ? CONSENT_SCOPE_DESCRIPTIONS[o as ConsentScope] : API_TOKEN_SCOPE_DESCRIPTIONS[o as ApiTokenScope];
   const trimmed = name.trim();
   const nameValid = trimmed.length > 0 && trimmed.length <= MAX_NAME_LENGTH;
-  const valid = nameValid && (!limited || selected.size > 0);
+  const scopesValid = full || selected.size > 0;
+  const valid = nameValid && scopesValid;
 
-  function toggle(scope: ApiTokenScope) {
+  function toggle(scope: string) {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(scope)) next.delete(scope);
@@ -149,86 +230,81 @@ function CreateTokenForm({ placeholder, pending, error, scopesRequired, onCreate
 
   return (
     <form
-      className="space-y-2"
+      className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (!valid || pending) return;
-        onCreate(
-          limited
-            ? { name: trimmed, scopes: API_TOKEN_SCOPES.filter((s) => selected.has(s)) }
-            : { name: trimmed },
-        );
+        const days = EXPIRY_OPTIONS.find((o) => o.value === expiry)!.days;
+        onCreate({
+          name: trimmed,
+          scopes: full ? 'full' : (options.filter((o) => selected.has(o)) as ConsentScope[]),
+          expiresAt: days === null ? null : new Date(Date.now() + days * 86_400_000).toISOString(),
+        });
         setName('');
-        setSelected(new Set());
       }}
     >
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <input
           type="text"
           value={name}
           maxLength={MAX_NAME_LENGTH}
           onChange={(e) => setName(e.target.value)}
           placeholder={placeholder}
-          className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+          aria-label="Name"
+          className="min-w-48 flex-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-900 placeholder:text-neutral-500 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-400"
         />
+        <select
+          value={expiry}
+          onChange={(e) => setExpiry(e.target.value as typeof expiry)}
+          aria-label="Expires"
+          className="rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+        >
+          {EXPIRY_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.value === 'never' ? 'Never expires' : `Expires in ${o.label}`}
+            </option>
+          ))}
+        </select>
         <button
           type="submit"
           disabled={!valid || pending}
           className="shrink-0 rounded-md bg-neutral-900 px-3 py-1.5 text-sm text-white hover:bg-neutral-700 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300"
         >
-          {pending ? 'Creating…' : 'Create token'}
+          {pending ? 'Creating…' : 'Create key'}
         </button>
       </div>
-      {!scopesRequired && (
-        <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
-          <input
-            type="checkbox"
-            checked={limitedChoice}
-            onChange={(e) => setLimitedChoice(e.target.checked)}
-          />
-          Limit this token to specific permissions
+      {personal && (
+        <label className="flex items-start gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+          <input type="checkbox" role="switch" className="mt-1" checked={full} onChange={(e) => setFull(e.target.checked)} />
+          <span>
+            Full access
+            <span className="block text-xs text-neutral-600 dark:text-neutral-400">
+              Every permission, including acting as you and deleting documents.
+            </span>
+          </span>
         </label>
       )}
-      {limited && (
+      {!full && (
         <fieldset className="space-y-1 rounded-md border border-neutral-200 p-3 dark:border-neutral-800">
-          <legend className="px-1 text-xs text-neutral-500">
-            Permissions{scopesRequired ? ' (required)' : ''}
-          </legend>
-          {API_TOKEN_SCOPES.map((scope) => (
-            <label key={scope} className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={selected.has(scope)}
-                onChange={() => toggle(scope)}
-              />
+          <legend className="px-1 text-xs text-neutral-600 dark:text-neutral-400">Permissions</legend>
+          {options.map((o) => (
+            <label key={o} className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={selected.has(o)} onChange={() => toggle(o)} />
               <span>
-                <span className="font-mono text-xs text-neutral-900 dark:text-neutral-100">{scope}</span>
-                <span className="block text-xs text-neutral-600 dark:text-neutral-400">
-                  {API_TOKEN_SCOPE_DESCRIPTIONS[scope]}
-                </span>
+                <span className={`${personal ? '' : 'font-mono '}text-xs text-neutral-900 dark:text-neutral-100`}>{o}</span>
+                <span className="block text-xs text-neutral-600 dark:text-neutral-400">{describe(o)}</span>
               </span>
             </label>
           ))}
-          <p className="pt-1 text-xs text-neutral-500">
-            Deleting documents, changing visibility, external sharing, and managing tokens are
-            never available to a limited token.
-          </p>
         </fieldset>
       )}
       {name.length > 0 && !nameValid && (
-        <p className="text-xs text-red-600 dark:text-red-400">
-          Name must be 1–{MAX_NAME_LENGTH} characters.
-        </p>
+        <p className="text-xs text-red-600 dark:text-red-400">Name must be 1–{MAX_NAME_LENGTH} characters.</p>
       )}
-      {limited && selected.size === 0 && nameValid && (
-        <p className="text-xs text-neutral-500">Select at least one permission.</p>
+      {nameValid && !scopesValid && (
+        <p className="text-xs text-neutral-600 dark:text-neutral-400">Select at least one permission.</p>
       )}
-      {error && (
-        <p className="text-xs text-red-600 dark:text-red-400">
-          Create failed — {error.message}
-        </p>
-      )}
+      {error && <p className="text-xs text-red-600 dark:text-red-400">Create failed — {error.message}</p>}
     </form>
   );
 }
@@ -258,7 +334,7 @@ function SecretReveal({ created, onDismiss }: SecretRevealProps) {
   return (
     <div className="rounded border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-900/20">
       <div className="mb-2 text-sm font-medium text-amber-900 dark:text-amber-200">
-        Token "{created.summary.name}" created — copy it now. It will not be shown again.
+        Key "{created.summary.name}" created — copy it now. It will not be shown again.
       </div>
       <div className="flex items-center gap-2">
         <code className="min-w-0 flex-1 select-all break-all rounded bg-white px-2 py-1.5 font-mono text-xs text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100">
@@ -284,34 +360,54 @@ function SecretReveal({ created, onDismiss }: SecretRevealProps) {
 }
 
 export function TokenSettingsPage() {
-  const q = useApiTokens();
-  const revoke = useRevokeToken();
+  const me = useMe();
+  const q = useAuthorizations();
+  const revoke = useRevokeAuthorization();
+  const rename = useRenameAuthorization();
   const create = useCreateToken();
   const [createdSecret, setCreatedSecret] = useState<CreateTokenResponse | null>(null);
 
-  function onRevoke(token: ApiTokenSummary) {
+  const isAdmin = me.data?.isAdmin === true;
+  const serviceQ = useServiceTokens(isAdmin);
+  const serviceRevoke = useRevokeServiceToken();
+  const serviceCreate = useCreateServiceToken();
+  const [createdServiceSecret, setCreatedServiceSecret] = useState<CreateTokenResponse | null>(
+    null,
+  );
+
+  function onRevoke(a: AuthorizationSummary) {
     const confirmed = window.confirm(
-      `Revoke token "${token.name}"? Any tool using it will lose access immediately.`
+      `Revoke "${a.label}"? Anything using it will lose access immediately.`
     );
     if (!confirmed) return;
-    revoke.mutate(token.id);
+    revoke.mutate({ kind: a.kind, id: a.id });
   }
+
+  function onRevokeService(token: ApiTokenSummary) {
+    const confirmed = window.confirm(
+      `Revoke service token "${token.name}"? Any tool acting as Claude with it will lose access immediately.`
+    );
+    if (!confirmed) return;
+    serviceRevoke.mutate(token.id);
+  }
+
+  const errorBox =
+    'rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300';
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <header className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
-        <h1 className="text-2xl font-semibold">API tokens</h1>
+        <h1 className="text-2xl font-semibold">API keys and connected apps</h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          Tokens authenticate your programmatic tools (CLI, MCP, agents) as you.
-          Tokens never expire — revoke any token you no longer use.
+          Everything that acts for you, and what it may do. Revoke anything you no longer use.
         </p>
       </header>
 
       <CreateTokenForm
-        placeholder="Token name, e.g. claude-slack"
+        placeholder="Key name, e.g. claude-slack"
         pending={create.isPending}
         error={(create.error as Error) ?? null}
-        scopesRequired={false}
+        mode="personal"
         onCreate={(req) => create.mutate(req, { onSuccess: setCreatedSecret })}
       />
 
@@ -319,140 +415,111 @@ export function TokenSettingsPage() {
         <SecretReveal created={createdSecret} onDismiss={() => setCreatedSecret(null)} />
       )}
 
-      {q.isLoading && <div className="text-sm text-neutral-500">Loading…</div>}
+      {q.isLoading && <div className="text-sm text-neutral-600">Loading…</div>}
 
       {q.error && (
-        <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
-          Couldn't load tokens — {(q.error as Error).message}.{' '}
-          <button
-            type="button"
-            onClick={() => q.refetch()}
-            className="underline hover:no-underline"
-          >
+        <div className={errorBox}>
+          Couldn't load keys — {(q.error as Error).message}.{' '}
+          <button type="button" onClick={() => q.refetch()} className="underline hover:no-underline">
             Retry
           </button>
         </div>
       )}
 
-      {revoke.error && (
-        <div className="rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
-          Revoke failed — {(revoke.error as Error).message}.
+      {revoke.error && <div className={errorBox}>Revoke failed — {(revoke.error as Error).message}.</div>}
+      {rename.error && <div className={errorBox}>Rename failed — {(rename.error as Error).message}.</div>}
+
+      {q.data && q.data.authorizations.length === 0 && (
+        <div className="rounded border border-dashed border-neutral-300 px-4 py-8 text-center text-sm text-neutral-600 dark:border-neutral-700">
+          Nothing yet. Create a key above, or connect an app.
         </div>
       )}
 
-      {q.data && q.data.tokens.length === 0 && (
-        <div className="rounded border border-dashed border-neutral-300 px-4 py-8 text-center text-sm text-neutral-500 dark:border-neutral-700">
-          No tokens yet. Create one above to connect a tool.
-        </div>
-      )}
-
-      {q.data && q.data.tokens.length > 0 && (
+      {q.data && q.data.authorizations.length > 0 && (
         <div className="space-y-3">
-          {q.data.tokens.map((t) => (
-            <TokenRow
-              key={t.id}
-              token={t}
-              onRevoke={onRevoke}
-              revoking={revoke.isPending && revoke.variables === t.id}
+          {q.data.authorizations.map((a) => (
+            <AuthorizationRow
+              key={`${a.kind}:${a.id}`}
+              label={a.label}
+              badge={a.kind === 'api_key' ? 'API key' : 'Connected app'}
+              detail={a.clientName && a.clientName !== a.label ? a.clientName : undefined}
+              scopes={a.scopes}
+              createdAt={a.createdAt}
+              lastUsedAt={a.lastUsedAt}
+              expiresAt={a.expiresAt}
+              revoking={revoke.isPending && revoke.variables?.id === a.id}
+              onRevoke={() => onRevoke(a)}
+              onRename={(label) => rename.mutate({ kind: a.kind, id: a.id, label })}
+              renaming={rename.isPending}
             />
           ))}
         </div>
       )}
 
-      <AgentsSection />
-    </div>
-  );
-}
+      {isAdmin && (
+        <section className="space-y-4 border-t border-neutral-200 pt-6 dark:border-neutral-800">
+          <header>
+            <h2 className="text-lg font-semibold">Service account (Claude)</h2>
+            <p className="text-sm text-neutral-600 dark:text-neutral-400">
+              Tokens here authenticate as the Claude service user — actions performed
+              with them are attributed to Claude, not to you. Visible to admins only.
+              Grant only the permissions the integration needs.
+            </p>
+          </header>
 
-const ERROR_BOX =
-  'rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300';
+          <CreateTokenForm
+            placeholder="Token name, e.g. claude-slack-workspace"
+            pending={serviceCreate.isPending}
+            error={(serviceCreate.error as Error) ?? null}
+            mode="service"
+            onCreate={(req) => serviceCreate.mutate(req, { onSuccess: setCreatedServiceSecret })}
+          />
 
-/** Agents act via you under their own name ("Claude (via you)"), with at
- *  most editor access to your documents. */
-function AgentsSection() {
-  const q = useAgents();
-  const create = useCreateAgent();
-  const [name, setName] = useState('');
-  const trimmed = name.trim();
+          {createdServiceSecret && (
+            <SecretReveal
+              created={createdServiceSecret}
+              onDismiss={() => setCreatedServiceSecret(null)}
+            />
+          )}
 
-  return (
-    <section className="space-y-4 border-t border-neutral-200 pt-6 dark:border-neutral-800">
-      <header>
-        <h2 className="text-lg font-semibold">Agents</h2>
-        <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          An agent acts for you under its own name: its comments and documents show
-          as theirs, "via" you. It can edit your documents but never delete them,
-          change who can see them, or manage collaborators. Give its tokens only the
-          permissions the integration needs.
-        </p>
-      </header>
+          {serviceQ.isLoading && <div className="text-sm text-neutral-600">Loading…</div>}
 
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (trimmed.length === 0) return;
-          create.mutate({ displayName: trimmed }, { onSuccess: () => setName('') });
-        }}
-      >
-        <input
-          type="text"
-          value={name}
-          maxLength={64}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Agent name, e.g. Claude"
-          className="flex-1 rounded border border-neutral-300 bg-white px-3 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-900"
-        />
-        <button
-          type="submit"
-          disabled={trimmed.length === 0 || create.isPending}
-          className="rounded bg-neutral-900 px-3 py-1.5 text-sm text-white disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900"
-        >
-          Add agent
-        </button>
-      </form>
-      {create.error && <div className={ERROR_BOX}>Couldn't add the agent — {(create.error as Error).message}.</div>}
+          {serviceQ.error && (
+            <div className={errorBox}>Couldn't load service tokens — {(serviceQ.error as Error).message}.</div>
+          )}
 
-      {q.isLoading && <div className="text-sm text-neutral-500">Loading…</div>}
-      {q.error && <div className={ERROR_BOX}>Couldn't load agents — {(q.error as Error).message}.</div>}
-      {q.data && q.data.agents.length === 0 && (
-        <div className="rounded border border-dashed border-neutral-300 px-4 py-8 text-center text-sm text-neutral-500 dark:border-neutral-700">
-          No agents yet.
-        </div>
+          {serviceRevoke.error && (
+            <div className={errorBox}>Revoke failed — {(serviceRevoke.error as Error).message}.</div>
+          )}
+
+          {serviceQ.data && serviceQ.data.tokens.filter((t) => t.revokedAt === null).length === 0 && (
+            <div className="rounded border border-dashed border-neutral-300 px-4 py-8 text-center text-sm text-neutral-600 dark:border-neutral-700">
+              No service tokens yet.
+            </div>
+          )}
+
+          {serviceQ.data && (
+            <div className="space-y-3">
+              {serviceQ.data.tokens
+                .filter((t) => t.revokedAt === null)
+                .map((t) => (
+                  <AuthorizationRow
+                    key={t.id}
+                    label={t.name}
+                    badge="Service token"
+                    detail={`primer_pat_${t.tokenPrefix}…`}
+                    scopes={t.scopes}
+                    createdAt={t.createdAt}
+                    lastUsedAt={t.lastUsedAt}
+                    expiresAt={t.expiresAt}
+                    revoking={serviceRevoke.isPending && serviceRevoke.variables === t.id}
+                    onRevoke={() => onRevokeService(t)}
+                  />
+                ))}
+            </div>
+          )}
+        </section>
       )}
-      {q.data?.agents.map((a) => <AgentCard key={a.id} agent={a} />)}
-    </section>
-  );
-}
-
-function AgentCard({ agent }: { agent: AgentDTO }) {
-  const create = useCreateAgentToken(agent.id);
-  const revoke = useRevokeAgentToken(agent.id);
-  const [created, setCreated] = useState<CreateTokenResponse | null>(null);
-
-  function onRevoke(token: ApiTokenSummary) {
-    const confirmed = window.confirm(
-      `Revoke token "${token.name}"? Any tool acting as ${agent.displayName} with it will lose access immediately.`,
-    );
-    if (!confirmed) return;
-    revoke.mutate(token.id);
-  }
-
-  return (
-    <div className="space-y-3 rounded border border-neutral-200 p-4 dark:border-neutral-800">
-      <h3 className="font-medium">{agent.displayName}</h3>
-      <CreateTokenForm
-        placeholder="Token name, e.g. slack-workspace"
-        pending={create.isPending}
-        error={(create.error as Error) ?? null}
-        scopesRequired
-        onCreate={(req) => create.mutate(req, { onSuccess: setCreated })}
-      />
-      {created && <SecretReveal created={created} onDismiss={() => setCreated(null)} />}
-      {revoke.error && <div className={ERROR_BOX}>Revoke failed — {(revoke.error as Error).message}.</div>}
-      {agent.tokens.map((t) => (
-        <TokenRow key={t.id} token={t} onRevoke={onRevoke} revoking={revoke.isPending && revoke.variables === t.id} />
-      ))}
     </div>
   );
 }

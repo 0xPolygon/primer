@@ -4,8 +4,14 @@ import * as path from 'node:path';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { PrimerApiError, type DocumentFormat, type PrimerClient, type PrimerErrorCode } from './client.ts';
-import { pollUntil, startDeviceLogin } from './deviceLogin.ts';
+import {
+  pollUntil,
+  revokeOAuthToken,
+  startDeviceLogin,
+  type DeviceStart,
+} from './deviceLogin.ts';
 import { commentRecords, formatComments } from './format.ts';
+import type { TokenStoreEntry } from './tokenStore.ts';
 
 /**
  * Public surface of the MCP server. Every tool returns either:
@@ -18,9 +24,10 @@ import { commentRecords, formatComments } from './format.ts';
  * time, and remains backward-compatible with older clients that only
  * surface `content[].text`.
  *
- * Why login is stateless (spec D15): `primer_login` returns the deviceCode
- * to the agent; `primer_login_status` takes it back as an arg. No
- * per-server in-memory stash — survives reconnects.
+ * Why the device code stays in this closure: tool output reaches the model,
+ * and the device code redeems the login. `primer_login` shows only the
+ * verification URL and user code; `primer_login_status` polls with the code
+ * held here (one pending login per server process).
  */
 
 // ──────────────────────────── Shared types ────────────────────────────
@@ -38,13 +45,15 @@ export interface ToolResult {
 export type TokenStoreLike = {
   saveToken: (opts: {
     baseUrl: string;
-    tokenId: string;
+    tokenId?: string;
     token: string;
     prefix: string;
+    kind?: 'pat' | 'oauth';
+    refreshToken?: string;
+    accessExpiresAt?: string;
+    clientId?: string;
   }) => Promise<void>;
-  loadToken: (
-    baseUrl: string,
-  ) => Promise<{ tokenId: string; token: string; prefix: string; savedAt: string } | null>;
+  loadToken: (baseUrl: string) => Promise<TokenStoreEntry | null>;
   clearToken: (baseUrl: string) => Promise<void>;
   resolveToken: (baseUrl: string) => Promise<string | undefined>;
 };
@@ -140,48 +149,48 @@ async function requireClient(
 // ──────────────────────────── Handlers ────────────────────────────
 
 export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
+  let pending: DeviceStart | null = null;
   return {
     primer_login: async (args) => {
       const clientLabel = typeof args.clientLabel === 'string' && args.clientLabel.length > 0
         ? args.clientLabel
         : os.hostname();
       try {
-        const res = await startDeviceLogin({ baseUrl: deps.baseUrl, clientLabel });
-        // Drop verificationUriComplete — see spec D13 (the MCP layer should
-        // not return the pre-filled URL; the agent presents the bare URL +
-        // userCode so the human types/scans it explicitly).
+        pending = await startDeviceLogin({ baseUrl: deps.baseUrl, clientLabel });
         return ok({
-          deviceCode: res.deviceCode,
-          userCode: res.userCode,
-          verificationUri: res.verificationUri,
-          expiresIn: res.expiresIn,
-          interval: res.interval,
+          userCode: pending.userCode,
+          verificationUri: pending.verificationUri,
+          expiresIn: pending.expiresIn,
+          interval: pending.interval,
         });
       } catch (e) {
         return errFromException(e);
       }
     },
 
-    primer_login_status: async (args) => {
-      const deviceCode = args.deviceCode;
-      if (typeof deviceCode !== 'string' || deviceCode.length === 0) {
-        return err('bad_request', 'deviceCode is required');
-      }
+    primer_login_status: async () => {
+      const login = pending;
+      if (!login) return err('bad_request', 'No login in progress — run `primer_login` first.');
       try {
-        // The tool is stateless — we don't have the original `interval` from
-        // the authorize response. 5s is the canonical default in the spec.
         const state = await pollUntil({
           baseUrl: deps.baseUrl,
-          deviceCode,
-          interval: 5,
+          deviceCode: login.deviceCode,
+          kind: login.kind,
+          clientId: login.clientId,
+          interval: login.interval,
           timeoutMs: 90_000,
         });
         if (state.status === 'approved') {
+          pending = null;
           await deps.store.saveToken({
             baseUrl: deps.baseUrl,
             tokenId: state.tokenId,
             token: state.token,
             prefix: state.tokenPrefix,
+            kind: state.kind === 'oauth' ? 'oauth' : 'pat',
+            refreshToken: state.refreshToken,
+            accessExpiresAt: state.expiresAt && state.kind === 'oauth' ? state.expiresAt : undefined,
+            clientId: state.clientId,
           });
           return ok({
             status: 'approved',
@@ -189,8 +198,11 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
             expiresAt: state.expiresAt,
           });
         }
-        // pending / denied / expired: surfaced as tagged successes so the
-        // skill can branch on `status` without try/catch.
+        if (state.status === 'pending') {
+          if (state.interval !== undefined) login.interval = state.interval;
+        } else {
+          pending = null;
+        }
         return ok({ status: state.status });
       } catch (e) {
         return errFromException(e);
@@ -200,7 +212,14 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
     primer_logout: async () => {
       try {
         const entry = await deps.store.loadToken(deps.baseUrl);
-        if (entry && entry.tokenId) {
+        pending = null;
+        if (entry?.kind === 'oauth') {
+          await revokeOAuthToken({
+            baseUrl: deps.baseUrl,
+            token: entry.refreshToken ?? entry.token,
+            clientId: entry.clientId,
+          });
+        } else if (entry && entry.tokenId) {
           // Use the deps clientBuilder so tests can inject a fake client
           // without us reaching into PrimerClient's constructor. In
           // production this builds a client bound to the resolved token —
@@ -251,7 +270,17 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
         const title = String(args.title);
         const format = args.format as DocumentFormat;
         const description = typeof args.description === 'string' ? args.description : undefined;
-        const result = await auth.client.createDocument({ title, content: content.value, format, description });
+        const visibility = args.visibility;
+        if (visibility !== undefined && visibility !== 'org' && visibility !== 'private') {
+          return err('bad_request', '`visibility` must be "org" or "private".');
+        }
+        const result = await auth.client.createDocument({
+          title,
+          content: content.value,
+          format,
+          description,
+          visibility,
+        });
         return ok(result);
       } catch (e) {
         return errFromException(e);
@@ -544,17 +573,15 @@ interface ToolConfig {
 const TOOL_CONFIGS: Record<string, ToolConfig> = {
   primer_login: {
     description:
-      'Start a Primer device-authorization login. Returns deviceCode (pass back to primer_login_status), userCode (show to user), and verificationUri (user opens in a browser).',
+      'Start a Primer device-authorization login. Returns userCode (show to user) and verificationUri (user opens in a browser), then call primer_login_status.',
     inputSchema: {
       clientLabel: z.string().optional(),
     },
   },
   primer_login_status: {
     description:
-      'Long-poll the device-authorization flow. Returns { status: "approved" | "pending" | "denied" | "expired" }. On approved, the token is persisted server-side; the agent does not see it.',
-    inputSchema: {
-      deviceCode: z.string(),
-    },
+      'Long-poll the login started by primer_login. Returns { status: "approved" | "pending" | "denied" | "expired" }. On approved, the token is persisted server-side; the agent does not see it.',
+    inputSchema: {},
   },
   primer_logout: {
     description:
@@ -567,13 +594,14 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
   },
   primer_create_document: {
     description:
-      'Create a new Primer document and upload the initial version. Provide the body as `content` (inline) or `contentPath` (absolute path to a local file the server reads — preferred for generated artifacts: the content never transits agent context). The read is not sandboxed to any directory: the server reads whatever absolute path the process can access.',
+      'Create a new Primer document and upload the initial version. Documents are private to you by default; pass `visibility: "org"` when the document is relevant to others in the organization or when the user asks to share it with them. Provide the body as `content` (inline) or `contentPath` (absolute path to a local file the server reads — preferred for generated artifacts: the content never transits agent context). The read is not sandboxed to any directory: the server reads whatever absolute path the process can access.',
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),
       content: z.string().optional(),
       contentPath: z.string().optional(),
       format: z.enum(['html', 'markdown', 'text']),
+      visibility: z.enum(['org', 'private']).optional(),
     },
   },
   primer_add_version: {
@@ -627,7 +655,7 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
   },
   primer_resolve_thread: {
     description:
-      'Resolve a comment thread. Only the document owner or the person who started the thread can resolve it, and an agent never resolves a thread a person wrote in (reply instead and ask a person to resolve it). Returns { thread_id, resolved }.',
+      'Resolve a comment thread. Only the document owner or the person who started the thread can resolve it. Returns { thread_id, resolved }.',
     inputSchema: {
       thread_id: z.string(),
     },
@@ -641,7 +669,7 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
   },
   primer_add_collaborator: {
     description:
-      "Share a document you created with the person who asked for it (or other named reviewers). Pass documentId, the person's email or userId, and a role: commenter (read and comment; private documents only), responder (also submits events) or editor (also publishes versions). Only the document's owner may add people (for an agent, documents it created), and never at a role above your own. This only adds: you cannot change a role, remove anyone or change visibility. The person is notified. Returns the collaborator row.",
+      "Share a document you created with the person who asked for it (or other named reviewers). Pass documentId, the person's email or userId, and a role: commenter (read and comment; private documents only), responder (also submits events) or editor (also publishes versions). Only the document's owner may add people. This only adds: you cannot change a role, remove anyone or change visibility. The person is notified. Returns the collaborator row.",
     inputSchema: {
       documentId: z.string(),
       email: z.string().optional(),
@@ -651,7 +679,7 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
   },
   primer_list_collaborators: {
     description:
-      "List who a document is shared with: the people you have added, their roles and who granted each. Only the document's owner may list (for an agent, documents it created). Returns { collaborators }.",
+      "List who a document is shared with: the people you have added, their roles and who granted each. Only the document's owner may list. Returns { collaborators }.",
     inputSchema: {
       documentId: z.string(),
     },
