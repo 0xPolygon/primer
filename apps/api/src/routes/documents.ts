@@ -192,6 +192,10 @@ export function registerDocumentRoutes(
     }
 
     await db.update(documents).set({ ...updates, updatedVia: user.via }).where(eq(documents.id, docId));
+    // A publish-only credential learns the outcome, never the document's metadata.
+    if (!hasScope(c, 'documents:read') && !hasScope(c, 'documents:write')) {
+      return c.json({ id: docId, visibility: updates.visibility! }, 200);
+    }
 
     const [updated] = await db
       .select({
