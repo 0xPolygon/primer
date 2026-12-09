@@ -280,4 +280,20 @@ describe('POST /oauth/consent', () => {
     );
     expect(otherAudience.status).toBe(200);
   });
+
+  it('a skipped prompt issues what the grant holds, not only what was asked', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await claudeClient();
+    const csrf = await openConsent(client.clientId, sid, { scope: 'primer' });
+    const ticked = ['read', 'write', 'share', 'delete'].map((b): [string, string] => ['scope', b]);
+    expect((await submit(sid, [['csrf', csrf], ['decision', 'allow'], ...ticked])).status).toBe(302);
+    await db.execute(sql`DELETE FROM oauth_authorization_codes`);
+
+    const again = await makeApp().request(authorizeUrl(client.clientId, { scope: 'primer' }), {
+      headers: { cookie: `primer_sid=${sid}` },
+    });
+    expect(again.status).toBe(302);
+    const [code] = (await db.execute(sql`SELECT scopes FROM oauth_authorization_codes`)) as unknown as { scopes: string[] }[];
+    expect(code.scopes).toContain('documents:delete');
+  });
 });

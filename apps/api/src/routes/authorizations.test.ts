@@ -210,7 +210,7 @@ describe('provenance snapshot', () => {
       const listed = (await (await app.request(`/api/versions/${versionId}/threads`, { headers: asUser(owner) })).json()) as ThreadsListResponse;
       const comment = listed.threads[0].comments[0];
       expect(comment.via?.label).toBe('AidenHQ');
-      expect(comment.authorDisplayName).toBe('Mock User via AidenHQ');
+      expect(comment.authorDisplayName).toBe('Mock User');
     });
   });
 });

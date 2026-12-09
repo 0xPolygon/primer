@@ -58,7 +58,7 @@ export function makeOAuthBearerResolver(): UserResolver {
     const scopes = parseStoredScopes(row.grant_scopes).filter((s) => tokenScopes.includes(s));
     if (scopes.length === 0) return null;
     const label = grantLabel({ label: row.grant_label, clientName: row.client_name });
-    const via = grantProvenance(row.id, { id: row.grant_id, label, scopes });
+    const via = grantProvenance(row.id, { id: row.grant_id, label });
 
     touchGrant(row.grant_id);
     c.set('authMethod', 'bearer');

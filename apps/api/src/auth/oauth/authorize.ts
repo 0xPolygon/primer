@@ -99,16 +99,16 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
     }
 
-    // A grant that already covers the request skips the page; anything else
-    // asks again, and approving a different set replaces the grant.
-    const scopes = expandBundles(requested);
-    const existing = await findCoveringGrant(session.user.id, clientId, path, scopes);
+    // A grant that already covers the request skips the page, and the token
+    // gets what the person approved, not only what this client asked for.
+    // Anything else asks again; approving a different set replaces the grant.
+    const existing = await findCoveringGrant(session.user.id, clientId, path, expandBundles(requested));
     if (existing) {
       return mintCodeAndRedirect(c, {
         userId: session.user.id,
         clientId,
         grantId: existing.id,
-        scopes,
+        scopes: existing.scopes,
         resourcePath: path,
         redirectUri,
         codeChallenge,
