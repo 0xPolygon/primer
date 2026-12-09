@@ -151,14 +151,21 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
     primer_login: async () => {
       try {
         pending?.login.cancel();
+        pending = null;
         const login = await startLogin({ baseUrl: deps.baseUrl });
-        // Saved when the browser comes back, whether or not anyone is asking.
-        const result = login.outcome.then(async (o) => {
-          if (o.status === 'approved') await deps.store.saveToken({ baseUrl: deps.baseUrl, kind: 'oauth', ...o.tokens });
-          return o;
-        });
-        result.catch(() => {});
-        pending = { login, result };
+        // Saved when the browser comes back, whether or not anyone is asking,
+        // unless a logout or a newer login replaced this one meanwhile.
+        const current: { login: Login; result: Promise<LoginOutcome> } = {
+          login,
+          result: login.outcome.then(async (o) => {
+            if (o.status !== 'approved') return o;
+            if (pending !== current) return { status: 'expired' } as const;
+            await deps.store.saveToken({ baseUrl: deps.baseUrl, kind: 'oauth', ...o.tokens });
+            return o;
+          }),
+        };
+        current.result.catch(() => {});
+        pending = current;
         openBrowser(login.url);
         return ok({ authorizationUrl: login.url, expiresIn: Math.floor(LOGIN_TTL_MS / 1000) });
       } catch (e) {
@@ -188,9 +195,9 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
 
     primer_logout: async () => {
       try {
-        const entry = await deps.store.loadToken(deps.baseUrl);
         pending?.login.cancel();
         pending = null;
+        const entry = await deps.store.loadToken(deps.baseUrl);
         if (entry?.kind === 'oauth') {
           // /oauth/revoke ends only the presented token (a refresh token
           // takes its rotation family), so revoke both of ours.

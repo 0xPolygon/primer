@@ -83,6 +83,7 @@ describe('GET /oauth/authorize', () => {
       headers: { cookie: `primer_sid=${sid}` },
     });
     expect(res.status).toBe(200);
+    expect(res.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
     const html = await res.text();
     expect(html).toContain('Claude');
     expect(html).toContain('Allow');

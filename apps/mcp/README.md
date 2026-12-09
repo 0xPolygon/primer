@@ -22,10 +22,10 @@ The plugin bakes the prod `PRIMER_API_URL` into the MCP server registration, so 
 ```
 claude mcp add primer \
   --env PRIMER_API_URL=https://primer.polygon.tools \
-  -- npx -y @polygonlabs/primer-mcp@1.0.0
+  -- npx -y @polygonlabs/primer-mcp@1.4.0
 ```
 
-Pin the version so the local install doesn't drift on each `npx` run.
+Pin the version so the local install doesn't drift on each `npx` run. Versions before 1.4.0 sign in with the device login, which Primer no longer offers.
 
 **Local dev** (point at a locally-running API):
 
@@ -171,7 +171,7 @@ node --check apps/mcp/dist/index.js
 PRIMER_API_URL= node apps/mcp/dist/index.js   # should exit 1 with "PRIMER_API_URL is required."
 ```
 
-To exercise the full sign-in, point the CLI at a running API:
+To exercise the full sign-in, point the CLI at a running API that signs people in through the identity provider (`AUTH_MODE=okta`; in mock mode there is no browser sign-in, so use a key from Settings in `PRIMER_API_TOKEN`):
 
 ```
 PRIMER_API_URL=http://localhost:3000 node apps/mcp/dist/index.js login
