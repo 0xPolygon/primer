@@ -44,7 +44,7 @@ interface FakeStore {
   resolveToken: ReturnType<typeof vi.fn>;
 }
 
-function makeStore(opts?: { token?: string | undefined; entry?: { tokenId: string; token: string; prefix: string; savedAt: string } | null }): FakeStore {
+function makeStore(opts?: { token?: string | undefined; entry?: { tokenId?: string; token: string; prefix: string; savedAt: string; kind?: 'pat' | 'oauth'; refreshToken?: string; clientId?: string } | null }): FakeStore {
   return {
     saveToken: vi.fn(async () => {}),
     loadToken: vi.fn(async () => opts?.entry ?? null),
@@ -87,49 +87,38 @@ function parseSuccessPayload<T = unknown>(result: ToolResult): T {
 
 // ─────────────────── primer_login ───────────────────
 
+const START = {
+  kind: 'legacy' as const,
+  deviceCode: 'dev-secret-abc',
+  userCode: 'WXYZ-1234',
+  verificationUri: 'http://localhost:3000/device',
+  verificationUriComplete: 'http://localhost:3000/device?code=WXYZ-1234',
+  expiresIn: 600,
+  interval: 5,
+};
+
 describe('primer_login', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('returns deviceCode/userCode/verificationUri/expiresIn/interval and DROPS verificationUriComplete', async () => {
-    const spy = vi.spyOn(deviceLogin, 'startDeviceLogin').mockResolvedValue({
-      deviceCode: 'dev-abc',
-      userCode: 'WXYZ-1234',
-      verificationUri: 'http://localhost:3000/device',
-      verificationUriComplete: 'http://localhost:3000/device?code=WXYZ-1234',
-      expiresIn: 600,
-      interval: 5,
-    });
-
+  it('output never contains device_code', async () => {
+    vi.spyOn(deviceLogin, 'startDeviceLogin').mockResolvedValue(START);
     const { deps } = buildDeps();
     const handlers = buildToolHandlers(deps);
     const result = await handlers.primer_login({ clientLabel: 'custom-label' });
 
-    const payload = parseSuccessPayload<Record<string, unknown>>(result);
-    expect(payload).toEqual({
-      deviceCode: 'dev-abc',
+    expect(JSON.stringify(result)).not.toContain('dev-secret-abc');
+    expect(parseSuccessPayload(result)).toEqual({
       userCode: 'WXYZ-1234',
       verificationUri: 'http://localhost:3000/device',
       expiresIn: 600,
       interval: 5,
     });
-    expect(payload.verificationUriComplete).toBeUndefined();
-    expect(spy).toHaveBeenCalledWith({ baseUrl: 'http://localhost:3000', clientLabel: 'custom-label' });
   });
 
   it('falls back to os.hostname() when clientLabel not provided', async () => {
-    const spy = vi.spyOn(deviceLogin, 'startDeviceLogin').mockResolvedValue({
-      deviceCode: 'd',
-      userCode: 'U',
-      verificationUri: 'v',
-      verificationUriComplete: 'vc',
-      expiresIn: 600,
-      interval: 5,
-    });
-
+    const spy = vi.spyOn(deviceLogin, 'startDeviceLogin').mockResolvedValue(START);
     const { deps } = buildDeps();
-    const handlers = buildToolHandlers(deps);
-    await handlers.primer_login({});
-
+    await buildToolHandlers(deps).primer_login({});
     expect(spy).toHaveBeenCalledWith({ baseUrl: 'http://localhost:3000', clientLabel: os.hostname() });
   });
 
@@ -138,10 +127,8 @@ describe('primer_login', () => {
       new PrimerApiError('network', 'ECONNREFUSED'),
     );
     const { deps } = buildDeps();
-    const handlers = buildToolHandlers(deps);
-    const result = await handlers.primer_login({});
-    const err = parseErrorPayload(result);
-    expect(err.code).toBe('network');
+    const result = await buildToolHandlers(deps).primer_login({});
+    expect(parseErrorPayload(result).code).toBe('network');
   });
 });
 
@@ -150,69 +137,79 @@ describe('primer_login', () => {
 describe('primer_login_status', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('on approved: persists token via store.saveToken and returns tokenPrefix + expiresAt', async () => {
+  async function startedHandlers(store?: FakeStore) {
+    vi.spyOn(deviceLogin, 'startDeviceLogin').mockResolvedValue(START);
+    const built = buildDeps({ store });
+    const handlers = buildToolHandlers(built.deps);
+    await handlers.primer_login({});
+    return { handlers, store: built.store };
+  }
+
+  it('without a login in progress: bad_request', async () => {
+    const { deps } = buildDeps();
+    const result = await buildToolHandlers(deps).primer_login_status({});
+    expect(parseErrorPayload(result).code).toBe('bad_request');
+  });
+
+  it('on approved: persists the legacy token via store.saveToken', async () => {
+    const { handlers, store } = await startedHandlers();
     vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({
       status: 'approved',
+      kind: 'legacy',
       token: 'primer_pat_secret',
       tokenPrefix: 'primer_pat_AAAA',
       tokenId: 'tok-1',
       expiresAt: '2027-01-01T00:00:00.000Z',
     });
+    const result = await handlers.primer_login_status({});
 
-    const { deps, store } = buildDeps();
-    const handlers = buildToolHandlers(deps);
-    const result = await handlers.primer_login_status({ deviceCode: 'dev-abc' });
-
-    expect(store.saveToken).toHaveBeenCalledTimes(1);
-    expect(store.saveToken).toHaveBeenCalledWith({
-      baseUrl: 'http://localhost:3000',
-      tokenId: 'tok-1',
-      token: 'primer_pat_secret',
-      prefix: 'primer_pat_AAAA',
+    expect(store.saveToken).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: 'http://localhost:3000', tokenId: 'tok-1', token: 'primer_pat_secret', kind: 'pat' }),
+    );
+    expect(parseSuccessPayload(result)).toEqual({
+      status: 'approved',
+      tokenPrefix: 'primer_pat_AAAA',
+      expiresAt: '2027-01-01T00:00:00.000Z',
     });
-    const payload = parseSuccessPayload<{ status: string; tokenPrefix: string; expiresAt: string | null }>(result);
-    expect(payload.status).toBe('approved');
-    expect(payload.tokenPrefix).toBe('primer_pat_AAAA');
-    expect(payload.expiresAt).toBe('2027-01-01T00:00:00.000Z');
   });
 
-  it('on pending: returns { status: "pending" } without touching the store', async () => {
-    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({ status: 'pending' });
-    const { deps, store } = buildDeps();
-    const handlers = buildToolHandlers(deps);
-    const result = await handlers.primer_login_status({ deviceCode: 'dev' });
-    const payload = parseSuccessPayload<{ status: string }>(result);
-    expect(payload.status).toBe('pending');
+  it('on approved oauth: persists refresh token, expiry and client id', async () => {
+    const { handlers, store } = await startedHandlers();
+    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({
+      status: 'approved',
+      kind: 'oauth',
+      token: 'primer_at_secret',
+      tokenPrefix: 'primer_at_AA',
+      refreshToken: 'primer_rt_secret',
+      expiresAt: '2027-01-01T00:00:00.000Z',
+      clientId: 'cid',
+    });
+    await handlers.primer_login_status({});
+    expect(store.saveToken).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'oauth', refreshToken: 'primer_rt_secret', accessExpiresAt: '2027-01-01T00:00:00.000Z', clientId: 'cid' }),
+    );
+  });
+
+  it('on pending: returns pending, keeps the login, and carries the raised interval into the next poll', async () => {
+    const { handlers, store } = await startedHandlers();
+    const poll = vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValueOnce({ status: 'pending', interval: 15 });
+    expect(parseSuccessPayload<{ status: string }>(await handlers.primer_login_status({})).status).toBe('pending');
+    poll.mockResolvedValueOnce({ status: 'pending' });
+    await handlers.primer_login_status({});
+    expect(poll.mock.calls[1]![0]).toMatchObject({ deviceCode: 'dev-secret-abc', interval: 15 });
     expect(store.saveToken).not.toHaveBeenCalled();
   });
 
-  it('on denied: passes through as { status: "denied" }', async () => {
-    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({ status: 'denied' });
-    const { deps } = buildDeps();
-    const handlers = buildToolHandlers(deps);
-    const result = await handlers.primer_login_status({ deviceCode: 'dev' });
-    const payload = parseSuccessPayload<{ status: string }>(result);
-    expect(payload.status).toBe('denied');
-  });
-
-  it('on expired: passes through as { status: "expired" }', async () => {
-    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({ status: 'expired' });
-    const { deps } = buildDeps();
-    const handlers = buildToolHandlers(deps);
-    const result = await handlers.primer_login_status({ deviceCode: 'dev' });
-    const payload = parseSuccessPayload<{ status: string }>(result);
-    expect(payload.status).toBe('expired');
+  it.each(['denied', 'expired'] as const)('on %s: passes through', async (status) => {
+    const { handlers } = await startedHandlers();
+    vi.spyOn(deviceLogin, 'pollUntil').mockResolvedValue({ status });
+    expect(parseSuccessPayload<{ status: string }>(await handlers.primer_login_status({})).status).toBe(status);
   });
 
   it('surfaces network failure as isError with code "network"', async () => {
-    vi.spyOn(deviceLogin, 'pollUntil').mockRejectedValue(
-      new PrimerApiError('network', 'fetch failed'),
-    );
-    const { deps } = buildDeps();
-    const handlers = buildToolHandlers(deps);
-    const result = await handlers.primer_login_status({ deviceCode: 'dev' });
-    const err = parseErrorPayload(result);
-    expect(err.code).toBe('network');
+    const { handlers } = await startedHandlers();
+    vi.spyOn(deviceLogin, 'pollUntil').mockRejectedValue(new PrimerApiError('network', 'fetch failed'));
+    expect(parseErrorPayload(await handlers.primer_login_status({})).code).toBe('network');
   });
 });
 
