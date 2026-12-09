@@ -101,19 +101,7 @@ async function listAll(
     headers: asUser(userId),
   });
   expect(res.status).toBe(200);
-  const page = (await res.json()) as EventsListResponse;
-  // These tests are about what clients write; leave out Primer's own record
-  // of the upload (namespace `primer`).
-  return { ...page, events: page.events.filter((e) => e.namespace !== PRIMER_EVENT_NAMESPACE) };
-}
-
-/** Uploads a document and drops the `primer.version.published` row its
- *  creation wrote, so these tests see only the client-written channel
- *  (lifecycle rows are covered in events.lifecycle.test.ts). */
-async function uploadDoc(app: ReturnType<typeof createApp>) {
-  const upload = await uploadFixture(app);
-  await db.delete(events).where(eq(events.documentId, upload.documentId));
-  return upload;
+  return (await res.json()) as EventsListResponse;
 }
 
 const ev = (over: Record<string, unknown> = {}) => ({
@@ -127,7 +115,7 @@ const ev = (over: Record<string, unknown> = {}) => ({
 describe('POST /api/documents/:id/events — batch write', () => {
   it('201: inserts in array order with strictly increasing integer ids, echoing audience', async () => {
     await withApp(async (app) => {
-      const { documentId, versionId } = await uploadDoc(app);
+      const { documentId, versionId } = await uploadFixture(app);
       const { status, body } = await postEvents(app, documentId, OWNER, [
         ev({ type: 'export', payload: { n: 1 }, versionId }),
         ev({ type: 'verdict', payload: { n: 2 }, audience: 'collaborators' }),
@@ -155,7 +143,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('atomic visibility: all rows of a batch appear together in a list read', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await postEvents(app, documentId, OWNER, [ev(), ev(), ev()]);
       const list = await listAll(app, documentId, OWNER);
       expect(list.events).toHaveLength(3);
@@ -166,7 +154,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('all-or-nothing: one invalid event rejects the whole batch, nothing inserted', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const res = await app.request(`/api/documents/${documentId}/events`, {
         method: 'POST',
         headers: asUserJson(OWNER),
@@ -184,7 +172,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('rejects a missing/invalid audience, namespace, or type (audience has no default)', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       for (const bad of [
         ev({ audience: undefined }),
         ev({ audience: 'everyone' }),
@@ -225,7 +213,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('accepts namespace `padd` with types export, verdict, reconciliation, grant', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const { status, body } = await postEvents(app, documentId, OWNER, [
         ev({ type: 'export' }),
         ev({ type: 'verdict' }),
@@ -239,7 +227,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('enforces the 256 KB serialized payload cap per event', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const big = 'x'.repeat(256 * 1024);
       const { status } = await postEvents(app, documentId, OWNER, [ev({ payload: { big } })]);
       expect(status).toBe(400);
@@ -254,7 +242,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('rejects an empty batch, a non-array body, and a batch above the cap', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       expect((await postEvents(app, documentId, OWNER, [])).status).toBe(400);
       const res = await app.request(`/api/documents/${documentId}/events`, {
         method: 'POST',
@@ -269,8 +257,8 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('versionId not belonging to the document → bad_request, nothing inserted', async () => {
     await withApp(async (app) => {
-      const first = await uploadDoc(app);
-      const second = await uploadDoc(app);
+      const first = await uploadFixture(app);
+      const second = await uploadFixture(app);
       const { status } = await postEvents(app, first.documentId, OWNER, [
         ev(),
         ev({ versionId: second.versionId }),
@@ -282,7 +270,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('collaborators may write; non-collaborator org readers get 403; strangers on private docs 404', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       // Org reader who is NOT a collaborator: can see the doc → explicit 403.
       expect((await postEvents(app, documentId, OUTSIDER, [ev()])).status).toBe(403);
       await addCollaborator(documentId, COLLAB, 'editor');
@@ -299,7 +287,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('responders write on both visibilities; commenters get 403 even as an org ghost row', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await addCollaborator(documentId, COLLAB, 'responder');
       await addCollaborator(documentId, OUTSIDER, 'commenter');
       // Org doc: the responder writes; the commenter row is a ghost (commenter
@@ -351,7 +339,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 
   it('404 for a missing or deleted document', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       expect((await postEvents(app, uuidv7(), OWNER, [ev()])).status).toBe(404);
       await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
       expect((await postEvents(app, documentId, OWNER, [ev()])).status).toBe(404);
@@ -362,7 +350,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
 describe('GET /api/documents/:id/events — audience scoping', () => {
   it('scopes rows per tier: author / collaborators / artifact', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await addCollaborator(documentId, COLLAB, 'editor');
       // Owner writes one row per tier; the collaborator writes an author row.
       await postEvents(app, documentId, OWNER, [
@@ -396,7 +384,7 @@ describe('GET /api/documents/:id/events — audience scoping', () => {
 
   it('commenter and responder both read collaborators- and artifact-audience rows, never another user\'s author rows', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
       // Pages render from this data, so a commenter must keep reading it even
       // though it can no longer write events.
@@ -416,7 +404,7 @@ describe('GET /api/documents/:id/events — audience scoping', () => {
 
   it('strangers on private docs get 404 at every read surface', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
       const list = await app.request(`/api/documents/${documentId}/events`, {
         headers: asUser(OUTSIDER),
@@ -433,7 +421,7 @@ describe('GET /api/documents/:id/events — audience scoping', () => {
 describe('GET /api/documents/:id/events — filters, since, pagination, versionId', () => {
   it('delivers ascending id; ?since returns only rows with greater ids', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const first = await postEvents(app, documentId, OWNER, [ev(), ev(), ev()]);
       const cutoff = first.body.events[1].id;
       const list = await listAll(app, documentId, OWNER, `?since=${cutoff}`);
@@ -443,7 +431,7 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
 
   it('malformed since → bad_request', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       for (const bad of ['abc', '-1', '1.5', '1e3']) {
         const res = await app.request(
           `/api/documents/${documentId}/events?since=${encodeURIComponent(bad)}`,
@@ -457,7 +445,7 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
 
   it('?namespace exact match and trailing-/* subtree; ?type exact', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await postEvents(app, documentId, OWNER, [
         ev({ namespace: 'padd', type: 'export' }),
         ev({ namespace: 'padd/telemetry', type: 'ping' }),
@@ -486,9 +474,27 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
     });
   });
 
+  it("leaves Primer's own `primer` rows out of a read that names no namespace; naming it or `*` returns them", async () => {
+    await withApp(async (app) => {
+      // The upload itself is recorded as a `primer` row.
+      const { documentId } = await uploadFixture(app);
+      await postEvents(app, documentId, OWNER, [ev({ namespace: 'padd', type: 'export' })]);
+
+      const plain = await listAll(app, documentId, OWNER);
+      expect(plain.events.map((r) => r.namespace)).toEqual(['padd']);
+      for (const ns of [PRIMER_EVENT_NAMESPACE, `${PRIMER_EVENT_NAMESPACE}/*`]) {
+        const named = await listAll(app, documentId, OWNER, `?namespace=${encodeURIComponent(ns)}`);
+        expect(named.events.length).toBeGreaterThan(0);
+        expect(named.events.every((r) => r.namespace === PRIMER_EVENT_NAMESPACE)).toBe(true);
+      }
+      const everything = await listAll(app, documentId, OWNER, '?namespace=*');
+      expect(new Set(everything.events.map((r) => r.namespace))).toEqual(new Set([PRIMER_EVENT_NAMESPACE, 'padd']));
+    });
+  });
+
   it('rejects malformed filter values', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       for (const q of ['?namespace=Padd', '?namespace=%2F*', '?namespace=padd%2F**', '?type=a%2Fb']) {
         const res = await app.request(`/api/documents/${documentId}/events${q}`, {
           headers: asUser(OWNER),
@@ -500,7 +506,7 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
 
   it('token pagination: bounded pages of ascending ids, followed to exhaustion', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const posted = await postEvents(
         app, documentId, OWNER,
         Array.from({ length: 7 }, (_, i) => ev({ payload: { i } })),
@@ -525,7 +531,7 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
 
   it('malformed pageToken → bad_request', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const res = await app.request(`/api/documents/${documentId}/events?pageToken=%3F%3F%3F`, {
         headers: asUser(OWNER),
       });
@@ -535,7 +541,7 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
 
   it('?versionId is a provenance lens: only rows that DECLARED that version', async () => {
     await withApp(async (app) => {
-      const upload = await uploadDoc(app);
+      const upload = await uploadFixture(app);
       const v2 = uuidv7();
       await db.insert(versions).values({
         id: v2,
@@ -558,8 +564,8 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
 
   it("?versionId that isn't a version of this document → bad_request", async () => {
     await withApp(async (app) => {
-      const first = await uploadDoc(app);
-      const second = await uploadDoc(app);
+      const first = await uploadFixture(app);
+      const second = await uploadFixture(app);
       const res = await app.request(
         `/api/documents/${first.documentId}/events?versionId=${second.versionId}`,
         { headers: asUser(OWNER) },
@@ -646,7 +652,7 @@ describe('GET /api/documents/:id/events/stream — access is re-checked while th
   // connection lived (keepalives hold it open indefinitely).
   it('a collaborator removed from a private doc stops receiving rows and their stream closes; others keep receiving', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
       await addCollaborator(documentId, COLLAB, 'commenter');
       await addCollaborator(documentId, OUTSIDER, 'commenter');
@@ -685,7 +691,7 @@ describe('GET /api/documents/:id/events/stream — access is re-checked while th
     process.env.EVENTS_SSE_KEEPALIVE_MS = '50';
     try {
       await withApp(async (app) => {
-        const { documentId } = await uploadDoc(app);
+        const { documentId } = await uploadFixture(app);
         await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
         await addCollaborator(documentId, COLLAB, 'commenter');
         const res = await app.request(`/api/documents/${documentId}/events/stream`, { headers: asUser(COLLAB) });
@@ -707,7 +713,7 @@ describe('GET /api/documents/:id/events/stream — access is re-checked while th
 
   it('a collaborator removed from an org doc keeps the stream but stops receiving collaborators-audience rows', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await addCollaborator(documentId, COLLAB, 'responder');
       await addCollaborator(documentId, OUTSIDER, 'responder');
       const removedRes = await app.request(`/api/documents/${documentId}/events/stream`, { headers: asUser(OUTSIDER) });
@@ -737,7 +743,7 @@ describe('GET /api/documents/:id/events/stream — access is re-checked while th
 describe('GET /api/documents/:id/events/stream — SSE', () => {
   it('delivers live rows with SSE id: equal to the row id', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const res = await app.request(`/api/documents/${documentId}/events/stream`, {
         headers: asUser(OWNER),
       });
@@ -756,7 +762,7 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
 
   it('replays backlog on since / Last-Event-ID resume, then continues live', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const before = await postEvents(app, documentId, OWNER, [
         ev({ payload: { n: 1 } }),
         ev({ payload: { n: 2 } }),
@@ -782,7 +788,7 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
 
   it('applies namespace subtree + type filters on the stream (parity with the list)', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const res = await app.request(
         `/api/documents/${documentId}/events/stream?namespace=${encodeURIComponent('padd/*')}&type=ping`,
         { headers: asUser(OWNER) },
@@ -803,7 +809,7 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
 
   it('scopes live rows by audience (an author row of another user is not delivered)', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await addCollaborator(documentId, COLLAB, 'editor');
       const res = await app.request(`/api/documents/${documentId}/events/stream`, {
         headers: asUser(COLLAB),
@@ -823,7 +829,7 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
 
   it('delivers a collaborators-audience row to a commenter\'s stream (commenters keep read)', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
       await addCollaborator(documentId, COLLAB, 'commenter');
       await addCollaborator(documentId, OUTSIDER, 'responder');
@@ -845,7 +851,7 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
     process.env.EVENTS_SSE_KEEPALIVE_MS = '50';
     try {
       await withApp(async (app) => {
-        const { documentId } = await uploadDoc(app);
+        const { documentId } = await uploadFixture(app);
         const res = await app.request(`/api/documents/${documentId}/events/stream`, {
           headers: asUser(OWNER),
         });
@@ -862,7 +868,7 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
 
   it('malformed since on the stream → bad_request', async () => {
     await withApp(async (app) => {
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       const res = await app.request(`/api/documents/${documentId}/events/stream?since=nope`, {
         headers: asUser(OWNER),
       });
@@ -893,7 +899,7 @@ describe('publish flow primitives (issue #78 identity requirements)', () => {
   it('publish flow: owner uploads, resolves a reviewer by email, adds them as collaborator; the reviewer can then write events', async () => {
     await withApp(async (app) => {
       // 1. Publish (upload) as the owning principal (e.g. a service account).
-      const { documentId } = await uploadDoc(app);
+      const { documentId } = await uploadFixture(app);
       // 2. Resolve the commissioning human by email.
       const lookup = await app.request('/api/users/lookup?email=two@p.t', {
         headers: asUser(OWNER),

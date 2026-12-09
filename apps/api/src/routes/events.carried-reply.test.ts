@@ -74,7 +74,7 @@ describe('MCP reply on a carried thread', () => {
       })).json()) as EventsListResponse;
       const since = before.events.at(-1)!.id;
 
-      const stream = await app.request(`/api/events/stream?scope=me&since=${since}`, { headers: asUser(user.id) });
+      const stream = await app.request(`/api/events/stream?scope=me&namespace=primer&since=${since}`, { headers: asUser(user.id) });
       expect(stream.status).toBe(200);
       const { comment_id } = await call('primer_reply_to_thread', { thread_id: threadId, body: 'Addressed in v2.' });
 

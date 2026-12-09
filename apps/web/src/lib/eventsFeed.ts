@@ -151,11 +151,11 @@ export function createEventsFeed(opts: EventsFeedOptions): EventsFeed {
     const rows: EventRowDTO[] = [];
     let pageToken: string | null = null;
     do {
-      const params = new URLSearchParams();
+      // Every namespace: a read that names none leaves out Primer's own rows.
+      const params = new URLSearchParams({ namespace: '*' });
       if (sinceId !== null && sinceId > 0) params.set('since', String(sinceId));
       if (pageToken !== null) params.set('pageToken', pageToken);
-      const qs = params.size > 0 ? `?${params.toString()}` : '';
-      const res = await fetchImpl(`/api/documents/${documentId}/events${qs}`);
+      const res = await fetchImpl(`/api/documents/${documentId}/events?${params.toString()}`);
       if (!res.ok) throw new Error(`events list fetch failed: ${res.status}`);
       const body = (await res.json()) as EventsListResponse;
       rows.push(...body.events);
@@ -190,7 +190,7 @@ export function createEventsFeed(opts: EventsFeedOptions): EventsFeed {
     // Always explicit, 0 included: with no `since` the server starts from
     // its latest id at connection time and skips anything committed since
     // our hydrate.
-    source = eventSourceFactory(`/api/documents/${documentId}/events/stream?since=${highestSeen}`);
+    source = eventSourceFactory(`/api/documents/${documentId}/events/stream?namespace=*&since=${highestSeen}`);
     source.onmessage = (ev) => {
       let row: EventRowDTO;
       try {

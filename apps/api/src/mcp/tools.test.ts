@@ -1070,7 +1070,7 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
     await setDocumentStatus(docId, { id: 'tools-ev-owner4', via: sessionProvenance('tools-ev-owner4') }, 'working');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
-      const res = await handlers.primer_get_events({ documentId: docId }, asUserArg('tools-ev-owner4'));
+      const res = await handlers.primer_get_events({ documentId: docId, namespace: 'primer' }, asUserArg('tools-ev-owner4'));
       const rows = (JSON.parse(res.content[0].text) as { events: { namespace: string; audience: string; type: string }[] }).events;
       expect(rows.map((r) => [r.namespace, r.audience, r.type])).toEqual([['primer', 'readers', 'status']]);
     });

@@ -160,7 +160,10 @@ export function registerEventRoutes(
   // consumer state deliberately spans versions); optional ?versionId= is a
   // provenance lens over rows that DECLARED that version. ?namespace=
   // matches exactly or, with a trailing /*, the namespace and every
-  // sub-namespace beneath it; ?type= is exact. Filters are bandwidth
+  // sub-namespace beneath it; ?type= is exact. Without ?namespace= the
+  // read leaves out Primer's own `primer` rows; ask for them by name
+  // (?namespace=primer or primer/*), or for every namespace with
+  // ?namespace=*. Filters are bandwidth
   // hygiene, never a security boundary — audience governs who may read.
   // Returns a bounded page of ascending-id rows + an opaque nextPageToken;
   // follow it to exhaustion (page overlaps are harmless — dedupe by id).

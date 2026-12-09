@@ -10,7 +10,8 @@ Documents update live. Primer now writes its own events, in the same
 transaction as the change: `primer.comment.created`, `primer.thread.resolved`,
 `primer.thread.updated`, `primer.version.published` and `primer.status`
 (namespace `primer`, audience `readers`: everyone who can read the document;
-only Primer writes that namespace). The document page reads them from its
+only Primer writes that namespace; event reads return them only when asked,
+with `?namespace=primer` or `?namespace=*` for every namespace). The document page reads them from its
 event stream instead of polling threads every 10s: comments appear at once,
 and a new version replaces the view in place unless you have an unsent
 comment, reply or edit (then the "newer version" notice shows as before). The
