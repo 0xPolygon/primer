@@ -4,12 +4,7 @@ import * as path from 'node:path';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { PrimerApiError, type PrimerClient, type PrimerErrorCode } from './client.ts';
-import {
-  pollUntil,
-  revokeOAuthToken,
-  startDeviceLogin,
-  type DeviceStart,
-} from './deviceLogin.ts';
+import { LOGIN_TTL_MS, openBrowser, revokeOAuthToken, startLogin, type Login, type LoginOutcome } from './login.ts';
 import { formatComments } from './format.ts';
 import type { TokenStoreEntry } from './tokenStore.ts';
 
@@ -24,10 +19,11 @@ import type { TokenStoreEntry } from './tokenStore.ts';
  * time, and remains backward-compatible with older clients that only
  * surface `content[].text`.
  *
- * Why the device code stays in this closure: tool output reaches the model,
- * and the device code redeems the login. `primer_login` shows only the
- * verification URL and user code; `primer_login_status` polls with the code
- * held here (one pending login per server process).
+ * Sign-in runs in this long-lived process: `primer_login` binds a loopback
+ * listener and returns the authorization URL; the browser's redirect lands
+ * here, and the tokens are saved as soon as it does. `primer_login_status`
+ * reports the outcome (one pending login per server process). Tool output
+ * reaches the model, so it never carries a token or the PKCE verifier.
  */
 
 // ──────────────────────────── Shared types ────────────────────────────
@@ -146,63 +142,46 @@ async function requireClient(
 
 // ──────────────────────────── Handlers ────────────────────────────
 
+/** How long one primer_login_status call waits before answering pending. */
+const STATUS_WAIT_MS = 90_000;
+
 export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
-  let pending: DeviceStart | null = null;
+  let pending: { login: Login; result: Promise<LoginOutcome> } | null = null;
   return {
-    primer_login: async (args) => {
-      const clientLabel = typeof args.clientLabel === 'string' && args.clientLabel.length > 0
-        ? args.clientLabel
-        : os.hostname();
+    primer_login: async () => {
       try {
-        pending = await startDeviceLogin({ baseUrl: deps.baseUrl, clientLabel });
-        return ok({
-          userCode: pending.userCode,
-          verificationUri: pending.verificationUri,
-          expiresIn: pending.expiresIn,
-          interval: pending.interval,
+        pending?.login.cancel();
+        const login = await startLogin({ baseUrl: deps.baseUrl });
+        // Saved when the browser comes back, whether or not anyone is asking.
+        const result = login.outcome.then(async (o) => {
+          if (o.status === 'approved') await deps.store.saveToken({ baseUrl: deps.baseUrl, kind: 'oauth', ...o.tokens });
+          return o;
         });
+        result.catch(() => {});
+        pending = { login, result };
+        openBrowser(login.url);
+        return ok({ authorizationUrl: login.url, expiresIn: Math.floor(LOGIN_TTL_MS / 1000) });
       } catch (e) {
         return errFromException(e);
       }
     },
 
     primer_login_status: async () => {
-      const login = pending;
-      if (!login) return err('bad_request', 'No login in progress — run `primer_login` first.');
+      const current = pending;
+      if (!current) return err('bad_request', 'No login in progress — run `primer_login` first.');
       try {
-        const state = await pollUntil({
-          baseUrl: deps.baseUrl,
-          deviceCode: login.deviceCode,
-          kind: login.kind,
-          clientId: login.clientId,
-          interval: login.interval,
-          timeoutMs: 90_000,
-        });
-        if (state.status === 'approved') {
-          pending = null;
-          await deps.store.saveToken({
-            baseUrl: deps.baseUrl,
-            tokenId: state.tokenId,
-            token: state.token,
-            prefix: state.tokenPrefix,
-            kind: state.kind === 'oauth' ? 'oauth' : 'pat',
-            refreshToken: state.refreshToken,
-            accessExpiresAt: state.expiresAt && state.kind === 'oauth' ? state.expiresAt : undefined,
-            clientId: state.clientId,
-          });
-          return ok({
-            status: 'approved',
-            tokenPrefix: state.tokenPrefix,
-            expiresAt: state.expiresAt,
-          });
+        let timer: NodeJS.Timeout | undefined;
+        const waited = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), STATUS_WAIT_MS)));
+        const o = await Promise.race([current.result, waited]).finally(() => clearTimeout(timer));
+        if (!o) return ok({ status: 'pending' });
+        if (pending === current) pending = null;
+        if (o.status === 'failed') return err('bad_request', o.message);
+        if (o.status === 'approved') {
+          return ok({ status: 'approved', tokenPrefix: o.tokens.prefix, expiresAt: o.tokens.accessExpiresAt ?? null });
         }
-        if (state.status === 'pending') {
-          if (state.interval !== undefined) login.interval = state.interval;
-        } else {
-          pending = null;
-        }
-        return ok({ status: state.status });
+        return ok({ status: o.status });
       } catch (e) {
+        if (pending === current) pending = null;
         return errFromException(e);
       }
     },
@@ -210,6 +189,7 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
     primer_logout: async () => {
       try {
         const entry = await deps.store.loadToken(deps.baseUrl);
+        pending?.login.cancel();
         pending = null;
         if (entry?.kind === 'oauth') {
           // /oauth/revoke ends only the presented token (a refresh token
@@ -473,16 +453,14 @@ interface ToolConfig {
 const TOOL_CONFIGS: Record<string, ToolConfig> = {
   primer_login: {
     description:
-      'Start a Primer device-authorization login. Returns userCode (show to user) and verificationUri (user opens in a browser), then call primer_login_status.',
-    inputSchema: {
-      clientLabel: z.string().optional(),
-    },
+      'Start a Primer sign-in. Opens the browser and returns authorizationUrl: show it to the user to open if the browser did not open, then call primer_login_status.',
+    inputSchema: {},
   },
   primer_login_status: {
     description:
-      'Long-poll the login started by primer_login. Returns { status: "approved" | "pending" | "denied" | "expired" }. On approved, the token is persisted server-side; the agent does not see it.',
+      'Wait up to 90 s for the sign-in started by primer_login. Returns { status: "approved" | "pending" | "denied" | "expired" }; on pending, call again. On approved, the token is stored locally; the agent does not see it.',
     inputSchema: {
-      // Older prompts pass the deviceCode primer_login used to return; ignored.
+      // Older prompts pass the deviceCode the device login used to return; ignored.
       deviceCode: z.string().optional(),
     },
   },

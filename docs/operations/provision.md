@@ -54,7 +54,7 @@ Old keys keep working across the upgrade with the scopes they had.
 An agent that acts as a seeded service row (for example `service-claude`) moves to its own identity-provider account. Old service tokens keep working until the switch, so the assistant never stops working.
 
 1. Create an identity-provider account for the assistant.
-2. The assistant signs in as that account and creates its own scoped key in a session (settings, or the device flow), with fewer than all the scopes.
+2. The assistant signs in as that account and creates its own scoped key in a session (Settings), with fewer than all the scopes.
 3. Move what the old service row owns (documents, collaborator roles) to the new principal.
 4. The assistant switches to the new key. It must send `visibility: org` on upload wherever it means to publish to the organization, because documents created through a key are private by default.
 5. Verify that an upload with the new key is visible to the organization.

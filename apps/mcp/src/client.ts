@@ -16,7 +16,7 @@ import type {
  * Machine-checkable error codes returned by every PrimerApiError.
  * See spec D17 — the skill and tool layer branch on `code`, never on
  * message text. `login_denied` / `login_expired` are emitted by the
- * device-login helpers (B4), not by this HTTP client.
+ * login helpers, not by this HTTP client.
  */
 export type PrimerErrorCode =
   | 'not_authenticated'
