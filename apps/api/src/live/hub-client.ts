@@ -163,12 +163,12 @@ export async function restoreToVersion(documentId: string, restore: RestoreReque
 /**
  * Erases the live document for good (y/hub hard delete): rows, blobs and
  * history, on main and on the suggestion branch (y/hub deletes per branch).
- * For the expired-document purge. A no-op without y/hub, where nothing was
- * ever stored.
+ * For the expired-document purge, which calls it only for live documents:
+ * without y/hub configured it throws, so the purge keeps the row and retries
+ * rather than losing the only pointer to the room.
  */
 export async function deleteDoc(documentId: string): Promise<void> {
-  const hub = hubConfig();
-  if (!hub) return;
+  const hub = requireHub();
   await call(hub, 'DELETE', `/api/ydoc/v1/${hubRoom(documentId)}?hard=true`);
   await call(hub, 'DELETE', `/api/ydoc/v1/${hubRoom(documentId)}?hard=true&branch=${SUGGESTION_BRANCH}`);
 }
@@ -180,16 +180,19 @@ export async function deleteDoc(documentId: string): Promise<void> {
  * throws: the change it follows is already committed, and a socket left open
  * is closed on its next connect.
  */
-export async function recheckAccess(documentId: string): Promise<void> {
+export async function recheckAccess(documentId: string): Promise<boolean> {
   const hub = hubConfig();
-  if (!hub) return;
+  if (!hub) return true;
+  let ok = true;
   for (const branch of [undefined, SUGGESTION_BRANCH]) {
     try {
       await call(hub, 'POST', `/api/recheckAuth/v1/${hubRoom(documentId)}${branchQuery(branch)}`, { timeoutMs: RECHECK_TIMEOUT_MS });
     } catch (err) {
       logger.warn({ documentId, branch, error: String(err) }, 'live: access recheck failed');
+      ok = false;
     }
   }
+  return ok;
 }
 
 /**

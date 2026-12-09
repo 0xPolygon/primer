@@ -103,22 +103,27 @@ export class CommentHighlights {
     if (!view) return;
     const ids: string[] = [];
     const rposs: Y.RelativePosition[] = [];
+    const unreadable = new Set<string>();
     for (const [id, thread] of this.store.getThreads()) {
       if (thread.resolved) continue;
       let cached = this.cache.get(id);
       const anchor = this.store.anchorOf(id);
       if (!cached && anchor) {
-        cached = { anchor: Y.createRelativePositionFromJSON(anchor.anchor), head: Y.createRelativePositionFromJSON(anchor.head) };
-        this.cache.set(id, cached);
+        try {
+          cached = { anchor: Y.createRelativePositionFromJSON(anchor.anchor), head: Y.createRelativePositionFromJSON(anchor.head) };
+          this.cache.set(id, cached);
+        } catch {
+          unreadable.add(id);
+        }
       }
       if (cached) {
         ids.push(id);
         rposs.push(cached.anchor, cached.head);
       }
     }
-    const resolved = relativePositionsToResolvedPositions(view, rposs);
+    const resolved = resolveEach(view, rposs);
     const ranges = new Map<string, Range>();
-    const orphaned = new Set<string>();
+    const orphaned = new Set<string>(unreadable);
     ids.forEach((id, i) => {
       const a = resolved[2 * i];
       const h = resolved[2 * i + 1];
@@ -134,5 +139,27 @@ export class CommentHighlights {
     this.ranges = ranges;
     this.orphaned = orphaned;
     this.redraw();
+  }
+}
+
+/**
+ * Resolves every position in one batch, as the binding prefers. A stored
+ * anchor is client-written data, so if the batch throws on a malformed one,
+ * each pair is resolved on its own and a pair that throws is orphaned: one
+ * bad thread never breaks the editor for everyone.
+ */
+function resolveEach(view: Parameters<typeof relativePositionsToResolvedPositions>[0], rposs: Y.RelativePosition[]) {
+  try {
+    return relativePositionsToResolvedPositions(view, rposs);
+  } catch {
+    const out: ReturnType<typeof relativePositionsToResolvedPositions> = [];
+    for (let i = 0; i < rposs.length; i += 2) {
+      try {
+        out.push(...relativePositionsToResolvedPositions(view, [rposs[i]!, rposs[i + 1]!]));
+      } catch {
+        out.push(null as never, null as never);
+      }
+    }
+    return out;
   }
 }
