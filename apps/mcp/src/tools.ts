@@ -535,7 +535,22 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
       const auth = await requireClient(deps);
       if (!auth.ok) return auth.result;
       try {
-        const userId = userIdArg || (await auth.client.lookupUser(email)).id;
+        let userId = userIdArg;
+        if (!userId) {
+          try {
+            userId = (await auth.client.lookupUser(email)).id;
+          } catch (e) {
+            // As hosted MCP answers an unknown email.
+            if (e instanceof PrimerApiError && e.status === 404) {
+              return err(
+                'user_not_found',
+                'target user does not exist',
+                'Check the email or user id. Primer does not create users; the person must have signed in to Primer once.',
+              );
+            }
+            throw e;
+          }
+        }
         return ok(await auth.client.addCollaborator(documentId, userId, args.role));
       } catch (e) {
         return errFromException(e);

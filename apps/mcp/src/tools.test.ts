@@ -890,7 +890,12 @@ describe('collaborator tools', () => {
     const { deps, client } = buildDeps();
     const h = buildToolHandlers(deps);
     client!.lookupUser.mockRejectedValue(new PrimerApiError('not_found', 'not_found', 404));
-    expect(parseErrorPayload(await h.primer_add_collaborator({ documentId: 'd', email: 'x@y.z', role: 'editor' })).code).toBe('not_found');
+    // An unknown email is `user_not_found`, as hosted MCP answers it.
+    expect(parseErrorPayload(await h.primer_add_collaborator({ documentId: 'd', email: 'x@y.z', role: 'editor' })).code).toBe('user_not_found');
+    client!.addCollaborator.mockRejectedValueOnce(
+      new PrimerApiError('bad_request', 'that user is already a collaborator', 409, { code: 'collaborator_exists' }),
+    );
+    expect(parseErrorPayload(await h.primer_add_collaborator({ documentId: 'd', userId: 'u', role: 'editor' })).code).toBe('collaborator_exists');
     client!.addCollaborator.mockRejectedValue(new PrimerApiError('forbidden', 'forbidden', 403));
     expect(parseErrorPayload(await h.primer_add_collaborator({ documentId: 'd', userId: 'u', role: 'editor' })).code).toBe('forbidden');
   });

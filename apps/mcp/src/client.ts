@@ -98,6 +98,9 @@ interface ApiErrorBody {
   refusal?: { code?: string; fix?: string };
 }
 
+/** The collaborator refusal codes hosted MCP returns, which REST sends as `error`. */
+const COLLABORATOR_REFUSALS = new Set(['collaborator_exists', 'owner_not_collaborator', 'invalid_role_for_visibility', 'user_not_found']);
+
 function statusToCode(status: number): PrimerErrorCode {
   if (status === 401) return 'not_authenticated';
   if (status === 403) return 'forbidden';
@@ -365,9 +368,12 @@ export class PrimerClient {
       const body = await parseErrorBody(res);
       const code = statusToCode(res.status);
       const base = body?.message ?? body?.error ?? res.statusText ?? `HTTP ${res.status}`;
+      // Collaborator routes name their refusal in `error` alone.
       const refusal = body?.refusal?.code
         ? { code: body.refusal.code, fix: body.refusal.fix }
-        : undefined;
+        : body?.error && COLLABORATOR_REFUSALS.has(body.error)
+          ? { code: body.error }
+          : undefined;
       const message = body?.refusal?.fix && !refusal ? `${base} ${body.refusal.fix}` : base;
       throw new PrimerApiError(code, message, res.status, refusal);
     }
