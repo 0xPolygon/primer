@@ -1,4 +1,5 @@
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
+import { err } from './token.ts';
 
 export interface DeviceRoutesOptions {
   issuer: string;
@@ -19,4 +20,9 @@ export function registerOAuthDeviceRoutes(app: Hono, _opts: DeviceRoutesOptions)
   app.post('/oauth/device_authorization', notImplemented);
   app.get('/oauth/device', notImplemented);
   app.post('/oauth/device/consent', notImplemented);
+}
+
+/** The device-code branch of /oauth/token. */
+export async function handleDeviceCodeToken(c: Context, _body: URLSearchParams): Promise<Response> {
+  return err(c, 'unsupported_grant_type', 'device_code');
 }

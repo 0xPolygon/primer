@@ -1,124 +1,182 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, it, expect } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { createApp } from '../../app.ts';
-import { FilesystemStorage } from '../../storage/filesystem.ts';
-import { NoopNotifier } from '../../notifications/notifier.ts';
 import { db } from '../../db/client.ts';
-import {
-  oauthAccessTokens,
-  oauthAuthorizationCodes,
-  oauthClients,
-  oauthGrants,
-  oauthRefreshTokens,
-  sessions,
-  users,
-} from '../../db/schema.ts';
+import { ISSUER, REDIRECT_URI, consent, register, seedSession, token, withApp, type App } from './testlib.ts';
 
-const AUTH_BASE_URL = 'http://localhost:5173';
-const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
-
-async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
-  const root = await mkdtemp(join(tmpdir(), 'primer-oauth-e2e-'));
-  try {
-    const app = createApp({
-      storage: new FilesystemStorage(root),
-      notifier: new NoopNotifier(),
-      authBaseUrl: AUTH_BASE_URL,
-    });
-    return await fn(app);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+async function authCodeFlow(
+  app: App,
+  input: { sid: string; clientId: string; scope: string; resource?: string; ticked: string[] },
+) {
+  const verifier = randomBytes(32).toString('base64url');
+  const params = new URLSearchParams({
+    client_id: input.clientId,
+    redirect_uri: REDIRECT_URI,
+    response_type: 'code',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256',
+    state: 's',
+    scope: input.scope,
+    ...(input.resource ? { resource: input.resource } : {}),
+  });
+  const page = await app.request(`/oauth/authorize?${params}`, { headers: { cookie: `primer_sid=${input.sid}` } });
+  const res =
+    page.status === 302
+      ? page
+      : await consent(app, page, input.sid, '/oauth/consent', [
+          ['decision', 'allow'],
+          ['label', 'Claude'],
+          ...input.ticked.map((b): [string, string] => ['scope', b]),
+        ]);
+  expect(res.status).toBe(302);
+  const code = new URL(res.headers.get('location')!).searchParams.get('code')!;
+  return token(app, {
+    grant_type: 'authorization_code',
+    code,
+    code_verifier: verifier,
+    redirect_uri: REDIRECT_URI,
+    client_id: input.clientId,
+    ...(input.resource ? { resource: input.resource } : {}),
+  });
 }
 
-beforeEach(async () => {
-  for (const table of [
-    oauthAccessTokens,
-    oauthRefreshTokens,
-    oauthAuthorizationCodes,
-    oauthGrants,
-    oauthClients,
-    sessions,
-  ]) {
-    await db.delete(table);
-  }
-  await db.execute(sql`DELETE FROM users WHERE id LIKE 'u-%' OR id LIKE 'mcp-%'`);
-});
+const claudeClient = (app: App) =>
+  register(app, { client_name: 'Claude', redirect_uris: [REDIRECT_URI], grant_types: ['authorization_code', 'refresh_token'] });
 
-describe('OAuth end-to-end (register → authorize → token)', () => {
-  it('completes the full flow and issues an access token', async () => {
-    // Seed a session so /oauth/authorize doesn't redirect to Okta.
-    const userId = `u-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({ id: userId, email: `${userId}@x.test`, displayName: userId });
-    const sid = `s-${randomBytes(16).toString('hex')}`;
-    await db.insert(sessions).values({
-      id: sid,
-      userId,
-      expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
-    });
+async function mcp(app: App, bearer: string, method: string, params?: unknown) {
+  const res = await app.request('/mcp', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      authorization: `Bearer ${bearer}`,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  expect(res.status).toBe(200);
+  const text = await res.text();
+  const json = text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data:'))!.slice(5);
+  return JSON.parse(json) as { result: { tools?: { name: string }[]; content?: { text: string }[]; isError?: boolean } };
+}
 
+describe('OAuth end to end', () => {
+  it('claude.ai connector: register, consent, exchange, MCP, scope limits', async () => {
+    const { sid } = await seedSession();
     await withApp(async (app) => {
-      // 1. Register.
-      const regRes = await app.request('/oauth/register', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          client_name: 'e2e',
-          redirect_uris: [REDIRECT_URI],
-          grant_types: ['authorization_code', 'refresh_token'],
-        }),
+      const clientId = await claudeClient(app);
+      const res = await authCodeFlow(app, {
+        sid,
+        clientId,
+        scope: 'primer',
+        resource: `${ISSUER}/mcp`,
+        ticked: ['read', 'write', 'share'],
       });
-      expect(regRes.status).toBe(201);
-      const { client_id } = await regRes.json();
+      expect(res.status).toBe(200);
+      const tokens = (await res.json()) as { access_token: string; refresh_token: string; scope: string };
+      expect(tokens.scope).toBe('read write share');
 
-      // 2. Authorize (with existing consent to keep test simple: allow via consent form).
-      const verifier = randomBytes(32).toString('base64url');
-      const challenge = createHash('sha256').update(verifier, 'utf8').digest('base64url');
+      const listed = await mcp(app, tokens.access_token, 'tools/list');
+      expect(listed.result.tools!.map((t) => t.name)).toContain('primer_create_document');
 
-      const authRes = await app.request('/oauth/consent', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/x-www-form-urlencoded',
-          cookie: `primer_sid=${sid}`,
-          'x-primer-csrf': '1',
-        },
-        body: new URLSearchParams({
-          client_id,
-          redirect_uri: REDIRECT_URI,
-          response_type: 'code',
-          code_challenge: challenge,
-          code_challenge_method: 'S256',
-          state: 'e2e',
-          scope: 'primer',
-          decision: 'allow',
-        }).toString(),
+      const created = await mcp(app, tokens.access_token, 'tools/call', {
+        name: 'primer_create_document',
+        arguments: { title: 'From Claude', content: '<p>hi</p>', format: 'html' },
       });
-      expect(authRes.status).toBe(302);
-      const loc = new URL(authRes.headers.get('location') ?? '', 'http://x');
-      const code = loc.searchParams.get('code');
-      expect(code).toBeTruthy();
+      expect(created.result.isError, created.result.content?.[0]?.text).toBeFalsy();
+      const { documentId } = JSON.parse(created.result.content![0].text) as { documentId: string };
 
-      // 3. Exchange code for tokens.
-      const tokenRes = await app.request('/oauth/token', {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          grant_type: 'authorization_code',
-          code: code!,
-          code_verifier: verifier,
-          redirect_uri: REDIRECT_URI,
-          client_id,
-        }).toString(),
+      // An /mcp token works on REST too: one Primer audience.
+      const me = await app.request('/api/me', { headers: { authorization: `Bearer ${tokens.access_token}` } });
+      expect(me.status).toBe(200);
+
+      // The default bundles do not include delete.
+      const del = await app.request(`/api/documents/${documentId}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${tokens.access_token}` },
       });
-      expect(tokenRes.status).toBe(200);
-      const tokens = await tokenRes.json();
-      expect(tokens.token_type).toBe('bearer');
-      expect(typeof tokens.access_token).toBe('string');
-      expect(typeof tokens.refresh_token).toBe('string');
+      expect(del.status).toBe(403);
+      expect(((await del.json()) as { error: string }).error).toBe('insufficient_scope');
+    });
+  });
+
+  it('refresh never widens, and a wider approval replaces the grant', async () => {
+    const { sid } = await seedSession();
+    await withApp(async (app) => {
+      const clientId = await claudeClient(app);
+      const first = (await (await authCodeFlow(app, { sid, clientId, scope: 'read', ticked: ['read'] })).json()) as {
+        refresh_token: string;
+      };
+      const refreshed = await token(app, { grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: clientId });
+      expect(refreshed.status).toBe(200);
+      const next = (await refreshed.json()) as { scope: string; refresh_token: string };
+      expect(next.scope).toBe('read');
+
+      const [before] = (await db.execute(sql`SELECT id FROM oauth_consents`)) as unknown as { id: string }[];
+      const wider = await authCodeFlow(app, { sid, clientId, scope: 'read write', ticked: ['read', 'write'] });
+      expect(((await wider.json()) as { scope: string }).scope).toBe('read write');
+      const [after] = (await db.execute(sql`SELECT id FROM oauth_consents`)) as unknown as { id: string }[];
+      expect(after.id).not.toBe(before.id);
+
+      const stale = await token(app, { grant_type: 'refresh_token', refresh_token: next.refresh_token, client_id: clientId });
+      expect(stale.status).toBe(400);
+      expect(((await stale.json()) as { error: string }).error).toBe('invalid_grant');
+    });
+  });
+
+  it('refresh reuse revokes the grant', async () => {
+    const { sid } = await seedSession();
+    await withApp(async (app) => {
+      const clientId = await claudeClient(app);
+      const first = (await (await authCodeFlow(app, { sid, clientId, scope: 'primer', ticked: ['read'] })).json()) as {
+        refresh_token: string;
+      };
+      const rotated = await token(app, { grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: clientId });
+      const live = ((await rotated.json()) as { access_token: string }).access_token;
+      const me = () => app.request('/api/me', { headers: { authorization: `Bearer ${live}` } });
+      expect((await me()).status).toBe(200);
+
+      const replay = await token(app, { grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: clientId });
+      expect(replay.status).toBe(400);
+      expect((await me()).status).toBe(401);
+    });
+  });
+
+  it('resource outside Primer is refused', async () => {
+    const { sid } = await seedSession();
+    await withApp(async (app) => {
+      const clientId = await claudeClient(app);
+      const params = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: 'a'.repeat(43),
+        code_challenge_method: 'S256',
+        state: 's',
+        scope: 'primer',
+        resource: 'https://evil.test',
+      });
+      const res = await app.request(`/oauth/authorize?${params}`, { headers: { cookie: `primer_sid=${sid}` } });
+      expect(res.status).toBe(302);
+      expect(new URL(res.headers.get('location')!).searchParams.get('error')).toBe('invalid_target');
+    });
+  });
+
+  it('audience fixed on refresh', async () => {
+    const { sid } = await seedSession();
+    await withApp(async (app) => {
+      const clientId = await claudeClient(app);
+      const res = await authCodeFlow(app, { sid, clientId, scope: 'read', resource: `${ISSUER}/mcp`, ticked: ['read'] });
+      const { refresh_token } = (await res.json()) as { refresh_token: string };
+      const moved = await token(app, { grant_type: 'refresh_token', refresh_token, client_id: clientId, resource: ISSUER });
+      expect(moved.status).toBe(400);
+      expect(((await moved.json()) as { error: string }).error).toBe('invalid_target');
+      const same = await token(app, {
+        grant_type: 'refresh_token',
+        refresh_token,
+        client_id: clientId,
+        resource: `${ISSUER}/mcp`,
+      });
+      expect(same.status).toBe(200);
     });
   });
 });
