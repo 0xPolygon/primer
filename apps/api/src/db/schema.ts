@@ -25,7 +25,10 @@ export const users = pgTable('users', {
   slackUserId: text('slack_user_id'),                                // nullable; populated in Phase 2
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   disabledAt: timestamp('disabled_at', { withTimezone: true }),     // set by the identity provider (SCIM); blocks sign-in and every credential
-});
+  oidcSubject: text('oidc_subject'),                                 // the `sub` that adopted a provisional SCIM row at first sign-in
+}, (t) => ({
+  byOidcSubject: uniqueIndex('users_oidc_subject_unique').on(t.oidcSubject),
+}));
 
 export const documents = pgTable('documents', {
   id: uuid('id').primaryKey(),

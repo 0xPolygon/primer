@@ -1,5 +1,5 @@
 {
-  "id": "24342379-32e0-45e9-a006-56719a4499e6",
+  "id": "bd72dc68-2410-4ca2-b16f-bd595329de4b",
   "prevId": "c49f9d03-5324-466e-b3ee-73c149f15e37",
   "version": "7",
   "dialect": "postgresql",
@@ -2362,9 +2362,31 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "oidc_subject": {
+          "name": "oidc_subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "users_oidc_subject_unique": {
+          "name": "users_oidc_subject_unique",
+          "columns": [
+            {
+              "expression": "oidc_subject",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

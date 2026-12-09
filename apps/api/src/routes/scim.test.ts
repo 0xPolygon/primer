@@ -265,5 +265,63 @@ describe('SCIM: deactivation ends access', () => {
     await patch(app, linked.id, reactivateBody);
     expect((await signIn(app)).status).toBe(302);
   });
+
+  it('a credential issued while disabled does not come back on reactivation', async () => {
+    const app = await makeApp();
+    await signIn(app);
+    await patch(app, ALICE.sub, deactivateBody);
+    // As if an in-flight request created it just after the deactivation.
+    const late = await seedKey(ALICE.sub, 'late', ['documents:read']);
+    expect((await me(app, bearer(late.token))).status).toBe(401);
+    await patch(app, ALICE.sub, reactivateBody);
+    expect((await me(app, bearer(late.token))).status).toBe(401);
+  });
+
+  it('an update that leaves the person active changes nothing', async () => {
+    const app = await makeApp();
+    const { cookie } = await signIn(app);
+    const put = await app.request(`/scim/v2/Users/${ALICE.sub}`, {
+      method: 'PUT',
+      headers: SCIM,
+      body: JSON.stringify({ userName: 'alice@example.test', active: true }),
+    });
+    expect(put.status).toBe(200);
+    await patch(app, ALICE.sub, reactivateBody);
+    expect((await me(app, { cookie: cookie! })).status).toBe(200);
+  });
+
+  it('reads active case-insensitively and from a schema-qualified path', async () => {
+    const app = await makeApp();
+    await signIn(app);
+    const caps = await patch(app, ALICE.sub, { Operations: [{ op: 'replace', value: { Active: false } }] });
+    expect((await scimJson(caps)).active).toBe(false);
+    await patch(app, ALICE.sub, reactivateBody);
+    const qualified = await patch(app, ALICE.sub, {
+      Operations: [{ op: 'replace', path: 'urn:ietf:params:scim:schemas:core:2.0:User:active', value: false }],
+    });
+    expect((await scimJson(qualified)).active).toBe(false);
+  });
+
+  it('requires userName to be an email on create', async () => {
+    const app = await makeApp();
+    const res = await app.request('/scim/v2/Users', { method: 'POST', headers: SCIM, body: JSON.stringify({ userName: 'alice' }) });
+    expect(res.status).toBe(400);
+  });
+
+  it('an adopted provisional row stays bound to its subject when the email changes', async () => {
+    const created = await scimJson(
+      await (await makeApp()).request('/scim/v2/Users', { method: 'POST', headers: SCIM, body: JSON.stringify({ userName: ALICE.email }) }),
+    );
+    await signIn(await makeApp());
+    const renamed = await makeApp({ claims: { ...ALICE, email: 'alice.new@example.test' } });
+    const { cookie } = await signIn(renamed);
+    expect(((await (await me(renamed, { cookie: cookie! })).json()) as { id: string }).id).toBe(created.id);
+
+    // A different subject later given the old address does not inherit it.
+    const other = await makeApp({ claims: { sub: '00u-other', email: ALICE.email, name: 'Other' } });
+    await db.update(users).set({ email: ALICE.email }).where(eq(users.id, created.id));
+    const theirs = await signIn(other);
+    expect(((await (await me(other, { cookie: theirs.cookie! })).json()) as { id: string }).id).toBe('00u-other');
+  });
 });
 

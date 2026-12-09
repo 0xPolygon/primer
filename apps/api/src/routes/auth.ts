@@ -106,26 +106,33 @@ export function registerAuthRoutes(
       return c.json({ error: 'oidc_failure', message: (err as Error).message }, 400);
     }
 
-    // The principal: theirs by `sub`, else the one the identity provider
-    // provisioned for this email before their first sign-in (routes/scim.ts).
-    // Refused when the identity provider turned off this account or anyone
-    // with its email (auth/deprovision.ts disables them together).
+    // The principal: theirs by `sub` (or the provisional SCIM row it adopted),
+    // else a provisional row the identity provider created for this email
+    // before their first sign-in (routes/scim.ts), which this sign-in adopts.
+    // Refused when the identity provider turned off any of these, or anyone
+    // with this email (auth/deprovision.ts disables them together).
     const [known] = (await db.execute(sql`
-      SELECT id, bool_or(disabled_at IS NOT NULL) OVER () AS disabled FROM users
-      WHERE id = ${claims.sub} OR lower(email) = lower(${claims.email})
-      ORDER BY (id = ${claims.sub}) DESC, (id LIKE ${SCIM_ID_PREFIX + '%'}) DESC
+      SELECT id, oidc_subject, bool_or(disabled_at IS NOT NULL) OVER () AS disabled FROM users
+      WHERE id = ${claims.sub} OR oidc_subject = ${claims.sub} OR lower(email) = lower(${claims.email})
+      ORDER BY (id = ${claims.sub} OR oidc_subject = ${claims.sub}) DESC,
+               (id LIKE ${SCIM_ID_PREFIX + '%'} AND oidc_subject IS NULL) DESC, created_at
       LIMIT 1
-    `)) as unknown as { id: string; disabled: boolean }[];
+    `)) as unknown as { id: string; oidc_subject: string | null; disabled: boolean }[];
     if (known?.disabled) {
       return c.html(DISABLED_PAGE, 403);
     }
-    const adopt = known && (known.id === claims.sub || known.id.startsWith(SCIM_ID_PREFIX));
+    const adopt =
+      known !== undefined &&
+      (known.id === claims.sub ||
+        known.oidc_subject === claims.sub ||
+        (known.id.startsWith(SCIM_ID_PREFIX) && known.oidc_subject === null));
     const userId = adopt ? known.id : claims.sub;
     await db.execute(sql`
       INSERT INTO users (id, email, display_name)
       VALUES (${userId}, ${claims.email}, ${claims.name})
       ON CONFLICT (id)
-      DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name
+      DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name,
+                    oidc_subject = CASE WHEN users.id = ${claims.sub} THEN users.oidc_subject ELSE ${claims.sub} END
     `);
 
     const userAgent = c.req.header('user-agent') ?? null;

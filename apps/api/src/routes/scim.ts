@@ -68,7 +68,15 @@ function asActive(v: unknown): boolean | undefined {
   return undefined;
 }
 
-/** The `active` a PATCH sets, if any (`path: "active"` or a value object). */
+/** An object's `active`; SCIM attribute names are case-insensitive. */
+function activeOf(obj: unknown): boolean | undefined {
+  if (!obj || typeof obj !== 'object') return undefined;
+  const key = Object.keys(obj).find((k) => k.toLowerCase() === 'active');
+  return key === undefined ? undefined : asActive((obj as Record<string, unknown>)[key]);
+}
+
+/** The `active` a PATCH sets, if any (`path: "active"`, schema-qualified or
+ *  not, or a value object). */
 function patchedActive(body: unknown): boolean | undefined {
   const ops = (body as { Operations?: unknown })?.Operations;
   if (!Array.isArray(ops)) return undefined;
@@ -76,9 +84,9 @@ function patchedActive(body: unknown): boolean | undefined {
   for (const op of ops as { op?: unknown; path?: unknown; value?: unknown }[]) {
     if (typeof op?.op !== 'string' || !/^(replace|add)$/i.test(op.op)) continue;
     if (typeof op.path === 'string') {
-      if (op.path.toLowerCase() === 'active') active = asActive(op.value) ?? active;
-    } else if (op.value && typeof op.value === 'object') {
-      active = asActive((op.value as { active?: unknown }).active) ?? active;
+      if (op.path.toLowerCase().replace(`${USER_SCHEMA.toLowerCase()}:`, '') === 'active') active = asActive(op.value) ?? active;
+    } else {
+      active = activeOf(op.value) ?? active;
     }
   }
   return active;
@@ -166,14 +174,15 @@ export function registerScimRoutes(app: Hono<{ Variables: AppVariables }>, opts:
   // with a provisional id that their first sign-in adopts.
   app.post('/scim/v2/Users', async (c) => {
     const body = await readJson(c);
-    const userName = typeof body?.userName === 'string' ? body.userName.trim() : '';
-    if (!body || userName === '') return scimError(c, 400, 'userName is required', 'invalidValue');
-    const emails = Array.isArray(body.emails) ? (body.emails as { value?: unknown; primary?: unknown }[]) : [];
-    const primary = emails.find((e) => e?.primary === true && typeof e.value === 'string') ?? emails.find((e) => typeof e?.value === 'string');
-    const email = typeof primary?.value === 'string' && primary.value.includes('@') ? primary.value.trim() : userName;
-    const active = asActive(body.active);
+    // userName is the person's email, the one they sign in with: lookups
+    // (filter userName eq) and sign-in both match on it.
+    const email = typeof body?.userName === 'string' ? body.userName.trim() : '';
+    if (!body || !/^[^\s@]+@[^\s@]+$/.test(email)) {
+      return scimError(c, 400, "userName must be the person's email", 'invalidValue');
+    }
+    const active = activeOf(body);
 
-    const existing = (await byEmail(userName)) ?? (email !== userName ? await byEmail(email) : undefined);
+    const existing = await byEmail(email);
     if (existing) return respondAfter(c, existing, active, 201);
 
     const name = body.name as { formatted?: unknown; givenName?: unknown; familyName?: unknown } | undefined;
@@ -192,7 +201,7 @@ export function registerScimRoutes(app: Hono<{ Variables: AppVariables }>, opts:
     if (!row) return scimError(c, 404, 'User not found');
     const body = await readJson(c);
     if (!body) return scimError(c, 400, 'A JSON object is required', 'invalidSyntax');
-    return respondAfter(c, row, asActive(body.active), 200);
+    return respondAfter(c, row, activeOf(body), 200);
   });
 
   app.patch('/scim/v2/Users/:id', async (c) => {
