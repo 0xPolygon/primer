@@ -493,7 +493,7 @@ export async function resolveFreshToken(opts: {
   return fresh?.token;
 }
 
-/** RFC 7009: revoking the refresh token ends the whole grant family. */
+/** RFC 7009: revokes one token; a refresh token takes its rotation family. */
 export async function revokeOAuthToken(opts: {
   baseUrl: string;
   token: string;

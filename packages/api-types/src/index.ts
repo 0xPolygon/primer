@@ -404,6 +404,8 @@ export interface AuthorizationSummary {
   expiresAt: string | null;
   /** OAuth grants: the registered client's (unverified) name. */
   clientName?: string;
+  /** API keys: the key's visible prefix (shown as `primer_pat_<prefix>…`). */
+  tokenPrefix?: string;
 }
 
 export interface AuthorizationsListResponse {

@@ -88,6 +88,10 @@ describe('authorizations', () => {
         ['oauth_grant', 'Claude'],
       ]);
       expect(first.find((a) => a.kind === 'oauth_grant')!.clientName).toBe('Claude');
+      const [{ token_prefix }] = (await db.execute(
+        sql`SELECT token_prefix FROM api_tokens WHERE id = ${s.keyId}`,
+      )) as unknown as { token_prefix: string }[];
+      expect(first.find((a) => a.kind === 'api_key')!.tokenPrefix).toBe(token_prefix);
 
       const renamed = await app.request(`/api/authorizations/oauth_grant/${s.grantId}`, {
         method: 'PATCH',

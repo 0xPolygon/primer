@@ -714,4 +714,24 @@ describe('an authorization edits only its own comments', () => {
       expect((await edit(sessionComment, bearer(legacy))).status).toBe(403);
     });
   });
+
+  it('a token minted before grants existed edits the comment it just wrote', async () => {
+    await withCredentialApp(async (app) => {
+      const { threadId } = await seedDocVersionThread();
+      const legacy = await seedLegacyOAuthToken('mock-user-1', { consented: true });
+      const posted = await app.request(`/api/threads/${threadId}/comments`, {
+        method: 'POST',
+        headers: bearer(legacy),
+        body: JSON.stringify({ body: 'from an old login' }),
+      });
+      expect(posted.status).toBe(201);
+      const id = ((await posted.json()) as { comment: CommentDTO }).comment.id;
+      const edited = await app.request(`/api/comments/${id}`, {
+        method: 'PATCH',
+        headers: bearer(legacy),
+        body: JSON.stringify({ body: 'edited' }),
+      });
+      expect(edited.status).toBe(200);
+    });
+  });
 });

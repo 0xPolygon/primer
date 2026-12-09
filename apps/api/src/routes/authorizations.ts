@@ -26,6 +26,7 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
           createdAt: k.createdAt,
           lastUsedAt: k.lastUsedAt,
           expiresAt: k.expiresAt,
+          tokenPrefix: k.tokenPrefix,
         })),
       ...grants.map((g): AuthorizationSummary => ({
         kind: 'oauth_grant',
