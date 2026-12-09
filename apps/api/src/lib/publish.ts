@@ -379,11 +379,14 @@ async function publishDocumentUnlocked(
     // written into its (empty) y/hub room as its creator before Primer
     // records the document; the upload itself is kept as version 1.
     // A live page's text goes in the same way, per element. A hub that
-    // can't be written fails the publish.
+    // can't be written fails the publish. The blobs go first, so a failed
+    // storage write leaves the live text untouched.
     // Under the advisory lock, a lost session means the lock is gone: no more external writes.
     const stillLocked = async () => {
       if (session) await session.tx.execute(sql`SELECT 1`);
     };
+    await storage.put(storageKey, htmlBytes);
+    await storage.put(originalKey, content);
     await stillLocked();
     if (pagePrevious !== null) {
       const pageText = await writePageBase(documentId, rendered.html, pagePrevious, attributionFor(actor));
@@ -391,8 +394,6 @@ async function publishDocumentUnlocked(
     }
     else if (mode === 'live') seeded = await seedLiveDoc(documentId, actor, markdownBody(text));
     await stillLocked();
-    await storage.put(storageKey, htmlBytes);
-    await storage.put(originalKey, content);
   } catch (e) {
     await cleanup();
     throw e;

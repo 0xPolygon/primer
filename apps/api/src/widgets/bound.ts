@@ -19,28 +19,36 @@ export async function refreshBoundWidgets(documentId: string, collections: strin
     .select()
     .from(widgets)
     .where(and(eq(widgets.documentId, documentId), inArray(widgets.collection, collections), isNotNull(widgets.publishedSource)));
-  for (const widget of bound) {
-    const rows = await collectionRows(documentId, widget.collection!);
-    if ('errors' in rows) {
-      logger.warn({ widgetId: widget.id, errors: rows.errors }, 'widget: bound collection is too large to draw');
-      continue;
+  for (const first of bound) {
+    // A lost compare-and-set means another refresh or a publish landed first:
+    // draw again from the current records so the newest write is not dropped.
+    let widget: typeof first | undefined = first;
+    for (let attempt = 0; widget?.publishedSource && attempt < 3; attempt++) {
+      const rows = await collectionRows(documentId, widget.collection!);
+      if ('errors' in rows) {
+        logger.warn({ widgetId: widget.id, errors: rows.errors }, 'widget: bound collection is too large to draw');
+        break;
+      }
+      const rendered = await renderBoth(widget.publishedSource, rows, widgetIdPrefix(widget.id));
+      if ('errors' in rendered) {
+        logger.warn({ widgetId: widget.id, errors: rendered.errors }, 'widget: records no longer render; the last publish stays');
+        break;
+      }
+      if (rendered.hash === widget.publishedHash) break;
+      const updated = await db
+        .update(widgets)
+        .set({ publishedSvgLight: rendered.light.svg, publishedSvgDark: rendered.dark.svg, publishedHash: rendered.hash, rows, updatedAt: new Date() })
+        .where(and(eq(widgets.id, widget.id), sql`${widgets.publishedHash} IS NOT DISTINCT FROM ${widget.publishedHash}`))
+        .returning({ id: widgets.id });
+      if (updated.length > 0) {
+        await setWidgetBlockProps(documentId, by, widget.blockId, {
+          widgetId: widget.id,
+          hash: rendered.hash,
+          textIds: Object.keys(rendered.light.labels).join(' '),
+        });
+        break;
+      }
+      [widget] = await db.select().from(widgets).where(eq(widgets.id, widget.id));
     }
-    const rendered = await renderBoth(widget.publishedSource!, rows, widgetIdPrefix(widget.id));
-    if ('errors' in rendered) {
-      logger.warn({ widgetId: widget.id, errors: rendered.errors }, 'widget: records no longer render; the last publish stays');
-      continue;
-    }
-    if (rendered.hash === widget.publishedHash) continue;
-    const updated = await db
-      .update(widgets)
-      .set({ publishedSvgLight: rendered.light.svg, publishedSvgDark: rendered.dark.svg, publishedHash: rendered.hash, rows, updatedAt: new Date() })
-      .where(and(eq(widgets.id, widget.id), sql`${widgets.publishedHash} IS NOT DISTINCT FROM ${widget.publishedHash}`))
-      .returning({ id: widgets.id });
-    if (updated.length === 0) continue; // a publish landed meanwhile
-    await setWidgetBlockProps(documentId, by, widget.blockId, {
-      widgetId: widget.id,
-      hash: rendered.hash,
-      textIds: Object.keys(rendered.light.labels).join(' '),
-    });
   }
 }

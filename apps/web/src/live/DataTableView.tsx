@@ -95,6 +95,7 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
     const failure = await writeRecordOps(documentId, [op]);
     setError(failure);
     if (failure) load();
+    return failure;
   };
 
   if (!collection) {
@@ -165,13 +166,14 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
                       <CellInput
                         value={show(row.data[c.key])}
                         label={`${c.label}, row ${index + 1}`}
-                        onCommit={(text) =>
-                          void write({
+                        version={row.version}
+                        onCommit={(text, version) =>
+                          write({
                             verb: 'update',
                             collection,
                             recordId: row.recordId,
                             data: { [c.key]: cellValue(text, row.data[c.key], rows.map((r) => r.data[c.key])) },
-                            expectVersion: row.version,
+                            expectVersion: version,
                           })
                         }
                       />
@@ -204,16 +206,30 @@ export function DataTableView(props: { blockId: string; props: DataTableBlockPro
   );
 }
 
-/** A cell: edits stay local until Enter or blur, then are written once if they changed. */
-function CellInput(props: { value: string; label: string; onCommit: (text: string) => void }) {
-  const [text, setText] = useState(props.value);
-  useEffect(() => setText(props.value), [props.value]);
-  const commit = () => text !== props.value && props.onCommit(text);
+/**
+ * A cell: edits stay local until Enter or blur, then are written once if they
+ * changed. While someone types, a remote change to the cell neither replaces
+ * their draft nor its base version, so the write meets a version conflict
+ * instead of silently discarding either side.
+ */
+function CellInput(props: { value: string; label: string; version: number; onCommit: (text: string, version: number) => Promise<unknown> }) {
+  const [draft, setDraft] = useState<{ text: string; version: number; sent?: boolean } | null>(null);
+  // A sent draft shows until the cell's record changes (the write landing, or a refresh after a refusal).
+  useEffect(() => setDraft((d) => (d?.sent ? null : d)), [props.value, props.version]);
+  const text = draft?.text ?? props.value;
+  const commit = () => {
+    if (!draft || draft.sent) return;
+    if (draft.text === props.value) return setDraft(null);
+    const sent = { ...draft, sent: true };
+    setDraft(sent);
+    // A refused write shows the cell's current value again (the refusal is shown above the table).
+    void props.onCommit(draft.text, draft.version).then((failure) => failure && setDraft((d) => (d === sent ? null : d)));
+  };
   return (
     <input
       aria-label={props.label}
       value={text}
-      onChange={(e) => setText(e.target.value)}
+      onChange={(e) => setDraft({ text: e.target.value, version: draft && !draft.sent ? draft.version : props.version })}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur();

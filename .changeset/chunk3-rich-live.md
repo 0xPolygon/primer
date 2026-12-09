@@ -13,5 +13,5 @@ Rich live documents: suggestions, live HTML pages, a block library and tabs.
 - **Presence and access.** A live document's header shows who is in it now (people with it open, and authorizations reading or writing it, shown as the person first, then the authorization and agent, and marked as working) and, for anyone who can open it, who has access (`GET /api/documents/:id/people`, names and roles only). Open documents send a heartbeat (`POST /api/documents/:id/presence`); the library marks live documents and shows who is in them (`LibraryDocument.mode`, `present`).
 - **Reading width.** Live prose sits at ~760px; columns, data tables, charts, embeds, PDFs and Mermaid use the full width.
 - Record data, widget rows and label words reach agents under `untrusted`; data-table cells keep numbers as numbers.
-- Records and widgets record which authorization last wrote them (`updated_via`), and live edits made through them are attributed like any other: the person's own act is human, an authorization's is AI.
+- Record and widget writes are recorded like every other write (who, and through which authorization and agent), and live edits made through them carry the same attribution.
 - Migration `0021_rich_live` (documents.format, versions.live_export, records and widgets, live_connections.via).

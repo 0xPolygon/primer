@@ -124,6 +124,11 @@ function LivePageView({
   const post = useRef<((msg: OutboundProtocolMessage) => void) | null>(null);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const threads = useThreads(info.threadVersionId);
+  // A comment link (#thread-<id>, as notifications send) opens the panel on that thread once it loads.
+  const [linked, setLinked] = useState(() => /^#thread-(.+)$/.exec(window.location.hash)?.[1] ?? null);
+  useEffect(() => {
+    if (linked && threads.all.some((t) => t.id === linked)) setShowComments(true);
+  }, [linked, threads.all]);
   const [scale, setScale] = useState(1);
   const wrapper = useRef<HTMLDivElement | null>(null);
   // Fit to width on phones, as the immutable view does.
@@ -304,6 +309,8 @@ function LivePageView({
               doc={doc}
               threads={threads}
               viewer={viewer}
+              linked={linked}
+              onLinkedShown={() => setLinked(null)}
               onShow={(pid, range) => {
                 setOpen({ pid, select: range ?? undefined });
                 // On a phone the panel covers the page: get out of the way of the text.
@@ -569,14 +576,28 @@ function PageComments({
   doc,
   threads,
   viewer,
+  linked,
+  onLinkedShown,
   onShow,
 }: {
   doc: Y.Doc;
   threads: ReturnType<typeof useThreads>;
   viewer: StoreViewer;
+  linked: string | null;
+  onLinkedShown: () => void;
   onShow: (pid: string, range: [number, number] | null) => void;
 }) {
-  const [filter, setFilter] = useState<'open' | 'resolved'>('open');
+  const [filter, setFilter] = useState<'open' | 'resolved'>(() =>
+    threads.all.find((t) => t.id === linked)?.resolvedAt ? 'resolved' : 'open',
+  );
+  const panel = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!linked) return;
+    const el = panel.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(linked)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    onLinkedShown();
+  }, [linked, filter, threads.all, onLinkedShown]);
   const [, rerender] = useState(0);
   // A thread's range moves, or empties, as people type.
   useEffect(() => {
@@ -588,7 +609,7 @@ function PageComments({
   const shown = threads.all.filter((t) => (filter === 'open' ? t.resolvedAt === null : t.resolvedAt !== null));
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col" ref={panel}>
       <div className="flex items-center gap-1 border-b border-neutral-200 px-3 py-2 dark:border-neutral-800" role="tablist" aria-label="Comment filter">
         {(['open', 'resolved'] as const).map((f) => (
           <button
