@@ -21,7 +21,7 @@ import { documents, versions } from '../db/schema.ts';
 import type { Storage } from '../storage/types.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownBody, markdownToHtml, textToHtml } from '../upload/markdown.ts';
-import { MAX_BYTES, MAX_DESCRIPTION, MAX_TITLE } from '../upload/validate.ts';
+import { MAX_BYTES } from '../upload/validate.ts';
 import { notifyEventsCommitted, runWithEvents, transactionWithEvents, type EmitLifecycle, type Touched } from './events.ts';
 import { canEdit, canRead, loadEffectiveRole, type Visibility } from './permissions.ts';
 import { carryOpenThreads, loadCarryOrigins, type Tx } from './threadCarry.ts';
@@ -299,13 +299,11 @@ async function publishDocumentUnlocked(
     mode = parsed.mode;
     if (mode === 'live' && input.format === 'html') pagePrevious = [];
     title = (input.title ?? '').trim();
-    if (title.length === 0 || title.length > MAX_TITLE) {
-      return refuse(400, 'bad_request', `Title must be 1–${MAX_TITLE} characters.`, 'Pass a non-empty title.', 'missing_title');
+    if (title.length === 0) {
+      return refuse(400, 'bad_request', 'Title is required.', 'Pass a non-empty title.', 'missing_title');
     }
+    // The REST upload caps the title and description (upload/validate.ts); MCP never has.
     description = input.description?.trim() || null;
-    if (description !== null && description.length > MAX_DESCRIPTION) {
-      return refuse(400, 'bad_request', `Description must be ${MAX_DESCRIPTION} characters or fewer.`, 'Shorten the description.', 'validation_failed');
-    }
   } else {
     let doc = known;
     if (!doc) {

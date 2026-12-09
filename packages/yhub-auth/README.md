@@ -26,7 +26,7 @@ install --package-lock-only`).
 | --- | --- |
 | `REDIS` | Redis 7 URL. Persistence on, `maxmemory-policy noeviction`. |
 | `REDIS_PREFIX` | Key prefix (default `yhub`). |
-| `POSTGRES` | y/hub's database (its own database on Primer's Postgres is fine; created on start). |
+| `POSTGRES` | y/hub's database (its own database on Primer's Postgres is fine; created on start). Leave the password out of the URL and set `PGPASSWORD`, so any character is safe. |
 | `PRIMER_INTERNAL_URL` | Where y/hub reaches Primer's API, server to server. |
 | `PRIMER_INTERNAL_SECRET` | Shared with the Primer API. |
 | `HUB_ORG` | y/hub org for Primer's documents (default `primer`). Same value as the API. |

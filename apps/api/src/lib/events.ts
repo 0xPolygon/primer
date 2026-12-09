@@ -147,12 +147,6 @@ export async function validateVersionFilter(
 
 // ───────────────────────── Batch validation ─────────────────────────
 
-/** `primer` and everything beneath it belong to Primer's lifecycle events;
- *  no client (page, REST or MCP) may write there. */
-function isReservedNamespace(namespace: string): boolean {
-  return namespace === PRIMER_EVENT_NAMESPACE || namespace.startsWith(`${PRIMER_EVENT_NAMESPACE}/`);
-}
-
 export interface ValidatedEvent {
   namespace: string;
   type: string;
@@ -202,12 +196,6 @@ export function validateEventBatch(raw: unknown): BatchValidation {
       return {
         ok: false,
         message: `events[${i}].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")`,
-      };
-    }
-    if (isReservedNamespace(e.namespace)) {
-      return {
-        ok: false,
-        message: `events[${i}].namespace "${PRIMER_EVENT_NAMESPACE}" is reserved for Primer's own events`,
       };
     }
     if (
@@ -465,18 +453,27 @@ export interface EventFilters {
   namespace?: string;
   /** Exact type. */
   type?: string;
+  /** Include Primer's lifecycle rows (audience `readers`). Opt-in on the
+   *  per-document reads (`include=lifecycle`), so readers built for the
+   *  `author | collaborators | artifact` audiences never see them unasked. */
+  lifecycle?: boolean;
 }
 
 export type FilterValidation = { ok: true; filters: EventFilters } | { ok: false; message: string };
 
-/** Validates ?namespace= / ?type= query params (shared by list and stream —
- *  Pin 14 filter parity). Filters are bandwidth hygiene, never a correctness
- *  or security boundary — `audience` governs who may read. */
+/** Validates ?namespace= / ?type= / ?include= query params (shared by list
+ *  and stream — Pin 14 filter parity). Filters are bandwidth hygiene, never a
+ *  correctness or security boundary — `audience` governs who may read. */
 export function validateEventFilters(query: {
   namespace?: string;
   type?: string;
+  include?: string;
 }): FilterValidation {
   const filters: EventFilters = {};
+  if (query.include !== undefined) {
+    if (query.include !== 'lifecycle') return { ok: false, message: 'include must be "lifecycle"' };
+    filters.lifecycle = true;
+  }
   if (query.namespace !== undefined) {
     const base = query.namespace.endsWith('/*') ? query.namespace.slice(0, -2) : query.namespace;
     if (base.length === 0 || base.length > MAX_EVENT_NAMESPACE_LENGTH || !EVENT_NAMESPACE_RE.test(base)) {
@@ -556,6 +553,7 @@ function filterConditions(filters: EventFilters) {
     }
   }
   if (filters.type !== undefined) conditions.push(sql`type = ${filters.type}`);
+  if (!filters.lifecycle) conditions.push(sql`audience <> 'readers'`);
   return conditions;
 }
 
@@ -570,7 +568,8 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
 
   // Audience scope: exactly the rows this identity may read (issue #78
   // security requirement 4):
-  //  - readers:       everyone who passed the read gate (Primer's own rows)
+  //  - readers:       everyone who passed the read gate (Primer's own rows;
+  //                   only with `include=lifecycle`, see filterConditions)
   //  - author:        the row's author + the document owner
   //  - collaborators: all document collaborators (owner included)
   //  - artifact:      same readers as collaborators; additionally relayed
@@ -618,7 +617,8 @@ export async function listOwnedEvents(args: {
     sql`e.id > ${afterId}`,
     sql`d.uploader_id = ${userId}`,
     sql`d.deleted_at IS NULL`,
-    ...filterConditions(filters),
+    // This stream is new with lifecycle events, so it always carries them.
+    ...filterConditions({ ...filters, lifecycle: true }),
   ];
   const rows = (await db.execute(sql`
     SELECT e.id, e.document_id AS "documentId", e.version_id AS "versionId",

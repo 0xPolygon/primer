@@ -442,7 +442,13 @@ export function TokenSettingsPage() {
               key={`${a.kind}:${a.id}`}
               label={a.label}
               badge={a.kind === 'api_key' ? 'API key' : 'Connected app'}
-              detail={a.clientName && a.clientName !== a.label ? a.clientName : undefined}
+              detail={
+                a.tokenPrefix
+                  ? `primer_pat_${a.tokenPrefix}…`
+                  : a.clientName && a.clientName !== a.label
+                    ? a.clientName
+                    : undefined
+              }
               scopes={a.scopes}
               createdAt={a.createdAt}
               lastUsedAt={a.lastUsedAt}

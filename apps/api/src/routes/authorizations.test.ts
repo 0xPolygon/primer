@@ -89,6 +89,10 @@ describe('authorizations', () => {
         ['oauth_grant', 'Claude'],
       ]);
       expect(first.find((a) => a.kind === 'oauth_grant')!.clientName).toBe('Claude');
+      const [{ token_prefix }] = (await db.execute(
+        sql`SELECT token_prefix FROM api_tokens WHERE id = ${s.keyId}`,
+      )) as unknown as { token_prefix: string }[];
+      expect(first.find((a) => a.kind === 'api_key')!.tokenPrefix).toBe(token_prefix);
 
       const renamed = await app.request(`/api/authorizations/oauth_grant/${s.grantId}`, {
         method: 'PATCH',
@@ -180,7 +184,7 @@ describe('provenance snapshot', () => {
       });
       expect(renamed.status).toBe(200);
 
-      const events = ((await (await app.request(`/api/documents/${documentId}/events`, { headers: asUser(owner) })).json()) as {
+      const events = ((await (await app.request(`/api/documents/${documentId}/events?include=lifecycle`, { headers: asUser(owner) })).json()) as {
         events: EventRowDTO[];
       }).events;
       // The padd event and the comment's lifecycle event, both written through the grant.

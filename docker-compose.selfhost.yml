@@ -1,5 +1,4 @@
-# Self-hosting Primer: the app image (API + built web app), Postgres, and
-# y/hub with Redis for live documents.
+# Self-hosting Primer: the app image (API + built web app) and Postgres.
 # See docs/self-host.md. Run with:
 #   cp .env.selfhost.example .env && docker compose -f docker-compose.selfhost.yml up -d --build
 # Migrations run when the primer container starts.
@@ -49,8 +48,6 @@ services:
       MAILGUN_DOMAIN: ${MAILGUN_DOMAIN:-}
       MAILGUN_API_BASE_URL: ${MAILGUN_API_BASE_URL:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
-      YHUB_URL: http://yhub:4400
-      PRIMER_INTERNAL_SECRET: ${PRIMER_INTERNAL_SECRET:?set PRIMER_INTERNAL_SECRET in .env}
     volumes:
       - primer-blobs:/data/blobs
     healthcheck:
@@ -59,38 +56,6 @@ services:
       timeout: 5s
       retries: 6
 
-  # y/hub's write path: nothing may be evicted, and the log is persisted.
-  redis:
-    image: redis:7.4
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
-    volumes:
-      - primer-redis:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
-
-  # Live documents. Your reverse proxy routes /hub/ here (see docs/self-host.md).
-  yhub:
-    build: ./packages/yhub-auth
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:${YHUB_PORT:-4400}:4400"
-    environment:
-      REDIS: redis://redis:6379
-      POSTGRES: postgres://primer:${POSTGRES_PASSWORD}@postgres:5432/yhub
-      PRIMER_INTERNAL_URL: http://primer:3000
-      PRIMER_INTERNAL_SECRET: ${PRIMER_INTERNAL_SECRET}
-    stop_grace_period: 30s
-
 volumes:
   primer-pg:
   primer-blobs:
-  primer-redis:

@@ -190,8 +190,6 @@ describe('POST /api/documents/:id/events — batch write', () => {
         ev({ type: 'padd/export' }), // type is a single name, no slashes
         ev({ type: 'UPPER' }),
         ev({ type: 'comment.created' }), // dotted types are Primer's own
-        ev({ namespace: 'primer' }), // reserved for Primer's lifecycle events
-        ev({ namespace: 'primer/comment' }),
         ev({ audience: 'readers' }), // server-only audience
         { type: 'export', payload: {}, audience: 'artifact' }, // no namespace
       ]) {
@@ -199,6 +197,17 @@ describe('POST /api/documents/:id/events — batch write', () => {
         expect(status).toBe(400);
       }
       expect((await listAll(app, documentId, OWNER)).events).toHaveLength(0);
+    });
+  });
+
+  it('accepts the `primer` namespace and its subnamespaces for client audiences, as before lifecycle events', async () => {
+    await withApp(async (app) => {
+      const { documentId } = await uploadDoc(app);
+      const { status } = await postEvents(app, documentId, OWNER, [
+        ev({ namespace: 'primer' }),
+        ev({ namespace: 'primer/review', audience: 'collaborators' }),
+      ]);
+      expect(status).toBe(201);
     });
   });
 

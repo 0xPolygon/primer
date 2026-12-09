@@ -23,13 +23,17 @@
 // therefore complete resume points — nothing committed later can land below
 // them. `createdAt` is display-only and carries NO ordering guarantee.
 //
-// RESERVED NAMESPACE: `primer` (and `primer/*`) holds Primer's own
-// lifecycle events — comment created, thread resolved/updated, version
-// published, working status. The server writes them in the same transaction
-// as the change, with audience `readers` (everyone who can read the
-// document); no client can write them, and the page never relays them into
-// the artifact, so they stay system notifications and never become artifact
-// data. See SetDocumentStatusRequest and PrimerEventPayloads in api-types.
+// LIFECYCLE EVENTS: Primer's own events — comment created, thread
+// resolved/updated, version published, working status — carry namespace
+// `primer` and the server-only audience `readers` (everyone who can read the
+// document). The server writes them in the same transaction as the change.
+// The audience, not the namespace, marks them: clients may still write the
+// `primer` namespace (as before these existed), never the `readers`
+// audience. The per-document list and stream return them only with
+// `?include=lifecycle`; the `scope=me` stream always does. The page never
+// relays them into the artifact, so they stay system notifications and never
+// become artifact data. See SetDocumentStatusRequest and PrimerEventPayloads
+// in api-types.
 //
 // PAYLOADS ARE ALWAYS UNTRUSTED: `payload` is opaque data Primer never
 // interprets. Consuming code must treat payloads as data to parse and
@@ -176,6 +180,7 @@ export function registerEventRoutes(
     const filterParsed = validateEventFilters({
       namespace: c.req.query('namespace'),
       type: c.req.query('type'),
+      include: c.req.query('include'),
     });
     if (!filterParsed.ok) {
       return c.json({ error: 'bad_request', message: filterParsed.message }, 400);
@@ -328,6 +333,7 @@ function parseStreamParams(c: Context<{ Variables: AppVariables }>): StreamParam
   const filterParsed = validateEventFilters({
     namespace: c.req.query('namespace'),
     type: c.req.query('type'),
+    include: c.req.query('include'),
   });
   if (!filterParsed.ok) return { ok: false, message: filterParsed.message };
   // Last-Event-ID (EventSource reconnect) and ?since are both resume points;

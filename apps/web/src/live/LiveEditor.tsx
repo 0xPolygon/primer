@@ -31,6 +31,7 @@ import { WidgetView } from './WidgetView.tsx';
 import { LiveEnvContext } from './liveEnv.ts';
 import { api } from '../lib/fetch.ts';
 import type { ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import { useMentionableUsers } from '../queries/users.ts';
 
 export type LiveEditorProps = {
   documentId: string;
@@ -356,6 +357,10 @@ function EditorPane({ documentId, live, activeTab, suggestion, mode, versionId, 
     [live, suggestion, store, highlights, activeTab],
   );
   editorRef.current = editor;
+  const mentionable = useMentionableUsers().data;
+  useEffect(() => {
+    store.mentionable = mentionable ?? [];
+  }, [store, mentionable]);
   useEffect(() => {
     store.editor = editor;
     store.main = suggestion ? live.doc : null;

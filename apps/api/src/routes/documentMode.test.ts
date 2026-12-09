@@ -9,8 +9,9 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer-api-types';
-import { CSRF_HEADERS } from '../test/harness.ts';
+import { CSRF_HEADERS, sessionUser } from '../test/harness.ts';
 import { parseDocumentMode } from '../lib/documentMode.ts';
+import { buildMcpToolHandlers } from '../mcp/tools.ts';
 
 // y/hub is configured; a new live document's content is seeded into its room.
 const seeded = vi.hoisted(() => [] as { documentId: string; creatorId: string; markdown: string }[]);
@@ -61,6 +62,20 @@ describe('documents.mode', () => {
     expect(parseDocumentMode(undefined, 'html', true, true)).toEqual({ ok: true, mode: 'live' });
     expect(parseDocumentMode(undefined, 'text', true, true)).toEqual({ ok: true, mode: 'immutable' });
     expect(parseDocumentMode(undefined, 'markdown', false, true)).toEqual({ ok: true, mode: 'immutable' });
+  });
+
+  it('hosted MCP creates Markdown live when it omits mode', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'primer-mode-mcp-'));
+    try {
+      const handlers = buildMcpToolHandlers({ storage: new FilesystemStorage(root), notifier: new NoopNotifier(), apiBaseUrl: 'https://primer.example.com' });
+      const user = sessionUser({ id: 'mock-user-1', email: 'mock-user-1@x.test', displayName: 'mock-user-1' });
+      const created = await handlers.primer_create_document({ title: 'Agent doc', content: '# hi', format: 'markdown' }, user);
+      const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
+      const [row] = await db.select({ mode: documents.mode }).from(documents).where(eq(documents.id, documentId));
+      expect(row.mode).toBe('live');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('creating a live document seeds it with its content as its creator', async () => {
