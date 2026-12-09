@@ -44,8 +44,8 @@ under MIT or Apache-2.0, and you can run your own instance.
 - **Agent access.** A remote MCP endpoint (`/mcp`, OAuth 2.1), a stdio MCP
   server published to npm, and a REST API. Everything acting for you is a
   named, scoped, revocable authorization (an OAuth grant or an API key), listed
-  at `/settings/tokens`, and what it writes is attributed to it ("Mudit via
-  AidenHQ").
+  at `/settings/tokens`, and what it writes is attributed to it ("Alice via
+  an agent platform").
 - **Document events.** Interactive documents can submit structured events
   (for example, a form answer), which the owner's tooling reads back over the
   API or a live stream. See [the events loop guide](docs/development/events-loop.md).

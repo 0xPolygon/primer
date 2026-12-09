@@ -464,9 +464,16 @@ export async function transactionWithRecord<T>(
 
 // ───────────────────────── Filters ─────────────────────────
 
+/** `?namespace=*`: every namespace, Primer's own included. */
+export const ALL_NAMESPACES = '*';
+
 export interface EventFilters {
-  /** Exact namespace, or the one glob form this API owns: a trailing `/*`
-   *  matches the namespace and every sub-namespace beneath it. */
+  /** Exact namespace, or a glob: a trailing `/*`
+   *  matches the namespace and every sub-namespace beneath it; `*` alone
+   *  matches every namespace. Unset reads every namespace except Primer's
+   *  own (`primer` and beneath it), which a reader gets only by asking
+   *  (`primer`, `primer/*` or `*`), so clients that read before Primer wrote
+   *  events see the same rows. */
   namespace?: string;
   /** Exact type. */
   type?: string;
@@ -482,10 +489,15 @@ export function validateEventFilters(query: {
   type?: string;
 }): FilterValidation {
   const filters: EventFilters = {};
-  if (query.namespace !== undefined) {
+  if (query.namespace === ALL_NAMESPACES) {
+    filters.namespace = ALL_NAMESPACES;
+  } else if (query.namespace !== undefined) {
     const base = query.namespace.endsWith('/*') ? query.namespace.slice(0, -2) : query.namespace;
     if (base.length === 0 || base.length > MAX_EVENT_NAMESPACE_LENGTH || !EVENT_NAMESPACE_RE.test(base)) {
-      return { ok: false, message: 'namespace must be exact (e.g. "example") or a subtree glob (e.g. "example/*")' };
+      return {
+        ok: false,
+        message: 'namespace must be exact (e.g. "example"), a subtree glob (e.g. "example/*") or "*" for every namespace',
+      };
     }
     filters.namespace = query.namespace;
   }
@@ -550,7 +562,9 @@ export interface ListEventsPage {
 
 function filterConditions(filters: EventFilters) {
   const conditions = [];
-  if (filters.namespace !== undefined) {
+  if (filters.namespace === ALL_NAMESPACES) {
+    // No namespace condition.
+  } else if (filters.namespace !== undefined) {
     if (filters.namespace.endsWith('/*')) {
       // Subtree form. The namespace regex admits only [a-z0-9-/], so the
       // prefix can never contain LIKE metacharacters — no escaping needed.
@@ -559,6 +573,10 @@ function filterConditions(filters: EventFilters) {
     } else {
       conditions.push(sql`namespace = ${filters.namespace}`);
     }
+  } else {
+    conditions.push(
+      sql`NOT (namespace = ${PRIMER_EVENT_NAMESPACE} OR namespace LIKE ${`${PRIMER_EVENT_NAMESPACE}/%`})`,
+    );
   }
   if (filters.type !== undefined) conditions.push(sql`type = ${filters.type}`);
   return conditions;

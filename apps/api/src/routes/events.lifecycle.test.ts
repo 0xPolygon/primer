@@ -212,10 +212,13 @@ describe('GET /api/documents/:id/events/stream?since=0', () => {
       const { documentId } = await uploadFixture(app);
       const committed = (await allPrimerRows(app, documentId, OWNER)).map((r) => r.id);
       expect(committed).toHaveLength(2); // document-created and version.published
-      const live = await app.request(`/api/documents/${documentId}/events/stream`, { headers: asUser(OWNER) });
+      const live = await app.request(`/api/documents/${documentId}/events/stream?namespace=primer`, { headers: asUser(OWNER) });
       expect(await readFrames(live, 300)).toEqual([]);
-      const fromZero = await app.request(`/api/documents/${documentId}/events/stream?since=0`, { headers: asUser(OWNER) });
+      const fromZero = await app.request(`/api/documents/${documentId}/events/stream?namespace=primer&since=0`, { headers: asUser(OWNER) });
       expect(await readFrames(fromZero, 300)).toEqual(committed);
+      // A stream that names no namespace leaves Primer's own rows out.
+      const unnamed = await app.request(`/api/documents/${documentId}/events/stream?since=0`, { headers: asUser(OWNER) });
+      expect(await readFrames(unnamed, 300)).toEqual([]);
     });
   });
 });
@@ -225,11 +228,11 @@ describe('GET /api/events/stream?scope=me', () => {
     await withApp(async (app) => {
       expect((await app.request('/api/events/stream', { headers: asUser(OWNER) })).status).toBe(400);
       const mine = await uploadFixture(app);
-      const res = await app.request('/api/events/stream?scope=me&since=0', { headers: asUser(READER) });
+      const res = await app.request('/api/events/stream?scope=me&namespace=primer&since=0', { headers: asUser(READER) });
       expect(res.status).toBe(200);
       // READER owns nothing, so the full replay is empty even though OWNER's doc has rows.
       expect(await readFrames(res, 300)).toEqual([]);
-      const ownerRes = await app.request('/api/events/stream?scope=me&since=0', { headers: asUser(OWNER) });
+      const ownerRes = await app.request('/api/events/stream?scope=me&namespace=primer&since=0', { headers: asUser(OWNER) });
       const ids = await readFrames(ownerRes, 300);
       expect(ids).toEqual((await allPrimerRows(app, mine.documentId, OWNER)).map((r) => r.id));
     });
@@ -269,7 +272,7 @@ describe('GET /api/events/stream?scope=me', () => {
         const received: number[] = [];
         let last = 0;
         const connect = async (ms: number, max?: number) => {
-          const res = await app.request('/api/events/stream?scope=me', {
+          const res = await app.request('/api/events/stream?scope=me&namespace=*', {
             headers: { ...asUser(OWNER), 'Last-Event-ID': String(last) },
           });
           const ids = await readFrames(res, ms, max);
