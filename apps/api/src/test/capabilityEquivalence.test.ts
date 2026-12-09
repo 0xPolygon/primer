@@ -97,7 +97,8 @@ const ROWS: Row[] = [
     // Master ignored `visibility`; asking for org now needs share
     // (documents:publish), which no scoped key was given at the cutover.
     now: { padd: 'denied', claudeTag: 'denied' },
-    declared: 'Difference 3 (D10): org on create needs share; scoped keys keep exactly their scopes',
+    // Not one of the spec's three: it follows from D10 plus scoped keys keeping exactly their scopes.
+    declared: 'Undeclared in the spec: a scoped key without documents:publish can no longer create org documents',
   },
   {
     op: 'narrow to private',

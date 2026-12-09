@@ -69,7 +69,7 @@ export function makeBearerResolver(): UserResolver {
     if (scopes.length === 0) return null;
 
     touchTokenLastUsed(row.token_id);
-    const via = keyProvenance(row.id, { id: row.token_id, name: row.token_name, scopes });
+    const via = keyProvenance(row.id, { id: row.token_id, name: row.token_name });
     c.set('authMethod', 'bearer');
     c.set('tokenScopes', scopes);
     c.set('authorization', { kind: 'api_key', id: row.token_id, label: via.label ?? '' });

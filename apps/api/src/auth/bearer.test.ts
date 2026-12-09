@@ -251,7 +251,6 @@ describe('composeResolvers', () => {
       tokenHash,
       tokenPrefix,
       scopes: ['documents:read'],
-      scopes: ['documents:read'],
       revokedAt: new Date(),
     });
     const { id: sid } = await createSession({ userId, userAgent: null });
