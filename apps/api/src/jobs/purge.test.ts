@@ -11,18 +11,16 @@ import {
   sessions,
   users,
   apiTokens,
-  deviceAuthorizations,
 } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import {
   purgeExpiredDocuments,
   purgeExpiredSessions,
-  purgeStaleDeviceAuthorizations,
   purgeRevokedTokens,
   purgeExpiredAuthState,
 } from './purge.ts';
 import { seedSession } from '../auth/oauth/testlib.ts';
-import { generateDeviceCode, generateToken } from '../auth/tokens.ts';
+import { generateToken } from '../auth/tokens.ts';
 
 async function seedExpiredDoc(daysOld: number, storage: FilesystemStorage) {
   const documentId = uuidv7();
@@ -178,62 +176,6 @@ describe('purgeExpiredSessions', () => {
 
   it('returns deletedCount: 0 when nothing is past the grace window', async () => {
     const report = await purgeExpiredSessions();
-    expect(report.deletedCount).toBeGreaterThanOrEqual(0);
-  });
-});
-
-describe('purgeStaleDeviceAuthorizations', () => {
-  it('deletes rows whose expires_at is more than 1 day in the past, leaves recent rows', async () => {
-    const tag = Math.random().toString(36).slice(2, 8);
-    const staleId = uuidv7();
-    const freshId = uuidv7();
-    const staleDeviceCode = generateDeviceCode();
-    const freshDeviceCode = generateDeviceCode();
-    const staleUserCode = `S${tag.slice(0, 3).toUpperCase()}-AAAA`;
-    const freshUserCode = `F${tag.slice(0, 3).toUpperCase()}-BBBB`;
-
-    await db.insert(deviceAuthorizations).values([
-      {
-        id: staleId,
-        deviceCodeHash: staleDeviceCode.deviceCodeHash,
-        userCode: staleUserCode,
-        status: 'pending',
-        intervalSeconds: 5,
-        // 2 days ago — outside the 1-day grace window.
-        expiresAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
-      },
-      {
-        id: freshId,
-        deviceCodeHash: freshDeviceCode.deviceCodeHash,
-        userCode: freshUserCode,
-        status: 'pending',
-        intervalSeconds: 5,
-        // Expired 1 hour ago — still within the grace window, should remain.
-        expiresAt: new Date(Date.now() - 60 * 60 * 1000),
-      },
-    ]);
-
-    const report = await purgeStaleDeviceAuthorizations();
-    expect(report.deletedCount).toBeGreaterThanOrEqual(1);
-
-    const staleRows = await db
-      .select()
-      .from(deviceAuthorizations)
-      .where(eq(deviceAuthorizations.id, staleId));
-    expect(staleRows).toHaveLength(0);
-
-    const freshRows = await db
-      .select()
-      .from(deviceAuthorizations)
-      .where(eq(deviceAuthorizations.id, freshId));
-    expect(freshRows).toHaveLength(1);
-
-    // Cleanup.
-    await db.delete(deviceAuthorizations).where(eq(deviceAuthorizations.id, freshId));
-  });
-
-  it('returns deletedCount: 0 when nothing is past the grace window', async () => {
-    const report = await purgeStaleDeviceAuthorizations();
     expect(report.deletedCount).toBeGreaterThanOrEqual(0);
   });
 });

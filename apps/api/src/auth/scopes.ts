@@ -95,10 +95,6 @@ export const SESSION_ONLY: readonly { method: Method; path: string; reason: stri
   { method: 'GET', path: '/api/service-tokens', reason: 'credential management' },
   { method: 'POST', path: '/api/service-tokens', reason: 'credential management' },
   { method: 'DELETE', path: '/api/service-tokens/:id', reason: 'credential management' },
-  { method: 'GET', path: '/oauth/device', reason: 'device approval' },
-  { method: 'GET', path: '/api/device/pending', reason: 'device approval' },
-  { method: 'POST', path: '/api/device/approve', reason: 'device approval' },
-  { method: 'POST', path: '/api/device/deny', reason: 'device approval' },
   { method: 'GET', path: '/api/admin/stats', reason: 'admin' },
   { method: 'POST', path: '/auth/logout', reason: 'browser session' },
 ];

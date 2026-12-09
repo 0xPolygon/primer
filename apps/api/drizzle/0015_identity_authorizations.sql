@@ -29,24 +29,16 @@ CREATE TABLE IF NOT EXISTS "oauth_consent_requests" (
 	"state" text,
 	"requested" text[] NOT NULL,
 	"resource_path" text DEFAULT '/mcp' NOT NULL,
-	"device_authorization_id" uuid,
 	"expires_at" timestamp with time zone NOT NULL,
 	"consumed_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "oauth_consent_requests_csrf_hash_unique" UNIQUE("csrf_hash")
 );
 --> statement-breakpoint
+-- The device login (/api/device) is gone; its keys live in api_tokens.
+DROP TABLE IF EXISTS "device_authorizations";
+--> statement-breakpoint
 ALTER TABLE "comments" ADD COLUMN IF NOT EXISTS "via" jsonb;
---> statement-breakpoint
-ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "client_id" text;
---> statement-breakpoint
-ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "requested_scopes" text[];
---> statement-breakpoint
-ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "resource_path" text;
---> statement-breakpoint
-ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "grant_id" uuid;
---> statement-breakpoint
-ALTER TABLE "device_authorizations" ADD COLUMN IF NOT EXISTS "label" text;
 --> statement-breakpoint
 ALTER TABLE "events" ADD COLUMN IF NOT EXISTS "via" jsonb;
 --> statement-breakpoint
@@ -82,21 +74,6 @@ END $$;
 --> statement-breakpoint
 DO $$ BEGIN
   ALTER TABLE "oauth_consent_requests" ADD CONSTRAINT "oauth_consent_requests_client_id_oauth_clients_client_id_fk" FOREIGN KEY ("client_id") REFERENCES "public"."oauth_clients"("client_id") ON DELETE cascade ON UPDATE no action;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---> statement-breakpoint
-DO $$ BEGIN
-  ALTER TABLE "oauth_consent_requests" ADD CONSTRAINT "oauth_consent_requests_device_authorization_id_device_authorizations_id_fk" FOREIGN KEY ("device_authorization_id") REFERENCES "public"."device_authorizations"("id") ON DELETE cascade ON UPDATE no action;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---> statement-breakpoint
-DO $$ BEGIN
-  ALTER TABLE "device_authorizations" ADD CONSTRAINT "device_authorizations_client_id_oauth_clients_client_id_fk" FOREIGN KEY ("client_id") REFERENCES "public"."oauth_clients"("client_id") ON DELETE cascade ON UPDATE no action;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
---> statement-breakpoint
-DO $$ BEGIN
-  ALTER TABLE "device_authorizations" ADD CONSTRAINT "device_authorizations_grant_id_oauth_consents_id_fk" FOREIGN KEY ("grant_id") REFERENCES "public"."oauth_consents"("id") ON DELETE cascade ON UPDATE no action;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 --> statement-breakpoint
@@ -163,3 +140,9 @@ DELETE FROM "oauth_refresh_tokens" WHERE "grant_id" IS NULL;
 DELETE FROM "oauth_access_tokens" WHERE "grant_id" IS NULL;
 --> statement-breakpoint
 DELETE FROM "oauth_authorization_codes" WHERE "grant_id" IS NULL;
+--> statement-breakpoint
+-- The stdio MCP server's fixed public client: auth code + PKCE over a loopback
+-- redirect on any port (RFC 8252). Unverified, like every client but claude.ai.
+INSERT INTO "oauth_clients" ("id", "client_id", "client_name", "redirect_uris", "grant_types", "token_endpoint_auth_method")
+VALUES (gen_random_uuid(), 'primer-mcp', 'Primer MCP', '["http://127.0.0.1/callback"]'::jsonb, '["authorization_code","refresh_token"]'::jsonb, 'none')
+ON CONFLICT ("client_id") DO NOTHING;

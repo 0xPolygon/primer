@@ -285,7 +285,6 @@ describe('enforcing scopes', () => {
         ['POST', `/api/documents/${docId}/external-share`, {}],
         ['PUT', `/api/documents/${docId}/folder`, { folderId: null }], // lacks folders:write
         ['GET', '/api/tokens'],
-        ['GET', '/api/device/pending?userCode=ABCD-EFGH'],
       ];
       for (const [method, path, body] of denied) {
         const res = await app.request(path, {
@@ -294,7 +293,7 @@ describe('enforcing scopes', () => {
           body: body === undefined ? undefined : JSON.stringify(body),
         });
         expect({ method, path, status: res.status }).toEqual({ method, path, status: 403 });
-        const sessionOnly = path.startsWith('/api/tokens') || path.startsWith('/api/device');
+        const sessionOnly = path.startsWith('/api/tokens');
         expect(((await res.json()) as { error: string }).error).toBe(sessionOnly ? 'session_required' : 'insufficient_scope');
       }
 

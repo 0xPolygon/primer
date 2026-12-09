@@ -14,7 +14,6 @@ import { generateAccessToken, generateRefreshToken, hashHex, verifyPkceS256 } fr
 
 export const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-export const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -22,7 +21,7 @@ export function err(c: Context, error: string, description: string, status: numb
   return c.json({ error, error_description: description }, status as 400);
 }
 
-/** Locks the grant a code, refresh token or device row belongs to, so
+/** Locks the grant a code or refresh token belongs to, so
  *  rotation, reuse detection, narrowing and revocation serialize on it. */
 export async function lockGrant(tx: Tx, grantId: string): Promise<GrantRow | null> {
   const locked = (await tx.execute(sql`SELECT id FROM oauth_consents WHERE id = ${grantId} FOR UPDATE`)) as unknown as unknown[];
@@ -87,8 +86,6 @@ export function sameAudience(issuer: string, body: URLSearchParams, path: string
 
 export interface TokenRouteOptions {
   issuer: string;
-  /** The device-code branch (auth/oauth/device.ts). */
-  deviceCode: (c: Context, body: URLSearchParams, issuer: string) => Promise<Response>;
 }
 
 export function registerOAuthTokenRoute(app: Hono, opts: TokenRouteOptions): void {
@@ -98,7 +95,6 @@ export function registerOAuthTokenRoute(app: Hono, opts: TokenRouteOptions): voi
 
     if (grantType === 'authorization_code') return handleAuthCode(c, body, opts.issuer);
     if (grantType === 'refresh_token') return handleRefresh(c, body, opts.issuer);
-    if (grantType === DEVICE_CODE_GRANT) return opts.deviceCode(c, body, opts.issuer);
     return err(c, 'unsupported_grant_type', `grant_type=${grantType}`);
   });
 }

@@ -12,7 +12,6 @@ import {
   users,
 } from '../../db/schema.ts';
 import { registerOAuthTokenRoute } from './token.ts';
-import { handleDeviceCodeToken } from './device.ts';
 import { createClient, type OAuthClientRow } from './clients.ts';
 import { hashHex } from './tokens.ts';
 import { createGrant, narrowGrant } from './grants.ts';
@@ -22,7 +21,7 @@ const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 
 function makeApp(): Hono {
   const app = new Hono();
-  registerOAuthTokenRoute(app, { issuer: 'http://localhost:5173', deviceCode: handleDeviceCodeToken });
+  registerOAuthTokenRoute(app, { issuer: 'http://localhost:5173' });
   return app;
 }
 

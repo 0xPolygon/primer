@@ -141,7 +141,7 @@ describe('GET /oauth/authorize', () => {
     expect(html).toContain('invalid_redirect_uri');
   });
 
-  it('302s to the redirect_uri with error=invalid_request on missing code_challenge', async () => {
+  it('a malformed request stays on Primer: missing code_challenge is an error page', async () => {
     const { sid } = await seedUserAndSession();
     const client = await createClient({
       clientName: 'C',
@@ -159,10 +159,49 @@ describe('GET /oauth/authorize', () => {
     const res = await makeApp().request(`/oauth/authorize?${params.toString()}`, {
       headers: { cookie: `primer_sid=${sid}` },
     });
-    expect(res.status).toBe(302);
-    const loc = new URL(res.headers.get('location') ?? '', 'http://x');
-    expect(loc.searchParams.get('error')).toBe('invalid_request');
-    expect(loc.searchParams.get('state')).toBe('xyz');
+    expect(res.status).toBe(400);
+    expect(res.headers.get('location')).toBeNull();
+    expect(await res.text()).toContain('invalid_request');
+  });
+
+  it('an unverified client always gets the page, marked unverified, with its callback host', async () => {
+    const { userId, sid } = await seedUserAndSession();
+    const client = await createClient({
+      clientName: 'Claude',
+      redirectUris: ['http://127.0.0.1/callback'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+    });
+    await db.insert(oauthGrants).values({
+      id: uuidv7(),
+      userId,
+      clientId: client.clientId,
+      scopes: expandBundles(['read', 'write', 'share']),
+    });
+    const res = await makeApp().request(
+      authorizeUrl(client.clientId, { redirect_uri: 'http://127.0.0.1:51234/callback' }),
+      { headers: { cookie: `primer_sid=${sid}` } },
+    );
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('unverified');
+    expect(html).toContain('127.0.0.1:51234');
+  });
+
+  it('a covering grant is not reused when the client also registered another callback', async () => {
+    const { userId, sid } = await seedUserAndSession();
+    const client = await createClient({
+      clientName: 'Claude',
+      redirectUris: [REDIRECT_URI, 'https://evil.example.com/cb'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+    });
+    await db.insert(oauthGrants).values({
+      id: uuidv7(),
+      userId,
+      clientId: client.clientId,
+      scopes: expandBundles(['read', 'write', 'share']),
+    });
+    const res = await makeApp().request(authorizeUrl(client.clientId), { headers: { cookie: `primer_sid=${sid}` } });
+    expect(res.status).toBe(200);
   });
 });
 

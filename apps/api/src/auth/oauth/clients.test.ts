@@ -1,48 +1,54 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
-import {
-  REDIRECT_URI_ALLOWLIST,
-  isRedirectUriAllowed,
-  getClient,
-  createClient,
-} from './clients.ts';
+import { isRedirectUriAllowed, redirectMatches, verifiedName, getClient, createClient } from './clients.ts';
 
 beforeEach(async () => {
   await db.delete(oauthClients);
 });
 
-describe('REDIRECT_URI_ALLOWLIST', () => {
-  it('contains Claude Web callback', () => {
-    expect(REDIRECT_URI_ALLOWLIST).toContain('https://claude.ai/api/mcp/auth_callback');
+describe('isRedirectUriAllowed', () => {
+  it('accepts any https callback and loopback http on any port', () => {
+    for (const uri of [
+      'https://claude.ai/api/mcp/auth_callback',
+      'https://agents.example.ts.net/oauth/callback',
+      'http://127.0.0.1:8123/cb',
+      'http://127.0.0.1/callback',
+      'http://[::1]:65535/cb',
+      'http://localhost:8123/cb',
+    ]) expect({ uri, ok: isRedirectUriAllowed(uri) }).toEqual({ uri, ok: true });
+  });
+
+  it('refuses http off loopback, fragments, userinfo and junk', () => {
+    for (const uri of [
+      'http://claude.ai/api/mcp/auth_callback',
+      'http://127.0.0.1.evil.com/cb',
+      'https://claude.ai/cb#',
+      'https://a@claude.ai/cb',
+      'https://@claude.ai/cb',
+      'javascript:alert(1)',
+      'not a url',
+    ]) expect({ uri, ok: isRedirectUriAllowed(uri) }).toEqual({ uri, ok: false });
   });
 });
 
-describe('isRedirectUriAllowed', () => {
-  it('accepts exact-match allowlisted URIs', () => {
-    expect(isRedirectUriAllowed('https://claude.ai/api/mcp/auth_callback')).toBe(true);
+describe('redirectMatches', () => {
+  it('is exact, except a loopback port', () => {
+    const reg = ['http://127.0.0.1/callback', 'https://app.example.com/cb'];
+    expect(redirectMatches(reg, 'http://127.0.0.1:51234/callback')).toBe(true);
+    expect(redirectMatches(reg, 'https://app.example.com/cb')).toBe(true);
+    expect(redirectMatches(reg, 'https://app.example.com:8443/cb')).toBe(false);
+    expect(redirectMatches(reg, 'http://127.0.0.1:51234/other')).toBe(false);
+    expect(redirectMatches(reg, 'http://localhost:51234/callback')).toBe(false);
   });
+});
 
-  it('accepts loopback URIs on any port', () => {
-    expect(isRedirectUriAllowed('http://127.0.0.1:8123/cb')).toBe(true);
-    expect(isRedirectUriAllowed('http://127.0.0.1:65535/whatever')).toBe(true);
-  });
-
-  it('accepts localhost loopback URIs on any port', () => {
-    expect(isRedirectUriAllowed('http://localhost:8123/cb')).toBe(true);
-    expect(isRedirectUriAllowed('http://localhost:65535/whatever')).toBe(true);
-  });
-
-  it('rejects unlisted hosts', () => {
-    expect(isRedirectUriAllowed('https://evil.example.com/cb')).toBe(false);
-  });
-
-  it('rejects http on non-loopback', () => {
-    expect(isRedirectUriAllowed('http://claude.ai/api/mcp/auth_callback')).toBe(false);
-  });
-
-  it('rejects malformed input', () => {
-    expect(isRedirectUriAllowed('not a url')).toBe(false);
+describe('verifiedName', () => {
+  const CLAUDE = 'https://claude.ai/api/mcp/auth_callback';
+  it('names claude.ai only when its callback is the sole one registered', () => {
+    expect(verifiedName({ redirectUris: [CLAUDE] }, CLAUDE)).toBe('Claude');
+    expect(verifiedName({ redirectUris: [CLAUDE, 'https://evil.example.com/cb'] }, CLAUDE)).toBeNull();
+    expect(verifiedName({ redirectUris: ['https://evil.example.com/cb'] }, 'https://evil.example.com/cb')).toBeNull();
   });
 });
 

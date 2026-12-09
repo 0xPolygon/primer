@@ -211,34 +211,6 @@ export const apiTokens = pgTable(
   }),
 );
 
-export const deviceAuthorizations = pgTable(
-  'device_authorizations',
-  {
-    id: uuid('id').primaryKey(),
-    deviceCodeHash: text('device_code_hash').notNull(),  // sha-256 of the device_code secret
-    userCode: text('user_code').notNull(),               // human-typable, e.g. "WDJB-MZHT"
-    status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'denied' | 'consumed'
-    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }), // set on approval
-    clientLabel: text('client_label'),                   // optional hint from the CLI (hostname); displayed as untrusted
-    requesterIp: text('requester_ip'),                   // captured at /api/device/authorize; nullable when unknown
-    // RFC 8628 device grant (/oauth/device_authorization); null on /api/device rows.
-    clientId: text('client_id').references(() => oauthClients.clientId, { onDelete: 'cascade' }),
-    requestedScopes: text('requested_scopes').array(),
-    resourcePath: text('resource_path'),
-    grantId: uuid('grant_id').references(() => oauthGrants.id, { onDelete: 'cascade' }),
-    label: text('label'),
-    intervalSeconds: integer('interval_seconds').notNull().default(5),
-    lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => ({
-    byDeviceHash: uniqueIndex('device_auth_device_code_hash_unique').on(t.deviceCodeHash),
-    byUserCode: uniqueIndex('device_auth_user_code_unique').on(t.userCode),
-    byExpiry: index('device_auth_expires_at_idx').on(t.expiresAt),
-  }),
-);
-
 export const oauthClients = pgTable(
   'oauth_clients',
   {
@@ -255,8 +227,8 @@ export const oauthClients = pgTable(
   }),
 );
 
-// An OAuth grant: one per (user, client). Codes, tokens and device
-// authorizations point at it; deleting it revokes them all (auth/oauth/grants.ts).
+// An OAuth grant: one per (user, client). Codes and tokens point at it;
+// deleting it revokes them all (auth/oauth/grants.ts).
 // The SQL name predates grants.
 export const oauthGrants = pgTable(
   'oauth_consents',
@@ -340,7 +312,7 @@ export const oauthRefreshTokens = pgTable(
   }),
 );
 
-// A pending consent (auth-code or device): single-use, bound to the browser
+// A pending consent: single-use, bound to the browser
 // session that saw the page, and fixing client, requested scopes and resource.
 export const oauthConsentRequests = pgTable('oauth_consent_requests', {
   id: uuid('id').primaryKey(),
@@ -353,7 +325,6 @@ export const oauthConsentRequests = pgTable('oauth_consent_requests', {
   state: text('state'),
   requested: text('requested').array().notNull(),
   resourcePath: text('resource_path').notNull().default('/mcp'),
-  deviceAuthorizationId: uuid('device_authorization_id').references(() => deviceAuthorizations.id, { onDelete: 'cascade' }),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   consumedAt: timestamp('consumed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
