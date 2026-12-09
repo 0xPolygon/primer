@@ -93,9 +93,12 @@ const ROWS: Row[] = [
   {
     op: 'create with visibility=org',
     run: (ctx) => upload(ctx, 'org'),
-    // Master ignored `visibility` and created org documents; 0015 gives every
-    // create-capable scoped key documents:create_org so that stays true.
     master: { pat: 'org', padd: 'org', claudeTag: 'org', oauth: 'org' },
+    // Master ignored `visibility`; asking for org now needs share
+    // (documents:publish), which no scoped key was given at the cutover.
+    now: { padd: 'denied', claudeTag: 'denied' },
+    // Not one of the spec's three: it follows from D10 plus scoped keys keeping exactly their scopes.
+    declared: 'Undeclared in the spec: a scoped key without documents:publish can no longer create org documents',
   },
   {
     op: 'narrow to private',
@@ -178,12 +181,11 @@ async function seedCredential(cred: Cred, userId: string): Promise<{ token: stri
         'events:write',
         'collaborators:manage',
         'users:read',
-        'documents:create_org',
       ]);
       return { token: key.token, keyId: key.id };
     }
     case 'claudeTag': {
-      const key = await seedKey(userId, 'Claude Tag', ['documents:read', 'documents:write', 'documents:create_org']);
+      const key = await seedKey(userId, 'Claude Tag', ['documents:read', 'documents:write']);
       return { token: key.token, keyId: key.id };
     }
     case 'oauth':

@@ -15,7 +15,6 @@ export const API_TOKEN_SCOPES = [
   'collaborators:manage',
   'users:read',
   'documents:publish',
-  'documents:create_org',
   'documents:share_external',
   'documents:delete',
   'folders:write',
@@ -34,7 +33,6 @@ export const API_TOKEN_SCOPE_DESCRIPTIONS: Record<ApiTokenScope, string> = {
     'Change who can access documents you own: list, add, change, and remove collaborators',
   'users:read': 'Look up and search users',
   'documents:publish': 'Make documents visible to everyone in the organization, at creation or later',
-  'documents:create_org': 'Create documents visible to everyone in the organization',
   'documents:share_external': 'Share documents with people outside the organization',
   'documents:delete': 'Delete and restore documents you own',
   'folders:write': 'Create, rename and delete your folders, and file documents in them',
@@ -52,7 +50,7 @@ export type ConsentScope = (typeof CONSENT_SCOPES)[number];
 export const SCOPE_BUNDLES: Record<ConsentScope, readonly ApiTokenScope[]> = {
   read: ['documents:read', 'users:read'],
   write: ['documents:write', 'comments:write', 'events:write', 'folders:write'],
-  share: ['collaborators:manage', 'documents:publish', 'documents:create_org'],
+  share: ['collaborators:manage', 'documents:publish'],
   share_external: ['documents:share_external'],
   delete: ['documents:delete'],
 };

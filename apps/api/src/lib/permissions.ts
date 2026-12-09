@@ -55,9 +55,7 @@ export function mayEditComment(
 /**
  * The visibility of a new document. A session keeps the UI's default (org);
  * anything acting through an authorization creates private documents unless it
- * asks for org, which needs `documents:publish` or `documents:create_org`
- * (the latter only creates: keys that created documents before scopes were
- * bundled keep doing so without gaining the right to widen later).
+ * asks for org, which needs `documents:publish`.
  */
 export function resolveCreateVisibility(
   user: { via: Provenance },
@@ -66,8 +64,7 @@ export function resolveCreateVisibility(
 ): Visibility | { missing: ApiTokenScope } {
   if (user.via.kind === 'session') return requested ?? 'org';
   if (requested !== 'org') return 'private';
-  const allowed = scopes?.includes('documents:publish') || scopes?.includes('documents:create_org');
-  return allowed ? 'org' : { missing: 'documents:publish' };
+  return scopes?.includes('documents:publish') ? 'org' : { missing: 'documents:publish' };
 }
 
 import { and, eq, inArray } from 'drizzle-orm';

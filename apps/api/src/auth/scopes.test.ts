@@ -186,7 +186,6 @@ describe('scope bundles', () => {
       [
         'collaborators:manage',
         'comments:write',
-        'documents:create_org',
         'documents:publish',
         'documents:read',
         'documents:write',
