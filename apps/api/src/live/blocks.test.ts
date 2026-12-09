@@ -80,6 +80,7 @@ describe('block library and tabs', () => {
     const before = text();
     expect(await editLive(id, me, [{ op: 'add', at: 'cols', position: 'firstChild', blocks: ['Stray'] }])).toMatchObject({ ok: false, code: 'bad_request' });
     expect(await editLive(id, me, [{ op: 'add', at: 'c1', position: 'after', blocks: ['Stray'] }])).toMatchObject({ ok: false, code: 'bad_request' });
+    expect(await editLive(id, me, [{ op: 'replaceRange', from: 'c1', to: 'c1', blocks: [{ json: { id: 'c1', type: 'paragraph', content: 'Stray' } }] }])).toMatchObject({ ok: false, code: 'bad_request' });
     expect(text()).toBe(before);
     // Replacing the layout with an edited copy may keep its ids.
     expect(

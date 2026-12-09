@@ -73,6 +73,9 @@ export async function freezeLiveBlocks(documentId: string, markdown: string, edi
 export function placeDrawings(html: string, drawings: Map<string, string>): string {
   let out = html;
   // A token in a tight list item has no paragraph of its own.
-  for (const [token, svg] of drawings) out = out.replace(`<p>${token}</p>`, () => `<figure>${svg}</figure>`).replace(token, () => `<figure>${svg}</figure>`);
+  for (const [token, svg] of drawings) {
+    const paragraph = `<p>${token}</p>`;
+    out = out.replace(out.includes(paragraph) ? paragraph : token, () => `<figure>${svg}</figure>`);
+  }
   return out;
 }

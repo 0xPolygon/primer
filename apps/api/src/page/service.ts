@@ -71,7 +71,7 @@ export async function pageTextPids(documentId: string): Promise<string[]> {
  */
 export async function writePageBase(documentId: string, html: string, previous: PidInfo[], by: HubAttribution): Promise<string> {
   const before = new Map(previous.map((p) => [p.pid, p.text]));
-  return withLiveDoc(documentId, async ({ ydoc }) => {
+  return withLiveDoc(documentId, async ({ ydoc, state }) => {
     const sv = Y.encodeStateVector(ydoc);
     const pids = readPids(html);
     const kept = new Set(pids.map((p) => p.pid));
@@ -87,7 +87,7 @@ export async function writePageBase(documentId: string, html: string, previous: 
     const update = Y.encodeStateAsUpdate(ydoc, sv);
     // An update with no structs and no deletes is two bytes: nothing to send.
     if (update.length > 2) {
-      checkEditResult(ydoc);
+      checkEditResult(state, update);
       await patchDoc(documentId, update, by);
     }
     return pageSearchText(ydoc);
@@ -172,7 +172,7 @@ export async function setLivePageText(
   }
   const runId = randomUUID();
   try {
-    const changed = await withLiveDoc(documentId, async ({ ydoc }) => {
+    const changed = await withLiveDoc(documentId, async ({ ydoc, state }) => {
       const before = Y.encodeStateVector(ydoc);
       const done: string[] = [];
       ydoc.transact(() => {
@@ -180,7 +180,7 @@ export async function setLivePageText(
       });
       if (done.length > 0) {
         const update = Y.encodeStateAsUpdate(ydoc, before);
-        checkEditResult(ydoc);
+        checkEditResult(state, update);
         await patchDoc(documentId, update, attributionFor(user, runId));
         // Search failing never fails an edit that already landed.
         await indexLiveText(documentId, pageSearchText(ydoc)).catch((err) => logger.warn({ err, documentId }, 'live search index failed'));

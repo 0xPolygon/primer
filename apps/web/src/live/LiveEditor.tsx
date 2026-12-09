@@ -174,7 +174,8 @@ function LiveEditorView({ live, documentId, versionId, canWrite, viewer, theme }
       .then(async (res) => (res.ok ? ((await res.json()) as ThreadsListResponse) : null))
       .then((body) => {
         const anchor = body?.threads.find((t) => t.id === linked)?.anchor;
-        if (anchor?.type === 'live-range' && anchor.tab) setSelectedTab(anchor.tab);
+        // Unless the viewer picked a tab while this loaded.
+        if (anchor?.type === 'live-range' && anchor.tab) setSelectedTab((current) => (current === MAIN_TAB ? anchor.tab! : current));
       })
       .catch(() => undefined);
   }, [versionId]);

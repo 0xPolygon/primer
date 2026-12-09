@@ -14,11 +14,11 @@ export const WIDGET_LABELS_MAP = 'widgetLabels';
  * whatever people did since the state was fetched.
  */
 export async function patchLiveDoc(documentId: string, by: HubAttribution, edit: (ydoc: Y.Doc) => void): Promise<void> {
-  await withLiveDoc(documentId, async ({ ydoc }) => {
+  await withLiveDoc(documentId, async ({ ydoc, state }) => {
     const before = Y.encodeStateVector(ydoc);
     ydoc.transact(() => edit(ydoc));
     const update = Y.encodeStateAsUpdate(ydoc, before);
-    checkEditResult(ydoc);
+    checkEditResult(state, update);
     await patchDoc(documentId, update, by);
   });
 }

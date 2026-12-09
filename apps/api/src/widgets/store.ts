@@ -269,7 +269,6 @@ async function publishWidgetInner(
       code: 'widget_invalid',
       message: 'The current draft is not the preview you saw (its records may have changed).',
       fix: 'Draft again, look at the new preview, and publish its previewHash.',
-      previewHash: rendered.hash,
     };
   }
   const updated = await db

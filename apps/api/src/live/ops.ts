@@ -280,6 +280,14 @@ export async function applyOps(doc: PmNode, ops: LiveOp[]): Promise<{ doc: PmNod
           return true;
         });
         track(index, nodes);
+        const $from = tr.doc.resolve(from.pos);
+        if (!$from.parent.canReplace($from.index(), $from.index() + tr.doc.slice(from.pos, end).content.childCount, Fragment.fromArray(nodes))) {
+          throw new OpsError(
+            index,
+            `These blocks can't replace those inside a ${$from.parent.type.name}.`,
+            'A column list holds columns, and a column holds content blocks: replace like with like.',
+          );
+        }
         tr.replaceWith(from.pos, end, nodes);
         break;
       }
