@@ -42,6 +42,7 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): v
     const [row] = await db
       .select({
         versionId: versions.id,
+        versionNumber: versions.versionNumber,
         documentId: versions.documentId,
         uploaderId: documents.uploaderId,
         visibility: documents.visibility,
@@ -64,7 +65,7 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): v
 
     await transactionWithRecord(user, async (tx, record) => {
       await tx.update(versions).set({ versionNote }).where(eq(versions.id, versionId));
-      record({ documentId: row.documentId, versionId, type: 'version-note-updated', payload: {} });
+      record({ documentId: row.documentId, versionId, type: 'version-note-updated', payload: { versionNumber: row.versionNumber, note: versionNote } });
     });
 
     const [updated] = await db

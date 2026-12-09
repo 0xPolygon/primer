@@ -553,7 +553,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
             sizeBytes: transformedBytes.byteLength,
             versionNote: null,
           });
-          record({ documentId, versionId, type: 'document-created', payload: { visibility } });
+          record({ documentId, versionId, type: 'document-created', payload: { title, visibility } });
         });
       } catch (e) {
         try { await deps.storage.delete(storageKey); } catch {}

@@ -231,9 +231,13 @@ export function registerExternalShareAdminRoutes(
           eq(externalRecipients.shareId, share.id), // recipient must belong to THIS doc's share
           isNull(externalRecipients.revokedAt),
         ))
-        .returning({ id: externalRecipients.id });
+        .returning({ id: externalRecipients.id, email: externalRecipients.email });
       if (revoked.length > 0) {
-        record({ documentId: docId, type: 'external-recipient-removed', payload: { shareId: share.id, recipientId } });
+        record({
+          documentId: docId,
+          type: 'external-recipient-removed',
+          payload: { shareId: share.id, recipientId, email: revoked[0].email },
+        });
       }
       return revoked;
     });
@@ -254,7 +258,7 @@ export function registerExternalShareAdminRoutes(
     const body = (await c.req.json().catch(() => null)) as PublishExternalShareRequest | null;
     const versionId = typeof body?.versionId === 'string' ? body.versionId : '';
     const [version] = await db
-      .select({ id: versions.id })
+      .select({ id: versions.id, versionNumber: versions.versionNumber })
       .from(versions)
       .where(and(eq(versions.id, versionId), eq(versions.documentId, docId)));
     if (!version) return c.json({ error: 'invalid_version' }, 400);
@@ -263,7 +267,12 @@ export function registerExternalShareAdminRoutes(
       await tx.update(externalShares)
         .set({ publishedVersionId: version.id })
         .where(eq(externalShares.id, share.id));
-      record({ documentId: docId, versionId: version.id, type: 'external-share-published', payload: { shareId: share.id } });
+      record({
+        documentId: docId,
+        versionId: version.id,
+        type: 'external-share-published',
+        payload: { shareId: share.id, versionNumber: version.versionNumber },
+      });
     });
     logger.info({ docId, shareId: share.id, versionId }, 'external share published');
     return c.json({ ok: true });

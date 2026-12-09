@@ -33,6 +33,7 @@ import {
   type EventRowDTO,
   type PrimerEventPayloads,
   type PrimerEventType,
+  type RecordPerson,
 } from '@polygonlabs/primer-api-types';
 import {
   canRead,
@@ -381,6 +382,11 @@ export interface ChangeRecord<T extends PrimerEventType = PrimerEventType> {
   versionId?: string;
   type: T;
   payload: PrimerEventPayloads[T];
+}
+
+/** A person as a record names them. */
+export function recordPerson(u: { id: string; email: string; displayName: string }): RecordPerson {
+  return { id: u.id, email: u.email, name: u.displayName };
 }
 
 export type RecordChange = <T extends PrimerEventType>(record: ChangeRecord<T>) => void;

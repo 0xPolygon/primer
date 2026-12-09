@@ -67,6 +67,8 @@ restore, comment edits and deletions, reopening a thread) adds one `primer`
 event with audience `author`, so the actor and the document owner read it.
 Every event carries `via`: the session or the authorization (and its label at
 write time) that made it, plus the `Primer-Agent` label if one was sent.
+Payloads carry the facts themselves (who was added, with which role; which
+recipient; the old and new values), never comment bodies.
 `PrimerEventPayloads` in `@polygonlabs/primer-api-types` lists the types.
 
 **Artifact-originated submissions: where the gates sit.** When an artifact

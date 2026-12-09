@@ -590,33 +590,42 @@ export const MAX_EVENTS_PER_BATCH = 100;
  *  (or beneath it); a client write is refused. */
 export const PRIMER_EVENT_NAMESPACE = 'primer';
 
-/** The changes Primer records as events in `primer`. Each row's `authorId` is
- *  the principal and `via` says which authorization made the change. They
- *  carry audience `author`: the acting principal and the document owner read
- *  them. Payloads hold ids and new values only. */
+/** A person as a record names them: as they were when the change was made. */
+export interface RecordPerson {
+  id: string;
+  email: string;
+  name: string;
+}
+
+/** The changes Primer records as events in `primer` (spec D7). Each row's
+ *  `authorId` is the principal and `via` says which authorization made the
+ *  change. They carry audience `author`: the acting principal and the
+ *  document owner read them. Payloads carry the facts themselves, so a record
+ *  reads correctly after the rows it names change; comment records carry ids,
+ *  never bodies. */
 export interface PrimerEventPayloads {
-  'document-created': { visibility: 'org' | 'private' };
-  'document-updated': { fields: ('title' | 'description')[] };
-  'visibility-changed': { visibility: 'org' | 'private' };
-  'document-deleted': Record<string, never>;
-  'document-restored': Record<string, never>;
+  'document-created': { title: string; visibility: 'org' | 'private' };
+  'document-updated': {
+    title?: { from: string; to: string };
+    description?: { from: string | null; to: string | null };
+  };
+  'visibility-changed': { from: 'org' | 'private'; to: 'org' | 'private' };
+  'document-deleted': { title: string };
+  'document-restored': { title: string };
   'version-added': { versionNumber: number };
-  'version-note-updated': Record<string, never>;
-  'collaborator-added': { userId: string; role: CollaboratorRole };
-  'collaborator-role-changed': { userId: string; role: CollaboratorRole };
-  'collaborator-removed': { userId: string };
+  'version-note-updated': { versionNumber: number; note: string | null };
+  'collaborator-added': { person: RecordPerson; role: CollaboratorRole };
+  'collaborator-role-changed': { person: RecordPerson; from: CollaboratorRole; to: CollaboratorRole };
+  'collaborator-removed': { person: RecordPerson; role: CollaboratorRole };
   'external-share-created': { shareId: string };
   'external-share-revoked': { shareId: string };
-  'external-share-published': { shareId: string };
+  'external-share-published': { shareId: string; versionNumber: number };
   'external-recipient-added': { shareId: string; recipientId: string; email: string };
-  'external-recipient-removed': { shareId: string; recipientId: string };
+  'external-recipient-removed': { shareId: string; recipientId: string; email: string };
   'thread-reopened': { threadId: string };
   'comment-edited': { threadId: string; commentId: string };
   'comment-deleted': { threadId: string; commentId: string };
   'comment-restored': { threadId: string; commentId: string };
-  /** The actor filed the document in one of their own folders, or took it out.
-   *  The folder is private to them, so the payload names nothing. */
-  'document-filed': Record<string, never>;
 }
 
 export type PrimerEventType = keyof PrimerEventPayloads;
