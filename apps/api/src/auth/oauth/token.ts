@@ -194,13 +194,15 @@ async function handleRefresh(c: Context, body: URLSearchParams, issuer: string) 
     const row = (await refreshByHash(tx, tokenHash, true))[0];
     if (!row) return { error: 'invalid_grant', description: 'authorization was revoked' };
 
+    // A logged-out family stays dead without taking sibling logins with it.
+    if (row.revokedAt !== null) return { error: 'invalid_grant', description: 'refresh_token no longer valid' };
     // A rotated token presented again means it was captured: revoke the grant
     // under the lock that detected it, so no concurrent refresh slips through.
     if (row.rotatedAt !== null) {
       await deleteGrant(tx, null, grant.id);
       return { error: 'invalid_grant', description: 'refresh_token reuse detected', reuse: grant.id };
     }
-    if (row.revokedAt !== null || new Date(row.expiresAt).getTime() < Date.now()) {
+    if (new Date(row.expiresAt).getTime() < Date.now()) {
       return { error: 'invalid_grant', description: 'refresh_token no longer valid' };
     }
     if (row.clientId !== clientId) return { error: 'invalid_client', description: 'client_id mismatch' };
