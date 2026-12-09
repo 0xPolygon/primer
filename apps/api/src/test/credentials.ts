@@ -2,7 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { v7 as uuidv7 } from 'uuid';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import type { ApiTokenScope, ConsentScope } from '@polygonlabs/primer-api-types';
+import { expandBundles } from '@polygonlabs/primer-api-types';
 import { createApp, type AppDeps } from '../app.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, oauthAccessTokens, oauthClients } from '../db/schema.ts';
@@ -10,6 +11,7 @@ import { generateToken } from '../auth/tokens.ts';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
+import { createGrant } from '../auth/oauth/grants.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
@@ -45,26 +47,47 @@ export async function seedKey(
   return { id, token };
 }
 
-/** An OAuth access token minted before grants existed (no grant_id). */
-export async function seedLegacyOAuthToken(userId: string): Promise<string> {
+async function seedClient(name: string): Promise<string> {
   const clientId = `client-${uuidv7()}`;
   await db.insert(oauthClients).values({
     id: uuidv7(),
     clientId,
-    clientName: 'Legacy client',
+    clientName: name,
     redirectUris: ['http://localhost/cb'],
     grantTypes: ['authorization_code'],
   });
+  return clientId;
+}
+
+async function seedAccessToken(
+  userId: string,
+  clientId: string,
+  grantId: string | null,
+  scopes: readonly string[],
+): Promise<string> {
   const { token, tokenHash } = generateAccessToken();
   await db.insert(oauthAccessTokens).values({
     id: uuidv7(),
     tokenHash,
     userId,
     clientId,
-    scopes: ['primer'],
+    grantId,
+    scopes: [...scopes],
     expiresAt: new Date(Date.now() + 3600_000),
   });
   return token;
+}
+
+/** An OAuth grant for `userId` consenting to `bundles`, and an access token on it. */
+export async function seedGrant(userId: string, label: string, bundles: ConsentScope[]): Promise<string> {
+  const clientId = await seedClient(label);
+  const grant = await createGrant({ userId, clientId, label, scopes: expandBundles(bundles), resourcePath: '/mcp' });
+  return seedAccessToken(userId, clientId, grant.id, grant.scopes);
+}
+
+/** An OAuth access token minted before grants existed (no grant_id). */
+export async function seedLegacyOAuthToken(userId: string): Promise<string> {
+  return seedAccessToken(userId, await seedClient('Legacy client'), null, ['primer']);
 }
 
 export function bearer(token: string, extra: Record<string, string> = {}): Record<string, string> {

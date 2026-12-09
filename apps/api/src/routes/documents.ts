@@ -13,7 +13,7 @@ import {
   canRead, canEdit, canManage, effectiveRole, loadCollaboratorRole,
   type Visibility,
 } from '../lib/permissions.ts';
-import { tokenScopes } from '../auth/scopes.ts';
+import { hasScope, insufficientScope } from '../auth/scopes.ts';
 
 export function registerDocumentRoutes(
   app: Hono<{ Variables: AppVariables }>,
@@ -159,12 +159,8 @@ export function registerDocumentRoutes(
       updates.visibility = payload.visibility;
       // Narrowing to private needs documents:write (the route's scope);
       // widening to org also needs documents:publish. canManage below still applies.
-      const scopes = tokenScopes(c);
-      if (scopes !== null && payload.visibility === 'org' && !scopes.includes('documents:publish')) {
-        return c.json(
-          { error: 'insufficient_scope', message: 'This authorization lacks the "documents:publish" scope.' },
-          403,
-        );
+      if (payload.visibility === 'org' && !hasScope(c, 'documents:publish')) {
+        return insufficientScope(c, 'documents:publish');
       }
     }
 
@@ -279,14 +275,26 @@ export function registerDocumentRoutes(
     }
     if (!canManage(eff)) return c.json({ error: 'forbidden' }, 403);
 
-    if (existing.deletedAt !== null) {
-      const ageMs = Date.now() - existing.deletedAt.getTime();
+    // Restoring brings back any unrevoked external share, so that needs
+    // documents:share_external too. Checked under the row lock, so the share
+    // state read is the one the restore acts on.
+    const outcome = await db.transaction(async (tx) => {
+      const [locked] = (await tx.execute(sql`
+        SELECT deleted_at AS "deletedAt",
+               EXISTS(SELECT 1 FROM external_shares WHERE document_id = ${docId} AND revoked_at IS NULL) AS "shared"
+        FROM documents WHERE id = ${docId} FOR UPDATE
+      `)) as unknown as { deletedAt: Date | string | null; shared: boolean }[];
+      if (!locked || locked.deletedAt === null) return 'ok' as const;
       const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-      if (ageMs > THIRTY_DAYS_MS) {
-        return c.json({ error: 'restore_window_expired', message: 'Restore window has expired.' }, 409);
-      }
-      await db.update(documents).set({ deletedAt: null, deletedVia: user.via }).where(eq(documents.id, docId));
+      if (Date.now() - new Date(locked.deletedAt).getTime() > THIRTY_DAYS_MS) return 'expired' as const;
+      if (locked.shared && !hasScope(c, 'documents:share_external')) return 'needs_share_external' as const;
+      await tx.update(documents).set({ deletedAt: null, deletedVia: user.via }).where(eq(documents.id, docId));
+      return 'ok' as const;
+    });
+    if (outcome === 'expired') {
+      return c.json({ error: 'restore_window_expired', message: 'Restore window has expired.' }, 409);
     }
+    if (outcome === 'needs_share_external') return insufficientScope(c, 'documents:share_external');
 
     const [uploader] = await db
       .select({ displayName: users.displayName })

@@ -12,7 +12,7 @@ import { logger } from '../logger.ts';
 import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import {
-  canRead, canEdit, effectiveRole, loadCollaboratorRole, type Visibility,
+  canRead, canEdit, effectiveRole, loadCollaboratorRole, resolveCreateVisibility, type Visibility,
 } from '../lib/permissions.ts';
 import {
   DEFAULT_EVENTS_PAGE_SIZE,
@@ -36,13 +36,19 @@ export type PrimerErrorCode =
   | 'not_found'
   | 'bad_request'
   | 'rate_limited'
-  | 'network';
+  | 'network'
+  | 'insufficient_scope';
 
 export interface TextContent { type: 'text'; text: string; }
 export interface ToolResult { isError?: boolean; content: TextContent[]; }
 import type { AuthUser } from '../app.ts';
 export type { AuthUser };
-export type ToolHandler = (args: Record<string, unknown>, user: AuthUser) => Promise<ToolResult>;
+/** `scopes` is the request's bearer scopes; null (or absent) for a session. */
+export type ToolHandler = (
+  args: Record<string, unknown>,
+  user: AuthUser,
+  scopes?: readonly ApiTokenScope[] | null,
+) => Promise<ToolResult>;
 
 export interface ToolDeps {
   storage: Storage;
@@ -473,7 +479,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       return ok({ markdown, threadCount: threadDTOs.length });
     },
 
-    primer_create_document: async (args, user) => {
+    primer_create_document: async (args, user, scopes) => {
       // Mirror POST /api/upload from routes/upload.ts, but with inline content.
       const title = typeof args.title === 'string' ? args.title.trim() : '';
       const description = typeof args.description === 'string' ? args.description.trim() || undefined : undefined;
@@ -482,6 +488,13 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
 
       if (!title) return err('bad_request', 'title is required');
       if (!content) return err('bad_request', 'content is required');
+      if (args.visibility !== undefined && args.visibility !== 'org' && args.visibility !== 'private') {
+        return err('bad_request', "visibility must be 'org' or 'private'");
+      }
+      const visibility = resolveCreateVisibility(user, scopes ?? null, args.visibility);
+      if (typeof visibility !== 'string') {
+        return err('insufficient_scope', `Making a document visible to the organization needs the "share" scope.`);
+      }
 
       let preparedHtml: string;
       if (format === 'markdown') {
@@ -519,6 +532,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
             title,
             description: description ?? null,
             uploaderId: user.id,
+            visibility,
             createdVia: user.via,
           });
           await tx.insert(versions).values({
@@ -540,6 +554,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         documentId,
         versionId,
         versionNumber: 1,
+        visibility,
         url: `${deps.apiBaseUrl}/d/${documentId}`,
       });
     },
@@ -1179,12 +1194,14 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
     inputSchema: { versionId: z.string().optional(), documentId: z.string().optional() },
   },
   primer_create_document: {
-    description: 'Create a new Primer document and upload the initial version. Returns the doc URL.',
+    description:
+      "Create a new Primer document and upload the initial version. Returns the doc URL. It is private to you unless visibility is 'org' (everyone in the organization can open it), which needs the share scope; choose org where the document is meant for others or when asked.",
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),
       content: z.string(),
       format: z.enum(['html', 'markdown']),
+      visibility: z.enum(['org', 'private']).optional(),
     },
   },
   primer_add_version: {
