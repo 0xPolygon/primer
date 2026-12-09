@@ -12,13 +12,17 @@ updated when they sign in.
   connections then recheck and close.
 - A disabled person cannot sign in: the sign-in callback shows a page saying their access is turned off. No credential
   of theirs resolves, even one created in a race with the deactivation.
-- `active` set back to `true` clears the mark. Nothing revoked comes back: the person signs in again and creates new
-  keys and connections.
+- `active` set back to `true` clears the mark. Nothing revoked comes back, and any credential issued in a race with the
+  deactivation is cleared too: the person signs in again and creates new keys and connections.
+- Deactivation and reactivation apply to every principal with the person's email, so a second row for the same person
+  (a provisional row and a sign-in row, or a recreated account) never keeps access.
 - Suspension in the identity provider is not a deprovisioning signal (Okta does not send it over SCIM).
-- A SCIM user's `id` is the Primer user id; its `userName` and email are the person's email, matched case-insensitively.
+- A SCIM user's `id` is the Primer user id. Its `userName` must be the person's email, the one they sign in with; it is
+  matched case-insensitively.
 - Create (`POST /Users`) links to the person with that email when they have signed in before. Otherwise Primer adds a
   provisional person (id `scim:…`) that their first sign-in with the same email adopts, so the identity provider can
-  deactivate someone who was assigned but never signed in.
+  deactivate someone who was assigned but never signed in. The adopting sign-in's subject is recorded, so a later email
+  change keeps the person, and an address reassigned to someone else never inherits them.
 - `PUT` and `PATCH` change only `active`. Primer keeps the name and email it gets at sign-in.
 
 Endpoints, under `<origin>/scim/v2`:
