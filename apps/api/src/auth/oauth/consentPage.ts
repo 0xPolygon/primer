@@ -25,11 +25,15 @@ export const esc = (s: string) =>
 
 export function htmlPage(c: Context, title: string, body: string, status = 200) {
   return c.html(
-    `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>
-<style>body{font-family:system-ui;max-width:38rem;margin:2rem auto;line-height:1.5;padding:0 1rem}
-.note{background:#f6f6f6;padding:.5rem .75rem;border-radius:.25rem;font-size:.9em;color:#333}
-label{display:block;margin:.35rem 0}button{padding:.5rem 1rem;margin-right:.5rem}
-input[type=text]{width:100%;padding:.4rem;box-sizing:border-box}</style>
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
+<style>:root{color-scheme:light dark}
+body{font-family:system-ui;max-width:38rem;margin:2rem auto;line-height:1.5;padding:0 1rem}
+h1{font-size:1.5rem;line-height:1.3}
+.note{background:#f4f4f5;padding:.5rem .75rem;border-radius:.25rem;font-size:.9em;color:#27272a}
+label{display:block;margin:.35rem 0}button{padding:.5rem 1rem;margin-right:.5rem;font:inherit;border-radius:.375rem}
+button.primary{background:#18181b;color:#fff;border:1px solid #18181b}
+input[type=text]{width:100%;padding:.4rem;box-sizing:border-box;font:inherit}
+@media (prefers-color-scheme:dark){.note{background:#27272a;color:#e4e4e7}button.primary{background:#fafafa;color:#18181b;border-color:#fafafa}}</style>
 ${body}`,
     status as 200,
   );
@@ -176,9 +180,9 @@ export function renderConsent(
       ? `<label><input type="checkbox" name="full_access" value="on"> <strong>Full access</strong>: everything above, including acting as you</label>`
       : '';
   const device = opts.unverifiedLabel
-    ? `<p class="note">Unverified: the app's name${clientLabel ? ' and the device label' : ''} are supplied by the device itself.${
-        clientLabel ? ` Device label (unverified): &ldquo;${esc(clientLabel)}&rdquo;.` : ''
-      }${opts.userCode ? ` Check that your device shows the code <strong>${esc(opts.userCode)}</strong>.` : ''}</p>`
+    ? `<p class="note">The device supplies the app name${clientLabel ? ` and its own label, &ldquo;${esc(clientLabel)}&rdquo;` : ''}; Primer has not verified them.${
+        opts.userCode ? ` Check that your device shows the code <strong>${esc(opts.userCode)}</strong>.` : ''
+      }</p>`
     : '';
   return htmlPage(
     c,
@@ -194,7 +198,7 @@ ${boxes}
 ${full}
 </fieldset>
 <label>Name this access <input type="text" name="label" maxlength="64" value="${esc(name)}"></label>
-<button type="submit" name="decision" value="allow">Allow</button>
+<button class="primary" type="submit" name="decision" value="allow">Allow</button>
 <button type="submit" name="decision" value="deny">Deny</button>
 </form>`,
   );

@@ -78,7 +78,7 @@ function ScopeList({ scopes }: { scopes: readonly ApiTokenScope[] }) {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-neutral-500 dark:text-neutral-500">{label}</dt>
+      <dt className="text-neutral-500 dark:text-neutral-400">{label}</dt>
       <dd>{value}</dd>
     </div>
   );
@@ -243,7 +243,7 @@ function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: Create
         setName('');
       }}
     >
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <input
           type="text"
           value={name}
@@ -251,7 +251,7 @@ function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: Create
           onChange={(e) => setName(e.target.value)}
           placeholder={placeholder}
           aria-label="Name"
-          className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-900 placeholder:text-neutral-500 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-400"
+          className="min-w-48 flex-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-900 placeholder:text-neutral-500 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-400"
         />
         <select
           value={expiry}
