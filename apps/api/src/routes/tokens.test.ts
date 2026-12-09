@@ -379,6 +379,21 @@ describe('POST /api/tokens', () => {
     });
   });
 
+  it('expired keys do not count toward the active-token cap', async () => {
+    await withApp(async (app) => {
+      const userId = await seedUser();
+      for (let i = 0; i < 25; i++) {
+        await seedToken({ userId, name: `old${i}`, expiresAt: new Date(Date.now() - 1000) });
+      }
+      const res = await app.request('/api/tokens', {
+        method: 'POST',
+        headers: asUserJson(userId),
+        body: JSON.stringify({ name: 'fresh', scopes: ['read'] }),
+      });
+      expect(res.status).toBe(201);
+    });
+  });
+
   it('enforces the active-token cap; revoked tokens do not count', async () => {
     await withApp(async (app) => {
       const userId = await seedUser();

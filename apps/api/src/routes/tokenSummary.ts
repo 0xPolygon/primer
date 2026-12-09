@@ -147,7 +147,7 @@ export async function mintTokenForUser(
   const countRows = (await db.execute(sql`
     SELECT count(*)::int AS count
     FROM api_tokens
-    WHERE user_id = ${userId} AND revoked_at IS NULL
+    WHERE user_id = ${userId} AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
   `)) as unknown as { count: number }[];
   if ((countRows[0]?.count ?? 0) >= MAX_ACTIVE_TOKENS_PER_USER) {
     return 'token_limit';
