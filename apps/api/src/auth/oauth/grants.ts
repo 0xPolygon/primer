@@ -73,8 +73,9 @@ async function findGrant(userId: string, clientId: string): Promise<GrantRow | n
   return rows[0] ? toGrant(rows[0]) : null;
 }
 
-export async function getGrant(id: string): Promise<GrantRow | null> {
-  const rows = (await db.execute(sql`${SELECT_GRANT} WHERE g.id = ${id} LIMIT 1`)) as unknown as DbGrantRow[];
+/** `exec`: a transaction already holding the grant's lock reads through itself. */
+export async function getGrant(id: string, exec: Pick<typeof db, 'execute'> = db): Promise<GrantRow | null> {
+  const rows = (await exec.execute(sql`${SELECT_GRANT} WHERE g.id = ${id} LIMIT 1`)) as unknown as DbGrantRow[];
   return rows[0] ? toGrant(rows[0]) : null;
 }
 
