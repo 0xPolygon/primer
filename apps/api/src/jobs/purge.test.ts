@@ -59,6 +59,20 @@ describe('purgeExpiredDocuments', () => {
     }
   });
 
+  it('keeps an expired live document while y/hub is not configured, to retry later', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'primer-purge-live-'));
+    try {
+      const storage = new FilesystemStorage(root);
+      const { documentId } = await seedExpiredDoc(31, storage);
+      await db.update(documents).set({ mode: 'live' }).where(eq(documents.id, documentId));
+      const report = await purgeExpiredDocuments({ storage });
+      expect(report.purgedDocumentIds).not.toContain(documentId);
+      expect(await db.select({ id: documents.id }).from(documents).where(eq(documents.id, documentId))).toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('runs one purge when two instances tick at once', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-purge-lock-'));
     try {

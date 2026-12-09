@@ -127,10 +127,13 @@ async function recheckLocal(match: AccessMatch): Promise<void> {
 async function recheckLiveSockets(match: AccessMatch): Promise<void> {
   try {
     const documentIds = 'documentId' in match ? [match.documentId] : await liveDocumentsOf(match);
+    let allRechecked = true;
     for (let i = 0; i < documentIds.length; i += RECHECK_BATCH) {
-      await Promise.all(documentIds.slice(i, i + RECHECK_BATCH).map((id) => recheckLiveDoc(id)));
+      const done = await Promise.all(documentIds.slice(i, i + RECHECK_BATCH).map((id) => recheckLiveDoc(id)));
+      if (done.includes(false)) allRechecked = false;
     }
-    if ('credentialHash' in match || 'grantId' in match) await forgetCredential(match);
+    // A failed recheck keeps the credential's documents, so a later recheck still finds them.
+    if (allRechecked && ('credentialHash' in match || 'grantId' in match)) await forgetCredential(match);
   } catch (err) {
     logger.warn({ error: String(err) }, 'live socket recheck after an access change failed');
   }
