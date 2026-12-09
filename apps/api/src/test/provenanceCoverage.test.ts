@@ -20,9 +20,10 @@ import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './crede
  * made it, readable through the API: `via` on the comment, the thread's
  * resolution or the event it wrote, or else a `primer` event. COVERED drives
  * each write route and MCP write tool through one API key and reads back the
- * `via` it left. SELF lists the only token-callable writes with no document
- * to record on: a bearer revoking its own credential, which is all it may
- * revoke (checked below). A write in neither map fails the test.
+ * `via` it left. Two lists hold the only token-callable writes with no
+ * document to record on, each checked below: SELF, a bearer revoking its own
+ * credential, which is all it may revoke; and PERSONAL, the caller's own
+ * folders, which no one else sees. A write in none of them fails the test.
  */
 
 const ANCHOR = { type: 'text-range', selectorText: 't', prefix: '', suffix: '', containerPath: 'body' };
@@ -155,6 +156,12 @@ const COVERED: Record<string, Step> = {
     const listed = await ok(app.request(`/api/documents/${s.documentId}/events?namespace=padd`, { headers: h }));
     return [((await listed.json()) as EventsListResponse).events.find((e) => e.id === written.id)?.via];
   },
+  'PUT /api/documents/:docId/folder': async (app, h, s) => {
+    const res = await json(app, h, 'POST', '/api/folders', { name: 'Filed' });
+    const { id } = (await res.json()) as { id: string };
+    await json(app, h, 'PUT', `/api/documents/${s.documentId}/folder`, { folderId: id });
+    return recorded(app, h, s.documentId, 'document-filed');
+  },
   'POST /api/documents/:docId/collaborators': async (app, h, s) => {
     await json(app, h, 'POST', `/api/documents/${s.documentId}/collaborators`, { userId: PEER, role: 'responder' });
     return recorded(app, h, s.documentId, 'collaborator-added');
@@ -220,7 +227,10 @@ const COVERED: Record<string, Step> = {
 };
 
 /** A bearer may call these only on its own credential. */
-const SELF = ['DELETE /api/authorizations/:kind/:id', 'DELETE /api/tokens/:id'];
+const SELF = ['DELETE /api/tokens/:id'];
+
+/** The caller's own folders: per person, seen by no one else, on no document. */
+const PERSONAL = ['POST /api/folders', 'PATCH /api/folders/:folderId', 'DELETE /api/folders/:folderId'];
 
 function requiredWrites(): string[] {
   const routes = ROUTE_SCOPES.filter((r) => r.method !== 'GET' && r.path !== '/mcp').map((r) => `${r.method} ${r.path}`);
@@ -237,7 +247,7 @@ async function seedPeople(): Promise<void> {
 
 describe('write record coverage (D7)', () => {
   it('every write a token can call is covered', () => {
-    expect([...Object.keys(COVERED), ...SELF].sort()).toEqual(requiredWrites());
+    expect([...Object.keys(COVERED), ...SELF, ...PERSONAL].sort()).toEqual(requiredWrites());
   });
 
   it('each covered write is recoverable through the API with the key that made it', async () => {
@@ -260,18 +270,38 @@ describe('write record coverage (D7)', () => {
     const other = await seedKey(OWNER, 'other', ALL);
     await withCredentialApp(async (app) => {
       const del = (path: string) => app.request(path, { method: 'DELETE', headers: bearer(mine.token) });
-      expect([403, 404]).toContain((await del(`/api/authorizations/api_key/${other.id}`)).status);
+      const authz = await del(`/api/authorizations/api_key/${other.id}`);
+      expect(authz.status).toBe(403);
+      expect(((await authz.json()) as { error: string }).error).toBe('session_required');
       expect([403, 404]).toContain((await del(`/api/tokens/${other.id}`)).status);
-      expect((await app.request('/api/authorizations', { headers: bearer(other.token) })).status).toBe(200);
+      expect((await app.request('/api/me', { headers: bearer(other.token) })).status).toBe(200);
       expect((await del(`/api/tokens/${mine.id}`)).status).toBe(200);
-      expect((await app.request('/api/authorizations', { headers: bearer(mine.token) })).status).toBe(401);
+      expect((await app.request('/api/me', { headers: bearer(mine.token) })).status).toBe(401);
+    });
+  });
+
+  it("a bearer's folder writes reach only its principal's own folders", async () => {
+    await seedPeople();
+    const mine = await seedKey(OWNER, 'mine', ALL);
+    await withCredentialApp(async (app) => {
+      const peerFolder = await json(app, asUser(PEER), 'POST', '/api/folders', { name: 'Peer' });
+      const { id: peerId } = (await peerFolder.json()) as { id: string };
+      const h = bearer(mine.token);
+      const own = await json(app, h, 'POST', '/api/folders', { name: 'Mine' });
+      const { id: ownId } = (await own.json()) as { id: string };
+      await json(app, h, 'PATCH', `/api/folders/${ownId}`, { name: 'Renamed' });
+      const req = (method: string, path: string, body?: unknown) =>
+        app.request(path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+      expect((await req('PATCH', `/api/folders/${peerId}`, { name: 'x' })).status).toBe(404);
+      expect((await req('DELETE', `/api/folders/${peerId}`)).status).toBe(404);
+      expect((await req('DELETE', `/api/folders/${ownId}`)).status).toBe(204);
     });
   });
 
   it('two changes to one document through two authorizations are both in the events API', async () => {
     await seedPeople();
     const key = await seedKey(OWNER, 'padd', ALL);
-    const grant = await seedGrant(OWNER, 'AidenHQ', ['read', 'write', 'share']);
+    const grant = await seedGrant(OWNER, 'Connector', ['read', 'write', 'share']);
     await withCredentialApp(async (app) => {
       const res = await ok(app.request('/api/upload', { method: 'POST', headers: asUser(OWNER), body: form('Doc') }));
       const { documentId } = (await res.json()) as UploadResponse;
@@ -282,7 +312,7 @@ describe('write record coverage (D7)', () => {
       expect(events.map((e) => [e.type, e.authorId, e.via?.kind, e.via?.label])).toEqual([
         ['document-created', OWNER, 'session', null],
         ['visibility-changed', OWNER, 'api_key', 'padd'],
-        ['collaborator-added', OWNER, 'oauth_grant', 'AidenHQ'],
+        ['collaborator-added', OWNER, 'oauth_grant', 'Connector'],
       ]);
       expect(events[1].via?.authId).toBe(key.id);
       expect(events[2].payload).toEqual({ userId: PEER, role: 'editor' });

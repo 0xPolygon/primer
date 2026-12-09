@@ -27,7 +27,7 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw, { allowFull: true });
+    const parsed = parseCreateTokenBody(raw, { allowFull: true, defaultExpiry: true });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }

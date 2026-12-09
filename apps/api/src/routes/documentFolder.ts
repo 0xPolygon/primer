@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import type { AppVariables } from '../app.ts';
 import { documents, folders, documentFolders } from '../db/schema.ts';
 import { db } from '../db/client.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 import {
   canRead,
   effectiveRole,
@@ -36,7 +37,8 @@ async function folderBelongsTo(folderId: string, userId: string): Promise<boolea
 
 export function registerDocumentFolderRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.put('/api/documents/:docId/folder', async (c) => {
-    const userId = c.get('user').id;
+    const user = c.get('user');
+    const userId = user.id;
     const docId = c.req.param('docId');
     const body = await c.req.json().catch(() => null);
     if (body === null || (body.folderId !== null && typeof body.folderId !== 'string')) {
@@ -45,22 +47,26 @@ export function registerDocumentFolderRoutes(app: Hono<{ Variables: AppVariables
     if (!(await canReadDoc(docId, userId))) {
       return c.json({ error: 'not_found' }, 404);
     }
-    if (body.folderId === null) {
-      await db
-        .delete(documentFolders)
-        .where(and(eq(documentFolders.userId, userId), eq(documentFolders.documentId, docId)));
-      return c.body(null, 204);
-    }
-    if (!(await folderBelongsTo(body.folderId, userId))) {
+    const folderId: string | null = body.folderId;
+    if (folderId !== null && !(await folderBelongsTo(folderId, userId))) {
       return c.json({ error: 'folder_forbidden' }, 403);
     }
-    await db
-      .insert(documentFolders)
-      .values({ userId, documentId: docId, folderId: body.folderId })
-      .onConflictDoUpdate({
-        target: [documentFolders.userId, documentFolders.documentId],
-        set: { folderId: body.folderId },
-      });
+    await transactionWithRecord(user, async (tx, record) => {
+      if (folderId === null) {
+        await tx
+          .delete(documentFolders)
+          .where(and(eq(documentFolders.userId, userId), eq(documentFolders.documentId, docId)));
+      } else {
+        await tx
+          .insert(documentFolders)
+          .values({ userId, documentId: docId, folderId })
+          .onConflictDoUpdate({
+            target: [documentFolders.userId, documentFolders.documentId],
+            set: { folderId },
+          });
+      }
+      record({ documentId: docId, type: 'document-filed', payload: {} });
+    });
     return c.body(null, 204);
   });
 }

@@ -179,9 +179,9 @@ describe('provenance snapshot', () => {
     await db.insert(documents).values({ id: documentId, title: 'Doc', uploaderId: owner });
     await db.insert(versions).values({ id: versionId, documentId, versionNumber: 1, storageKey: 'k', sizeBytes: 0 });
     await db.insert(threads).values({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
-    const headers = bearerWith(await seedGrant(owner, 'AidenHQ', ['read', 'write']));
+    const headers = bearerWith(await seedGrant(owner, 'Agent platform', ['read', 'write']));
     const [{ id: grantId }] = (await db.execute(
-      sql`SELECT id FROM oauth_consents WHERE user_id = ${owner} AND label = 'AidenHQ'`,
+      sql`SELECT id FROM oauth_consents WHERE user_id = ${owner} AND label = 'Agent platform'`,
     )) as unknown as { id: string }[];
 
     await withCredentialApp(async (app) => {
@@ -206,10 +206,10 @@ describe('provenance snapshot', () => {
       const events = ((await (await app.request(`/api/documents/${documentId}/events`, { headers: asUser(owner) })).json()) as {
         events: EventRowDTO[];
       }).events;
-      expect(events.map((e) => e.via?.label)).toEqual(['AidenHQ']);
+      expect(events.map((e) => e.via?.label)).toEqual(['Agent platform']);
       const listed = (await (await app.request(`/api/versions/${versionId}/threads`, { headers: asUser(owner) })).json()) as ThreadsListResponse;
       const comment = listed.threads[0].comments[0];
-      expect(comment.via?.label).toBe('AidenHQ');
+      expect(comment.via?.label).toBe('Agent platform');
       expect(comment.authorDisplayName).toBe('Mock User');
     });
   });

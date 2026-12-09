@@ -47,7 +47,7 @@ async function withApp<T>(
 const keySpec = (t: ReturnType<typeof generateToken>) => ({
   sha256: t.tokenHash,
   prefix: t.tokenPrefix,
-  label: 'AidenHQ',
+  label: 'Agent platform',
   scopes: ['read', 'write', 'share'] as ('read' | 'write' | 'share')[],
 });
 
@@ -112,7 +112,7 @@ describe('provision', () => {
     const t = generateToken();
     const { principalId, keyId } = await provision({ principal, key: keySpec(t) });
     const [listed] = await listKeys(principalId);
-    expect(listed).toMatchObject({ id: keyId, label: 'AidenHQ', prefix: t.tokenPrefix, expiresAt: null, revokedAt: null });
+    expect(listed).toMatchObject({ id: keyId, label: 'Agent platform', prefix: t.tokenPrefix, expiresAt: null, revokedAt: null });
     expect([...listed!.scopes].sort()).toEqual(expandBundles(['read', 'write', 'share']).sort());
     expect(await revokeKey(keyId!)).toEqual({ keyId, changed: true });
     expect(await revokeKey(keyId!)).toEqual({ keyId, changed: false });
