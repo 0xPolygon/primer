@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { listGrants, revokeGrant } from './grants.ts';
 import { DEVICE_CODE_GRANT } from './token.ts';
-import { FORM, ISSUER, consent, register, seedSession, token, withApp, type App } from './testlib.ts';
+import { FORM, ISSUER, REDIRECT_URI, consent, register, seedSession, token, withApp, type App } from './testlib.ts';
 
 const deviceClient = (app: App) =>
   register(app, {
@@ -117,5 +117,63 @@ describe('OAuth device grant', () => {
     );
     expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
     expect(statuses[10]).toBe(429);
+  });
+
+  it('Primer-Agent is refused on consent and device approval, and approves nothing', async () => {
+    const { sid } = await seedSession();
+    const agent = { 'primer-agent': 'researcher; label="Researcher"' };
+    await withApp(async (app) => {
+      const csrfOf = async (page: Response) => /name="csrf" value="([^"]+)"/.exec(await page.text())![1];
+      const post = (path: string, csrf: string, fields: [string, string][], extra: Record<string, string> = {}) =>
+        app.request(path, {
+          method: 'POST',
+          headers: { ...FORM, cookie: `primer_sid=${sid}`, ...extra },
+          body: new URLSearchParams([['csrf', csrf], ['decision', 'allow'], ['scope', 'read'], ...fields]).toString(),
+        });
+
+      // OAuth consent: refused with the header; the same form then still works.
+      const clientId = await register(app, { client_name: 'Claude', redirect_uris: [REDIRECT_URI] });
+      const params = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: 'x'.repeat(43),
+        code_challenge_method: 'S256',
+        state: 's',
+        scope: 'read',
+      });
+      const authorizePage = await app.request(`/oauth/authorize?${params}`, { headers: { cookie: `primer_sid=${sid}` } });
+      const consentCsrf = await csrfOf(authorizePage);
+      const refused = await post('/oauth/consent', consentCsrf, [['label', 'Claude']], agent);
+      expect(refused.status).toBe(400);
+      expect(await errorOf(refused)).toBe('invalid_agent_header');
+      expect(new URL((await post('/oauth/consent', consentCsrf, [['label', 'Claude']])).headers.get('location')!).searchParams.get('code')).toBeTruthy();
+
+      // OAuth device approval.
+      const deviceClientId = await deviceClient(app);
+      const auth = await authorizeDevice(app, deviceClientId, 'read');
+      const devicePage = await app.request(`/oauth/device?user_code=${auth.user_code}`, { headers: { cookie: `primer_sid=${sid}` } });
+      const deviceRefused = await post('/oauth/device/consent', await csrfOf(devicePage), [['label', 'laptop']], agent);
+      expect(await errorOf(deviceRefused)).toBe('invalid_agent_header');
+      await unthrottle(auth.device_code);
+      expect(await errorOf(await poll(app, deviceClientId, auth.device_code))).toBe('authorization_pending');
+
+      // Legacy device approval (session-only JSON route).
+      const legacy = (await (await app.request('/api/device/authorize', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })).json()) as { userCode: string; deviceCode: string };
+      const legacyRefused = await app.request('/api/device/approve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ISSUER, cookie: `primer_sid=${sid}`, ...agent },
+        body: JSON.stringify({ userCode: legacy.userCode }),
+      });
+      expect(await errorOf(legacyRefused)).toBe('invalid_agent_header');
+      const [row] = (await db.execute(
+        sql`SELECT status FROM device_authorizations WHERE user_code = ${legacy.userCode}`,
+      )) as unknown as { status: string }[];
+      expect(row.status).toBe('pending');
+    });
   });
 });

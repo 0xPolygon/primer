@@ -89,12 +89,26 @@ describe('OAuth end to end', () => {
       const me = await app.request('/api/me', { headers: { authorization: `Bearer ${tokens.access_token}` } });
       expect(me.status).toBe(200);
 
+      // Private by default; `share` (in the default bundles) may ask for org.
+      const visibilityOf = async (id: string) =>
+        ((await (
+          await app.request(`/api/documents/${id}`, { headers: { authorization: `Bearer ${tokens.access_token}` } })
+        ).json()) as { document: { visibility: string } }).document.visibility;
+      expect(await visibilityOf(documentId)).toBe('private');
+      const shared = await mcp(app, tokens.access_token, 'tools/call', {
+        name: 'primer_create_document',
+        arguments: { title: 'For the org', content: '<p>hi</p>', format: 'html', visibility: 'org' },
+      });
+      expect(shared.result.isError, shared.result.content?.[0]?.text).toBeFalsy();
+      expect(await visibilityOf((JSON.parse(shared.result.content![0].text) as { documentId: string }).documentId)).toBe('org');
+
       // The default bundles do not include delete.
       const del = await app.request(`/api/documents/${documentId}`, {
         method: 'DELETE',
         headers: { authorization: `Bearer ${tokens.access_token}` },
       });
       expect(del.status).toBe(403);
+      expect(del.headers.get('www-authenticate')).toBe('Bearer error="insufficient_scope", scope="delete"');
       expect(((await del.json()) as { error: string }).error).toBe('insufficient_scope');
     });
   });
