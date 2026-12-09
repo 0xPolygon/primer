@@ -62,6 +62,8 @@ export type AppVariables = {
   };
   /** Set on a recheck of an open connection: resolve, don't slide the session. */
   validateOnly?: boolean;
+  /** A session cookie to send with the response (the session slid). */
+  setCookie?: string;
 };
 
 export interface AppDeps {

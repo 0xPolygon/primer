@@ -88,7 +88,11 @@ export function authMiddleware(
       if (user.via) c.set('user', { ...user, via: user.via });
       else if (c.get('authMethod') === 'bearer') throw new Error('bearer resolver returned no provenance');
       else c.set('user', { ...user, via: sessionProvenance(user.id) });
-      return next();
+      await next();
+      // After the handler, so it reaches every response, however it was built.
+      const cookie = c.get('setCookie');
+      if (cookie) c.header('set-cookie', cookie, { append: true });
+      return;
     }
 
     if (isApiPath(path) || path.startsWith('/auth/') || path === '/mcp') {

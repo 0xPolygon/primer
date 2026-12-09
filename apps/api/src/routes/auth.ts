@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import type { AppDeps, AppVariables } from '../app.ts';
-import { serializeCookie, parseCookie } from '../auth/cookies.ts';
+import { serializeCookie, parseCookie, sessionCookieOpts } from '../auth/cookies.ts';
 import { makeDisabledOktaAdapter, type OktaAdapter } from '../auth/okta.ts';
 import { logger } from '../logger.ts';
 import { sql } from 'drizzle-orm';
@@ -46,9 +46,6 @@ function sanitizeReturnTo(input: string | undefined): string {
   return input;
 }
 
-function cookieOpts(maxAge: number, secure: boolean) {
-  return { maxAge, httpOnly: true, secure, sameSite: 'lax' as const, path: '/' };
-}
 
 export function registerAuthRoutes(
   app: Hono<{ Variables: AppVariables }>,
@@ -57,19 +54,13 @@ export function registerAuthRoutes(
   const adapter: OktaAdapter = deps.oktaAdapter ?? makeDisabledOktaAdapter();
   const sessionCookieName = deps.authCookieName ?? DEFAULT_SESSION_COOKIE;
   const stateCookieName = deps.authStateCookieName ?? DEFAULT_STATE_COOKIE;
-  // Secure flag: prefer explicit COOKIE_SECURE, else derive from AUTH_BASE_URL.
-  // Decoupled from NODE_ENV so an HTTPS deploy that forgets to set NODE_ENV
-  // doesn't silently drop the Secure flag.
-  const secure =
-    process.env.COOKIE_SECURE === 'true' ||
-    (process.env.AUTH_BASE_URL ?? '').startsWith('https://');
 
   app.get('/auth/login', async (c) => {
     try {
       const { url, state, nonce, codeVerifier } = await adapter.buildAuthorizationUrl();
       const returnTo = sanitizeReturnTo(c.req.query('return_to'));
       const payload = encodeState({ state, nonce, codeVerifier, returnTo });
-      const cookie = serializeCookie(stateCookieName, payload, cookieOpts(STATE_COOKIE_MAX_AGE_SEC, secure));
+      const cookie = serializeCookie(stateCookieName, payload, sessionCookieOpts(STATE_COOKIE_MAX_AGE_SEC));
       c.header('set-cookie', cookie);
       return c.redirect(url, 302);
     } catch (err) {
@@ -120,8 +111,8 @@ export function registerAuthRoutes(
     const { id: sid, expiresAt } = await createSession({ userId: claims.sub, userAgent });
 
     const maxAgeSec = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
-    const sessionCookie = serializeCookie(sessionCookieName, sid, cookieOpts(maxAgeSec, secure));
-    const clearStateCookie = serializeCookie(stateCookieName, '', cookieOpts(0, secure));
+    const sessionCookie = serializeCookie(sessionCookieName, sid, sessionCookieOpts(maxAgeSec));
+    const clearStateCookie = serializeCookie(stateCookieName, '', sessionCookieOpts(0));
     // Hono accepts multiple Set-Cookie headers via append.
     c.header('set-cookie', sessionCookie, { append: true });
     c.header('set-cookie', clearStateCookie, { append: true });
@@ -134,7 +125,7 @@ export function registerAuthRoutes(
     if (sid) {
       await deleteSession(sid);
     }
-    const clearCookie = serializeCookie(sessionCookieName, '', cookieOpts(0, secure));
+    const clearCookie = serializeCookie(sessionCookieName, '', sessionCookieOpts(0));
     c.header('set-cookie', clearCookie);
     return c.body(null, 204);
   });
