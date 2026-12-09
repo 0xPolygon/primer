@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { PrimerApiError } from './client.ts';
 import { pollOnce, pollUntil, resolveFreshToken, startDeviceLogin } from './deviceLogin.ts';
-import { loadToken, saveToken } from './tokenStore.ts';
+import { loadClientId, loadToken, saveClientId, saveToken } from './tokenStore.ts';
 
 /** Convenience: extract first call args from a vi.fn typed as fetch. */
 function firstCall(mockFetch: ReturnType<typeof vi.fn>): [string, RequestInit] {
@@ -42,10 +42,33 @@ describe('startDeviceLogin', () => {
     interval: 5,
   };
 
+  const ISSUER = 'https://primer.example';
+  const meta = () => jsonResponse({ issuer: ISSUER, device_authorization_endpoint: `${ISSUER}/oauth/device_authorization` });
+  const legacy = {
+    deviceCode: 'dev-old',
+    userCode: 'AAAA-1111',
+    verificationUri: 'http://localhost:3000/device',
+    verificationUriComplete: 'http://localhost:3000/device?code=AAAA-1111',
+    expiresIn: 600,
+    interval: 5,
+  };
+  // Shapes master answers with (apps/api on origin/master): register 400 for an
+  // unknown grant type; the auth middleware 302s a non-API path to the login page.
+  const htmlLogin = () => new Response('<!doctype html><title>Sign in</title>', { status: 200, headers: { 'content-type': 'text/html' } });
+  const redirect = () => new Response(null, { status: 302, headers: { location: '/auth/login?return_to=%2Foauth%2Fdevice_authorization' } });
+
+  function server(over: { meta?: () => Response; register?: () => Response; device?: () => Response }) {
+    return vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.endsWith('/.well-known/oauth-authorization-server')) return (over.meta ?? meta)();
+      if (url.endsWith('/oauth/register')) return (over.register ?? (() => jsonResponse({ client_id: 'cid-1' }, 201)))();
+      if (url.endsWith('/oauth/device_authorization')) return (over.device ?? (() => jsonResponse(deviceAuth)))();
+      if (url.endsWith('/api/device/authorize')) return jsonResponse(legacy);
+      return textResponse('Not Found', 404);
+    });
+  }
+
   it('registers once, caches the client, and POSTs the form to /oauth/device_authorization', async () => {
-    const mockFetch = vi.fn(async (url: string) =>
-      url.endsWith('/oauth/register') ? jsonResponse({ client_id: 'cid-1' }, 201) : jsonResponse(deviceAuth),
-    );
+    const mockFetch = server({});
     const f = mockFetch as unknown as typeof fetch;
     const first = await startDeviceLogin({ baseUrl: BASE, clientLabel: 'laptop', fetchImpl: f, storePath });
     await startDeviceLogin({ baseUrl: BASE, clientLabel: 'laptop', fetchImpl: f, storePath });
@@ -54,28 +77,46 @@ describe('startDeviceLogin', () => {
     const urls = mockFetch.mock.calls.map((c) => c[0]);
     expect(urls.filter((u) => u.endsWith('/oauth/register'))).toHaveLength(1);
     const authCall = mockFetch.mock.calls.find((c) => c[0].endsWith('/oauth/device_authorization')) as unknown as [string, RequestInit];
+    expect(authCall[1].redirect).toBe('manual');
     const form = new URLSearchParams(authCall[1].body as string);
     expect(form.get('scope')).toBe('read write share');
     expect(form.get('client_id')).toBe('cid-1');
+    // The audience comes from the issuer, not from the configured base URL.
+    expect(form.get('resource')).toBe(`${ISSUER}/mcp`);
   });
 
-  it('falls back to /api/device on 404', async () => {
-    const legacy = {
-      deviceCode: 'dev-old',
-      userCode: 'AAAA-1111',
-      verificationUri: 'http://localhost:3000/device',
-      verificationUriComplete: 'http://localhost:3000/device?code=AAAA-1111',
-      expiresIn: 600,
-      interval: 5,
-    };
-    const mockFetch = vi.fn(async (url: string) => {
-      if (url.endsWith('/oauth/register')) return jsonResponse({ client_id: 'cid-1' }, 201);
-      if (url.endsWith('/oauth/device_authorization')) return textResponse('Not Found', 404);
-      return jsonResponse(legacy);
-    });
+  it.each([
+    ['metadata 404', { meta: () => textResponse('Not Found', 404) }],
+    ['metadata is an HTML page', { meta: htmlLogin }],
+    ['register 400 (master)', { register: () => jsonResponse({ error: 'invalid_client_metadata' }, 400) }],
+    ['register 302', { register: redirect }],
+    ['device_authorization 302 (master)', { device: redirect }],
+    ['device_authorization 401', { device: () => jsonResponse({ error: 'unauthenticated' }, 401) }],
+    ['device_authorization 404', { device: () => textResponse('Not Found', 404) }],
+    ['device_authorization answers HTML', { device: htmlLogin }],
+  ])('falls back to /api/device when %s', async (_name, over) => {
+    const mockFetch = server(over);
     const res = await startDeviceLogin({ baseUrl: BASE, fetchImpl: mockFetch as unknown as typeof fetch, storePath });
     expect(res).toMatchObject({ kind: 'legacy', deviceCode: 'dev-old' });
     expect(mockFetch.mock.calls.at(-1)![0]).toBe(`${BASE}/api/device/authorize`);
+  });
+
+  it('a 5xx from the device endpoint is an error, not a fallback', async () => {
+    const mockFetch = server({ device: () => jsonResponse({ error: 'server_error' }, 500) });
+    await expect(
+      startDeviceLogin({ baseUrl: BASE, fetchImpl: mockFetch as unknown as typeof fetch, storePath }),
+    ).rejects.toBeInstanceOf(PrimerApiError);
+  });
+
+  it('re-registers once when the cached client is unknown', async () => {
+    let calls = 0;
+    const mockFetch = server({
+      device: () => (++calls === 1 ? jsonResponse({ error: 'invalid_client' }, 401) : jsonResponse(deviceAuth)),
+    });
+    await saveClientId(BASE, 'stale', { path: storePath });
+    const res = await startDeviceLogin({ baseUrl: BASE, fetchImpl: mockFetch as unknown as typeof fetch, storePath });
+    expect(res).toMatchObject({ kind: 'oauth', clientId: 'cid-1' });
+    expect(await loadClientId(BASE, { path: storePath })).toBe('cid-1');
   });
 });
 
@@ -91,7 +132,7 @@ describe('oauth token poll and refresh', () => {
     expect(res).toMatchObject({ status: 'approved', kind: 'oauth', token: 'primer_at_abcdefgh', refreshToken: 'primer_rt_x' });
     const form = new URLSearchParams((mockFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(form.get('grant_type')).toBe('urn:ietf:params:oauth:grant-type:device_code');
-    expect(form.get('resource')).toBe(`${BASE}/mcp`);
+    expect(form.get('resource')).toBeNull();
   });
 
   it('two concurrent callers refresh once', async () => {

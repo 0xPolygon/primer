@@ -387,7 +387,7 @@ export interface CreateTokenRequest {
   name: string;
   /** Personal keys: consent bundles, or 'full' for every scope. Service
    *  tokens: fine scopes. */
-  scopes?: (ApiTokenScope | ConsentScope)[] | 'full';
+  scopes: (ApiTokenScope | ConsentScope)[] | 'full';
   /** ISO time; null = never expires. Absent: the route's default. */
   expiresAt?: string | null;
 }
