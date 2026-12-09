@@ -145,6 +145,26 @@ const ROWS: Row[] = [
     now: { oauth: 'denied', oauthLegacy: 'denied' },
     declared: 'D15: OAuth grants get read, write and share; share_external is opt-in',
   },
+  // #193's own routes did not exist on master: `master` holds their outcomes
+  // on #193 before the identity change, where an OAuth token acted as a
+  // per-client agent capped at editor on its person's documents.
+  {
+    op: 'set working status (#193)',
+    run: async (ctx) =>
+      outcome('status', await req(ctx, 'POST', `/api/documents/${(await seedDoc(ctx.userId, 'org')).documentId}/status`, { state: 'working' })),
+    master: { pat: 'ok', padd: 'ok', claudeTag: 'denied', oauth: 'ok', oauthLegacy: 'ok' },
+  },
+  {
+    op: 'resolve a thread the principal started (#193)',
+    run: async (ctx) => {
+      const { commentId } = await seedDoc(ctx.userId, 'org');
+      const [c] = await db.select({ threadId: comments.threadId }).from(comments).where(eq(comments.id, commentId));
+      return outcome('resolve', await req(ctx, 'POST', `/api/threads/${c.threadId}/resolve`));
+    },
+    master: { pat: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'denied', oauthLegacy: 'denied' },
+    now: { oauth: 'ok', oauthLegacy: 'ok' },
+    declared: "D1: no agent rows, so no rule keeps an authorization from resolving its principal's thread",
+  },
   {
     op: 'folders',
     run: async (ctx) => outcome('folders', await req(ctx, 'POST', '/api/folders', { name: 'Mine' })),

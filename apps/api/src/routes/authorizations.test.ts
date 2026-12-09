@@ -183,7 +183,11 @@ describe('provenance snapshot', () => {
       const events = ((await (await app.request(`/api/documents/${documentId}/events`, { headers: asUser(owner) })).json()) as {
         events: EventRowDTO[];
       }).events;
-      expect(events.map((e) => e.via?.label)).toEqual(['AidenHQ']);
+      // The padd event and the comment's lifecycle event, both written through the grant.
+      expect(events.map((e) => [e.namespace, e.via?.label])).toEqual([
+        ['padd', 'AidenHQ'],
+        ['primer', 'AidenHQ'],
+      ]);
       const listed = (await (await app.request(`/api/versions/${versionId}/threads`, { headers: asUser(owner) })).json()) as ThreadsListResponse;
       const comment = listed.threads[0].comments[0];
       expect(comment.via?.label).toBe('AidenHQ');

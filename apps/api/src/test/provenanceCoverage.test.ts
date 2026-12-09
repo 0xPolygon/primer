@@ -16,6 +16,7 @@ import { bearer, seedKey, withCredentialApp, type App } from './credentials.ts';
 
 const ANCHOR = { type: 'text-range', selectorText: 't', prefix: '', suffix: '', containerPath: 'body' };
 const PEER = 'prov-peer';
+const PEER2 = 'prov-peer-2';
 
 interface State {
   documentId: string;
@@ -27,6 +28,13 @@ interface State {
 interface Step {
   /** Writes through `headers`; returns the provenance column it set. */
   run: (app: App, headers: Record<string, string>, s: State) => Promise<unknown>;
+}
+
+/** The provenance of the newest matching row. */
+async function latest(query: ReturnType<typeof sql>): Promise<unknown> {
+  const rows = (await db.execute(query)) as unknown as { via: unknown }[];
+  expect(rows.length).toBeGreaterThan(0);
+  return rows[0].via;
 }
 
 async function one(query: ReturnType<typeof sql>): Promise<unknown> {
@@ -113,6 +121,13 @@ const COVERED: Record<string, Step> = {
       return one(sql`SELECT resolved_via AS via FROM threads WHERE id = ${s.threadId}`);
     },
   },
+  'POST /api/documents/:documentId/status': {
+    run: async (app, h, s) => {
+      await json(app, h, 'POST', `/api/documents/${s.documentId}/status`, { state: 'working' });
+      return latest(sql`SELECT via FROM events WHERE document_id = ${s.documentId} AND namespace = 'primer'
+                        AND type = 'status' ORDER BY id DESC LIMIT 1`);
+    },
+  },
   'PATCH /api/comments/:commentId': {
     run: async (app, h, s) => {
       await json(app, h, 'PATCH', `/api/comments/${s.commentId}`, { body: 'edited' });
@@ -178,6 +193,32 @@ const COVERED: Record<string, Step> = {
       return one(sql`SELECT created_via AS via FROM versions WHERE id = ${versionId as string}`);
     },
   },
+  'tool:primer_set_status': {
+    run: async (app, h, s) => {
+      await mcpCall(app, h, 'primer_set_status', { document_id: s.documentId, state: 'idle' });
+      return latest(sql`SELECT via FROM events WHERE document_id = ${s.documentId} AND namespace = 'primer'
+                        AND type = 'status' AND payload->>'state' = 'idle' ORDER BY id DESC LIMIT 1`);
+    },
+  },
+  'tool:primer_reply_to_thread': {
+    run: async (app, h, s) => {
+      const { comment_id } = await mcpCall(app, h, 'primer_reply_to_thread', { thread_id: s.threadId, body: 'tool reply' });
+      return one(sql`SELECT via FROM comments WHERE id = ${comment_id as string}`);
+    },
+  },
+  'tool:primer_resolve_thread': {
+    run: async (app, h, s) => {
+      await mcpCall(app, h, 'primer_resolve_thread', { thread_id: s.threadId });
+      return one(sql`SELECT resolved_via AS via FROM threads WHERE id = ${s.threadId}`);
+    },
+  },
+  'tool:primer_add_collaborator': {
+    run: async (app, h, s) => {
+      await mcpCall(app, h, 'primer_add_collaborator', { documentId: s.documentId, email: 'prov-peer-2@x.test', role: 'responder' });
+      return one(sql`SELECT granted_via AS via FROM document_collaborators
+                     WHERE document_id = ${s.documentId} AND user_id = ${PEER2}`);
+    },
+  },
   'tool:primer_send_events': {
     run: async (app, h, s) => {
       await mcpCall(app, h, 'primer_send_events', {
@@ -201,6 +242,8 @@ const EXEMPT: Record<string, string> = {
   'POST /api/documents/:docId/external-share/publish': 'external-share action: no provenance column',
   'DELETE /api/authorizations/:kind/:id': 'credential revocation',
   'DELETE /api/tokens/:id': 'credential revocation',
+  'tool:primer_lookup_user': 'read: finds a user by email',
+  'tool:primer_list_collaborators': 'read: lists who a document is shared with',
 };
 
 function requiredWrites(): string[] {
@@ -218,6 +261,7 @@ describe('provenance coverage (B3)', () => {
     await db.insert(users).values([
       { id: 'prov-owner', email: 'prov-owner@x.test', displayName: 'Owner' },
       { id: PEER, email: 'prov-peer@x.test', displayName: 'Peer' },
+      { id: PEER2, email: 'prov-peer-2@x.test', displayName: 'Peer Two' },
     ]);
     const key = await seedKey('prov-owner', 'padd', LEGACY_FULL_ACCESS);
     const headers = bearer(key.token);
@@ -227,6 +271,14 @@ describe('provenance coverage (B3)', () => {
         const via = (await step.run(app, headers, state)) as Provenance | null;
         expect(via, name).toMatchObject({ kind: 'api_key', authId: key.id, label: 'padd' });
       }
+      // Primer's own lifecycle events carry the provenance of the write that caused them.
+      const lifecycle = (await db.execute(sql`
+        SELECT type, via FROM events WHERE namespace = 'primer' AND document_id = ${state.documentId}
+      `)) as unknown as { type: string; via: Provenance | null }[];
+      expect(new Set(lifecycle.map((e) => e.type))).toEqual(
+        new Set(['version.published', 'comment.created', 'thread.resolved', 'thread.updated', 'status']),
+      );
+      for (const e of lifecycle) expect(e.via, e.type).toMatchObject({ kind: 'api_key', authId: key.id, label: 'padd' });
     });
   });
 });
