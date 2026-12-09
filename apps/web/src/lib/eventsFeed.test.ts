@@ -155,7 +155,9 @@ describe('createEventsFeed', () => {
   it('subscribes with ?since=<highest seen id> after hydrating', async () => {
     const h = makeHarness([row(7), row(9)]);
     await h.feed.start();
-    expect(h.sources[0].url).toContain('/events/stream?since=9');
+    expect(h.sources[0].url).toContain('/events/stream?namespace=*&since=9');
+    // Both reads ask for every namespace: Primer's own rows drive the page.
+    expect(h.state.listCalls[0]).toContain('/events?namespace=*');
   });
 
   it('on reconnect re-reads everything after the highest id seen and relays what was missed', async () => {
@@ -181,7 +183,7 @@ describe('createEventsFeed', () => {
     expect(h.sources).toHaveLength(1);
     h.flushTimers(); // the backoff timer
     expect(h.sources).toHaveLength(2);
-    expect(h.sources[1].url).toContain('/events/stream?since=41');
+    expect(h.sources[1].url).toContain('/events/stream?namespace=*&since=41');
   });
 
   it('a visibility-regain refresh also reads rows below the highest id seen', async () => {
@@ -218,7 +220,7 @@ describe('createEventsFeed', () => {
   it('subscribes with an explicit ?since=0 after an empty hydrate', async () => {
     const h = makeHarness([]);
     await h.feed.start();
-    expect(h.sources[0].url).toMatch(/\/events\/stream\?since=0$/);
+    expect(h.sources[0].url).toMatch(/\/events\/stream\?namespace=\*&since=0$/);
   });
 
   it('a write between an empty hydrate and stream establishment still arrives (no history yet)', async () => {
@@ -240,7 +242,7 @@ describe('createEventsFeed', () => {
     h.state.failNextFetch = true;
     await h.feed.start();
     expect(h.batches).toEqual([]);
-    expect(h.sources[0].url).toMatch(/\?since=0$/);
+    expect(h.sources[0].url).toMatch(/[?&]since=0$/);
     h.state.rows.push(row(2)); // a write before the stream is up
     h.sources[0].establish();
     h.flushTimers();
