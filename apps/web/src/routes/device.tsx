@@ -16,6 +16,9 @@ import {
 // being sent a link with someone else's pending code) has a chance to notice
 // the mismatch.
 
+export const DEVICE_CODE_WARNING =
+  'Only enter a code you started yourself on your own device. Never enter a code someone sent you: it gives them access to your documents as you.';
+
 type Step =
   | { kind: 'input' }
   | { kind: 'confirm'; userCode: string }
@@ -88,6 +91,12 @@ function InputStep({ onSubmit }: { onSubmit: (userCode: string) => void }) {
 
   return (
     <form onSubmit={onFormSubmit} className="space-y-4">
+      <p
+        role="note"
+        className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
+      >
+        {DEVICE_CODE_WARNING}
+      </p>
       <label className="block">
         <span className="mb-1 block text-sm font-medium">Verification code</span>
         <input
@@ -131,6 +140,7 @@ function ConfirmStep({ userCode, onBack, onApproved, onDenied }: ConfirmStepProp
   const pending = useDevicePending(userCode);
   const approve = useApproveDevice();
   const deny = useDenyDevice();
+  const [startedHere, setStartedHere] = useState(false);
 
   if (pending.isLoading) {
     return <div className="text-sm text-neutral-500">Loading request…</div>;
@@ -230,6 +240,16 @@ function ConfirmStep({ userCode, onBack, onApproved, onDenied }: ConfirmStepProp
         </p>
       )}
 
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={startedHere}
+          onChange={(e) => setStartedHere(e.target.checked)}
+          className="mt-0.5"
+        />
+        <span>I started this sign-in myself, on my own device</span>
+      </label>
+
       <div className="flex justify-end gap-2">
         <button
           type="button"
@@ -242,7 +262,7 @@ function ConfirmStep({ userCode, onBack, onApproved, onDenied }: ConfirmStepProp
         <button
           type="button"
           onClick={onApprove}
-          disabled={busy}
+          disabled={busy || !startedHere}
           className="rounded-md bg-neutral-900 px-4 py-2 text-sm text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200"
         >
           {approve.isPending ? 'Approving…' : 'Approve'}

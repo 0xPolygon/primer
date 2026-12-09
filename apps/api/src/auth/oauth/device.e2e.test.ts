@@ -4,6 +4,7 @@ import { db } from '../../db/client.ts';
 import { _resetRateLimiterForTests } from '../../lib/rateLimiter.ts';
 import { listGrants, revokeGrant } from './grants.ts';
 import { DEVICE_CODE_GRANT } from './token.ts';
+import { DEVICE_CODE_WARNING } from './device.ts';
 import { FORM, ISSUER, REDIRECT_URI, consent, register, seedSession, token, withApp, type App } from './testlib.ts';
 
 const deviceClient = (app: App) =>
@@ -25,7 +26,7 @@ async function authorizeDevice(app: App, clientId: string, scope: string) {
     device_code: string;
     user_code: string;
     verification_uri: string;
-    verification_uri_complete: string;
+    verification_uri_complete?: string;
     expires_in: number;
     interval: number;
   };
@@ -35,6 +36,14 @@ const poll = (app: App, clientId: string, deviceCode: string) =>
   token(app, { grant_type: DEVICE_CODE_GRANT, device_code: deviceCode, client_id: clientId, resource: `${ISSUER}/mcp` });
 
 const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
+
+/** The person types the code on the entry page; the consent page comes back. */
+const enterCode = (app: App, sid: string, userCode: string) =>
+  app.request('/oauth/device/code', {
+    method: 'POST',
+    headers: { ...FORM, cookie: `primer_sid=${sid}` },
+    body: new URLSearchParams({ user_code: userCode }).toString(),
+  });
 
 /** Lets the next poll through the interval without sleeping. */
 const unthrottle = (deviceCode: string) =>
@@ -50,6 +59,7 @@ describe('OAuth device grant', () => {
       const clientId = await deviceClient(app);
       const auth = await authorizeDevice(app, clientId, 'read write');
       expect(auth.verification_uri).toBe(`${ISSUER}/oauth/device`);
+      expect(auth.verification_uri_complete).toBeUndefined();
       expect(auth.interval).toBe(5);
       expect(auth.expires_in).toBe(600);
 
@@ -64,18 +74,36 @@ describe('OAuth device grant', () => {
       });
       expect(await errorOf(legacy)).toBe('invalid_grant');
 
-      const page = await app.request(`/oauth/device?user_code=${auth.user_code.toLowerCase().replace('-', '')}`, {
+      // The entry page warns before the code box and ignores a code in the link.
+      const entry = await (await app.request(`/oauth/device?user_code=${auth.user_code}`, {
         headers: { cookie: `primer_sid=${sid}` },
-      });
+      })).text();
+      expect(entry).toContain(DEVICE_CODE_WARNING);
+      expect(entry.indexOf(DEVICE_CODE_WARNING)).toBeLessThan(entry.indexOf('name="user_code"'));
+      expect(entry).not.toContain(auth.user_code);
+      expect(entry).not.toContain('name="csrf"');
+
+      const page = await enterCode(app, sid, auth.user_code.toLowerCase().replace('-', ''));
       const html = await page.clone().text();
       expect(html).toContain(email);
       expect(html).toContain('not verified');
       expect(html).toContain('my-host');
+      expect(html).toMatch(/IP address <strong>[^<]+<\/strong>/);
+      // Allow is disabled until the person confirms they started this.
+      expect(html).toMatch(/name="started_here" value="on"/);
+      expect(html).toMatch(/id="allow"[^>]* disabled>/);
       // The approval page is the consent page: every scope, the switch, a name.
       expect(html).toMatch(/name="scope" value="delete">/);
       expect(html).toContain('name="full_access"');
-      const approved = await consent(app, page, sid, '/oauth/device/consent', [
+      // Without the confirmation the server refuses, whatever the form says.
+      const unconfirmed = await consent(app, page.clone(), sid, '/oauth/device/consent', [
         ['decision', 'allow'],
+        ['scope', 'read'],
+      ]);
+      expect(unconfirmed.status).toBe(400);
+      const approved = await consent(app, await enterCode(app, sid, auth.user_code), sid, '/oauth/device/consent', [
+        ['decision', 'allow'],
+        ['started_here', 'on'],
         ['scope', 'read'],
         ['scope', 'write'],
         ['label', 'laptop'],
@@ -114,10 +142,10 @@ describe('OAuth device grant', () => {
     const statuses: number[] = [];
     await withApp(async (app) => {
       for (let i = 0; i < 6; i++) {
-        const res = await app.request(`/oauth/device?user_code=ZZZZ-ZZZ${i}`, { headers: { cookie: `primer_sid=${sid}` } });
+        const res = await enterCode(app, sid, `ZZZZ-ZZZ${i}`);
         statuses.push(res.status);
       }
-      const someoneElse = await app.request('/oauth/device?user_code=ZZZZ-ZZZZ', { headers: { cookie: `primer_sid=${other.sid}` } });
+      const someoneElse = await enterCode(app, other.sid, 'ZZZZ-ZZZZ');
       expect(someoneElse.status).toBe(404);
     });
     expect(statuses).toEqual([404, 404, 404, 404, 404, 429]);
@@ -156,8 +184,8 @@ describe('OAuth device grant', () => {
       // OAuth device approval.
       const deviceClientId = await deviceClient(app);
       const auth = await authorizeDevice(app, deviceClientId, 'read');
-      const devicePage = await app.request(`/oauth/device?user_code=${auth.user_code}`, { headers: { cookie: `primer_sid=${sid}` } });
-      const deviceRefused = await post('/oauth/device/consent', await csrfOf(devicePage), [['label', 'laptop']], agent);
+      const devicePage = await enterCode(app, sid, auth.user_code);
+      const deviceRefused = await post('/oauth/device/consent', await csrfOf(devicePage), [['label', 'laptop'], ['started_here', 'on']], agent);
       expect(await errorOf(deviceRefused)).toBe('invalid_agent_header');
       await unthrottle(auth.device_code);
       expect(await errorOf(await poll(app, deviceClientId, auth.device_code))).toBe('authorization_pending');
@@ -186,10 +214,11 @@ describe('OAuth device grant', () => {
     await withApp(async (app) => {
       const clientId = await deviceClient(app);
       const auth = await authorizeDevice(app, clientId, 'read write');
-      const open = () => app.request(`/oauth/device?user_code=${auth.user_code}`, { headers: { cookie: `primer_sid=${sid}` } });
+      const open = () => enterCode(app, sid, auth.user_code);
       const [first, second] = [await open(), await open()];
-      expect((await consent(app, first, sid, '/oauth/device/consent', [['decision', 'allow'], ['scope', 'read']])).status).toBe(200);
-      const stale = await consent(app, second, sid, '/oauth/device/consent', [['decision', 'allow'], ['scope', 'read'], ['scope', 'write']]);
+      const ok: [string, string] = ['started_here', 'on'];
+      expect((await consent(app, first, sid, '/oauth/device/consent', [['decision', 'allow'], ok, ['scope', 'read']])).status).toBe(200);
+      const stale = await consent(app, second, sid, '/oauth/device/consent', [['decision', 'allow'], ok, ['scope', 'read'], ['scope', 'write']]);
       expect(stale.status).toBe(400);
       await unthrottle(auth.device_code);
       const res = await poll(app, clientId, auth.device_code);

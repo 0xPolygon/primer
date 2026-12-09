@@ -5,6 +5,7 @@ import type { ConsentScope } from '@polygonlabs/primer-api-types';
 import { CONSENT_SCOPES, expandBundles } from '@polygonlabs/primer-api-types';
 import { db } from '../../db/client.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
+import { extractRequesterIp } from '../../lib/requesterIp.ts';
 import { checkRateLimit } from '../../lib/rateLimiter.ts';
 import { generateDeviceCode, generateUserCode, hashToken } from '../tokens.ts';
 import { getClient } from './clients.ts';
@@ -42,6 +43,7 @@ interface DeviceRow {
   userId: string | null;
   clientId: string;
   clientLabel: string | null;
+  requesterIp: string | null;
   requestedScopes: string[] | null;
   resourcePath: string | null;
   grantId: string | null;
@@ -54,7 +56,7 @@ interface DeviceRow {
 // flow that mints keys, and must never be redeemed or approved here.
 const SELECT_DEVICE = sql`
   SELECT id, user_code AS "userCode", status, user_id AS "userId", client_id AS "clientId",
-         client_label AS "clientLabel", requested_scopes AS "requestedScopes",
+         client_label AS "clientLabel", requester_ip AS "requesterIp", requested_scopes AS "requestedScopes",
          resource_path AS "resourcePath", grant_id AS "grantId", interval_seconds AS "intervalSeconds",
          last_polled_at AS "lastPolledAt", expires_at AS "expiresAt"
   FROM device_authorizations
@@ -68,13 +70,18 @@ function normalizeUserCode(raw: string): string {
 
 const asPath = (p: string | null): ResourcePath => (p === '/' ? '/' : '/mcp');
 
+export const DEVICE_CODE_WARNING =
+  'Only enter a code you started yourself on your own device. Never enter a code someone sent you: it gives them access to your documents as you.';
+
+/** The code is typed here by hand and posted; a code in a link is never read. */
 function codeEntryPage(c: Context, message?: string, status = 200) {
   return htmlPage(
     c,
     'Connect a device to Primer',
     `<h1>Connect a device to Primer</h1>
+<p class="warn"><strong>${esc(DEVICE_CODE_WARNING)}</strong></p>
 ${message ? `<p class="note">${esc(message)}</p>` : ''}
-<form method="GET" action="/oauth/device">
+<form method="POST" action="/oauth/device/code">
 <label>Enter the code shown on your device <input type="text" name="user_code" autocomplete="off" autofocus></label>
 <button class="primary" type="submit">Continue</button>
 </form>`,
@@ -84,8 +91,9 @@ ${message ? `<p class="note">${esc(message)}</p>` : ''}
 
 /**
  * RFC 8628 device authorization grant: POST /oauth/device_authorization,
- * GET /oauth/device (the consent page, session only), POST
- * /oauth/device/consent. The token side is handleDeviceCodeToken.
+ * GET /oauth/device (code entry, session only), POST /oauth/device/code (the
+ * consent page), POST /oauth/device/consent. The token side is
+ * handleDeviceCodeToken.
  */
 export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions): void {
   app.post('/oauth/device_authorization', async (c) => {
@@ -100,23 +108,24 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
     const path = resourcePath(opts.issuer, body.get('resource'));
     if (!path) return err(c, 'invalid_target', 'resource is not this Primer');
     const clientLabel = sanitizeLabel(body.get('client_label') ?? '') || null;
+    const requesterIp = extractRequesterIp(c);
 
     const { deviceCode, deviceCodeHash } = generateDeviceCode();
     const userCode = generateUserCode();
     await db.execute(sql`
       INSERT INTO device_authorizations
-        (id, device_code_hash, user_code, status, client_id, client_label, requested_scopes,
+        (id, device_code_hash, user_code, status, client_id, client_label, requester_ip, requested_scopes,
          resource_path, interval_seconds, expires_at)
-      VALUES (${uuidv7()}, ${deviceCodeHash}, ${userCode}, 'pending', ${client.clientId}, ${clientLabel},
+      VALUES (${uuidv7()}, ${deviceCodeHash}, ${userCode}, 'pending', ${client.clientId}, ${clientLabel}, ${requesterIp},
               ${sql.raw(`ARRAY[${requested.map((b) => `'${b}'`).join(',')}]::text[]`)}, ${path},
               ${INTERVAL_SECONDS}, now() + make_interval(secs => ${DEVICE_TTL_SECONDS}))
     `);
-    const verificationUri = `${opts.issuer}/oauth/device`;
+    // No verification_uri_complete (optional in RFC 8628): a link carrying the
+    // code is what device-code phishing sends. The person types the code.
     return c.json({
       device_code: deviceCode,
       user_code: userCode,
-      verification_uri: verificationUri,
-      verification_uri_complete: `${verificationUri}?user_code=${encodeURIComponent(userCode)}`,
+      verification_uri: `${opts.issuer}/oauth/device`,
       expires_in: DEVICE_TTL_SECONDS,
       interval: INTERVAL_SECONDS,
     });
@@ -124,13 +133,17 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
 
   app.get('/oauth/device', async (c) => {
     const session = await consentSession(c, opts.sessionCookieName);
-    if (!session) {
-      const code = c.req.query('user_code');
-      const back = code ? `/oauth/device?user_code=${encodeURIComponent(code)}` : '/oauth/device';
-      return c.redirect(`/auth/login?return_to=${encodeURIComponent(back)}`, 302);
-    }
-    const raw = c.req.query('user_code');
-    if (!raw) return codeEntryPage(c);
+    if (!session) return c.redirect(`/auth/login?return_to=${encodeURIComponent('/oauth/device')}`, 302);
+    return codeEntryPage(c);
+  });
+
+  // Public path (a plain form post carries no CSRF header); the session is
+  // checked here, and a cross-site post carries no session cookie (SameSite=Lax).
+  app.post('/oauth/device/code', async (c) => {
+    const session = await consentSession(c, opts.sessionCookieName);
+    if (!session) return c.redirect(`/auth/login?return_to=${encodeURIComponent('/oauth/device')}`, 302);
+    const raw = new URLSearchParams(await c.req.text()).get('user_code');
+    if (!raw) return codeEntryPage(c, 'Enter the code shown on your device.', 400);
     // Counted before the lookup, the same for a right or wrong code.
     if (!checkRateLimit(`device-code:${session.user.id}`, USER_CODE_ATTEMPTS_PER_MINUTE)) {
       return codeEntryPage(c, 'Too many attempts. Wait a few minutes and try again.', 429);
@@ -161,6 +174,7 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
       unverifiedLabel: true,
       clientLabel: row.clientLabel,
       userCode: row.userCode,
+      requesterIp: row.requesterIp ?? 'unknown',
     });
   });
 
@@ -177,6 +191,9 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
         WHERE id = ${req.deviceAuthorizationId} AND status = 'pending'
       `);
       return htmlPage(c, 'Denied', '<h1>Denied</h1><p>The device was not connected. You can close this page.</p>');
+    }
+    if (form.get('started_here') !== 'on') {
+      return errorPage(c, 'invalid_request', 'confirm that you started this sign-in yourself, or deny');
     }
     const bundles = approvedBundles(form, req.requested);
     if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that this page did not offer');

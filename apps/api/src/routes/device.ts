@@ -7,6 +7,7 @@ import { apiTokens, deviceAuthorizations } from '../db/schema.ts';
 import { generateDeviceCode, generateToken, generateUserCode, hashToken } from '../auth/tokens.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
 import { DEFAULT_CONSENT, expandBundles } from '@polygonlabs/primer-api-types';
+import { extractRequesterIp } from '../lib/requesterIp.ts';
 
 const AUTH_TTL_SECONDS = 600;
 const DEFAULT_INTERVAL_SECONDS = 5;
@@ -28,26 +29,6 @@ interface DeviceAuthRow {
   lastPolledAt: Date | null;
   expiresAt: Date;
   createdAt: Date;
-}
-
-/**
- * Extract the requester's IP. Per spec: split x-forwarded-for on commas, trim,
- * pick the LAST non-empty entry (which represents the last hop / our proxy's
- * direct client). Falls back to the underlying socket address when the header
- * is absent — Hono on @hono/node-server exposes the raw IncomingMessage via
- * c.env.incoming.
- */
-function extractRequesterIp(c: Context<{ Variables: AppVariables }>): string | null {
-  const xff = c.req.header('x-forwarded-for');
-  if (xff) {
-    const parts = xff
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    if (parts.length > 0) return parts[parts.length - 1];
-  }
-  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming;
-  return incoming?.socket?.remoteAddress ?? null;
 }
 
 // Rows of the RFC 8628 flow (client_id set, auth/oauth/device.ts) are never
