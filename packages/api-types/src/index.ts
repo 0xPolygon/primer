@@ -466,10 +466,10 @@ export interface ApiTokensListResponse {
 
 export interface CreateTokenRequest {
   name: string;
-  /** Personal keys: consent bundles, or 'full' for every scope. Service
-   *  tokens: fine scopes. */
-  scopes: (ApiTokenScope | ConsentScope)[] | 'full';
-  /** ISO time; null = never expires. Absent: the route's default. */
+  /** Personal keys: consent bundles, or 'full' for every scope; absent =
+   *  every scope except `decide`. Service tokens: fine scopes, required. */
+  scopes?: (ApiTokenScope | ConsentScope)[] | 'full';
+  /** ISO time; null or absent = never expires. */
   expiresAt?: string | null;
 }
 
@@ -485,6 +485,8 @@ export interface AuthorizationSummary {
   expiresAt: string | null;
   /** OAuth grants: the registered client's (unverified) name. */
   clientName?: string;
+  /** API keys: the key's visible prefix (shown as `primer_pat_<prefix>…`). */
+  tokenPrefix?: string;
 }
 
 export interface AuthorizationsListResponse {
@@ -738,7 +740,9 @@ export interface UserLookupResponse {
 // Primer writes these itself, in the same transaction as the change they
 // describe. Rows carry namespace `primer`, audience `readers`, and one of the
 // types below; the full event name is `primer.<type>` (for example
-// `primer.comment.created`). Clients can never write the `primer` namespace.
+// `primer.comment.created`). The `readers` audience marks them: clients can
+// never write it (they may write the `primer` namespace). Per-document reads
+// return them only with `include=lifecycle`.
 // Payloads hold ids only — fetch the comment, thread or version for content.
 
 export const PRIMER_EVENT_NAMESPACE = 'primer';

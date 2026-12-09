@@ -16,7 +16,6 @@ import { recheckAccess } from '../auth/revocation.ts';
 
 export const MAX_ACTIVE_TOKENS_PER_USER = 25;
 export const MAX_TOKEN_NAME_LENGTH = 100;
-export const DEFAULT_PERSONAL_KEY_DAYS = 90;
 
 export interface TokenRow {
   id: string;
@@ -84,14 +83,14 @@ export type ParsedCreateToken =
   | { ok: false; error: 'invalid_name' | 'invalid_scopes' | 'scopes_required' | 'invalid_expiry' };
 
 /**
- * Validates a create-token request body ({ name, scopes, expiresAt? }).
- * Scopes are required: bundle or fine names, or 'full' where `allowFull`.
- * `expiresAt` absent = `defaultDays` from now (null = never); an explicit null
- * means never; a string must be a future ISO time.
+ * Validates a create-token request body ({ name, scopes?, expiresAt? }).
+ * Scopes: bundle or fine names, or 'full' where `allowFull`; absent =
+ * `omittedScopes` when given, else an error. `expiresAt` absent or null =
+ * never; a string must be a future ISO time.
  */
 export function parseCreateTokenBody(
   raw: unknown,
-  opts: { allowFull: boolean; defaultDays: number | null },
+  opts: { allowFull: boolean; omittedScopes?: readonly ApiTokenScope[] },
 ): ParsedCreateToken {
   const body = (raw ?? null) as { name?: unknown; scopes?: unknown; expiresAt?: unknown } | null;
   const name = parseTokenName(body?.name);
@@ -99,8 +98,10 @@ export function parseCreateTokenBody(
 
   const rawScopes = body?.scopes;
   let scopes: ApiTokenScope[];
-  if (rawScopes === undefined) return { ok: false, error: 'scopes_required' };
-  if (rawScopes === 'full') {
+  if (rawScopes === undefined) {
+    if (!opts.omittedScopes) return { ok: false, error: 'scopes_required' };
+    scopes = [...opts.omittedScopes];
+  } else if (rawScopes === 'full') {
     if (!opts.allowFull) return { ok: false, error: 'invalid_scopes' };
     scopes = [...FULL_ACCESS];
   } else if (Array.isArray(rawScopes) && rawScopes.length > 0) {
@@ -117,9 +118,7 @@ export function parseCreateTokenBody(
 
   let expiresAt: Date | null;
   const rawExpiry = body?.expiresAt;
-  if (rawExpiry === undefined) {
-    expiresAt = opts.defaultDays === null ? null : new Date(Date.now() + opts.defaultDays * 86_400_000);
-  } else if (rawExpiry === null) {
+  if (rawExpiry === undefined || rawExpiry === null) {
     expiresAt = null;
   } else if (typeof rawExpiry === 'string' && !Number.isNaN(Date.parse(rawExpiry)) && Date.parse(rawExpiry) > Date.now()) {
     expiresAt = new Date(rawExpiry);

@@ -215,10 +215,24 @@ describe('createEventsFeed', () => {
     expect(h.resyncs()).toBe(2);
   });
 
+  it('asks for lifecycle rows on every read, and keys them on audience, not namespace', async () => {
+    const h = makeHarness([row(1)]);
+    await h.feed.start();
+    expect(h.state.listCalls.every((u) => new URL(u, 'http://x').searchParams.get('include') === 'lifecycle')).toBe(true);
+    expect(new URL(h.sources[0].url, 'http://x').searchParams.get('include')).toBe('lifecycle');
+    h.sources[0].establish();
+    await settle();
+    // A client may write the `primer` namespace; only `readers` rows are Primer's.
+    h.sources[0].emit(row(6, { namespace: 'primer/review', type: 'verdict', audience: 'artifact' }));
+    h.flushTimers();
+    expect(h.docChanges).toEqual([]);
+    expect(h.batches.flat().map((r) => r.id)).toEqual([1, 6]);
+  });
+
   it('subscribes with an explicit ?since=0 after an empty hydrate', async () => {
     const h = makeHarness([]);
     await h.feed.start();
-    expect(h.sources[0].url).toMatch(/\/events\/stream\?since=0$/);
+    expect(h.sources[0].url).toMatch(/\/events\/stream\?since=0&include=lifecycle$/);
   });
 
   it('a write between an empty hydrate and stream establishment still arrives (no history yet)', async () => {
@@ -240,7 +254,7 @@ describe('createEventsFeed', () => {
     h.state.failNextFetch = true;
     await h.feed.start();
     expect(h.batches).toEqual([]);
-    expect(h.sources[0].url).toMatch(/\?since=0$/);
+    expect(h.sources[0].url).toMatch(/\?since=0&include=lifecycle$/);
     h.state.rows.push(row(2)); // a write before the stream is up
     h.sources[0].establish();
     h.flushTimers();

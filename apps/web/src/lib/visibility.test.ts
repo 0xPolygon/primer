@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { becameVisible } from './visibility.ts';
+import { becameVisible, VERSIONS_POLL_INTERVAL_MS } from './visibility.ts';
+
+describe('VERSIONS_POLL_INTERVAL_MS', () => {
+  it('keeps the 30-second visible-tab refresh of the version list', () => {
+    expect(VERSIONS_POLL_INTERVAL_MS).toBe(30_000);
+  });
+});
 
 describe('becameVisible', () => {
   it('is true on the hidden → visible transition', () => {

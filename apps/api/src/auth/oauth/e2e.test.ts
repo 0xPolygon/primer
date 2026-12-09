@@ -155,6 +155,33 @@ describe('OAuth end to end', () => {
     });
   });
 
+  it('a retry from a logged-out login does not sign out its siblings', async () => {
+    const { sid } = await seedSession();
+    await withApp(async (app) => {
+      const clientId = await claudeClient(app);
+      const login = async () =>
+        (await (await authCodeFlow(app, { sid, clientId, scope: 'primer', ticked: ['read'] })).json()) as {
+          access_token: string;
+          refresh_token: string;
+        };
+      const a = await login();
+      const b = await login();
+      const rotated = (await (
+        await token(app, { grant_type: 'refresh_token', refresh_token: a.refresh_token, client_id: clientId })
+      ).json()) as { refresh_token: string };
+      const revoked = await app.request('/oauth/revoke', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token: rotated.refresh_token }).toString(),
+      });
+      expect(revoked.status).toBe(200);
+
+      const retry = await token(app, { grant_type: 'refresh_token', refresh_token: a.refresh_token, client_id: clientId });
+      expect(retry.status).toBe(400);
+      expect((await app.request('/api/me', { headers: { authorization: `Bearer ${b.access_token}` } })).status).toBe(200);
+    });
+  });
+
   it('resource outside Primer is refused', async () => {
     const { sid } = await seedSession();
     await withApp(async (app) => {

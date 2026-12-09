@@ -50,7 +50,7 @@ async function withApp<T>(fn: (app: App, storage: FilesystemStorage) => Promise<
 }
 
 async function primerRows(app: App, documentId: string, userId: string): Promise<EventRowDTO[]> {
-  const res = await app.request(`/api/documents/${documentId}/events?namespace=primer`, { headers: asUser(userId) });
+  const res = await app.request(`/api/documents/${documentId}/events?namespace=primer&include=lifecycle`, { headers: asUser(userId) });
   expect(res.status).toBe(200);
   return ((await res.json()) as EventsListResponse).events;
 }
@@ -127,18 +127,28 @@ describe('lifecycle events', () => {
     });
   });
 
-  it('no client can write the primer namespace (REST and MCP share the validation)', async () => {
+  it('clients may write the primer namespace but never the readers audience; lifecycle rows are opt-in on reads', async () => {
     await withApp(async (app) => {
       const { documentId } = await uploadFixture(app);
-      for (const namespace of ['primer', 'primer/comment']) {
-        const res = await app.request(`/api/documents/${documentId}/events`, {
+      const post = (namespace: string, audience: string) =>
+        app.request(`/api/documents/${documentId}/events`, {
           method: 'POST',
           headers: asUserJson(OWNER),
-          body: JSON.stringify({ events: [{ namespace, type: 'status', payload: {}, audience: 'collaborators' }] }),
+          body: JSON.stringify({ events: [{ namespace, type: 'status', payload: {}, audience }] }),
         });
-        expect(res.status).toBe(400);
-      }
-      expect((await primerRows(app, documentId, OWNER)).map((r) => r.type)).toEqual(['version.published']);
+      expect((await post('primer', 'readers')).status).toBe(400);
+      expect((await post('primer/review', 'collaborators')).status).toBe(201);
+
+      // Without include=lifecycle a read returns only the client-written rows, as before.
+      const plain = await app.request(`/api/documents/${documentId}/events`, { headers: asUser(OWNER) });
+      expect(((await plain.json()) as { events: EventRowDTO[] }).events.map((r) => [r.namespace, r.audience])).toEqual([
+        ['primer/review', 'collaborators'],
+      ]);
+      expect((await primerRows(app, documentId, OWNER)).map((r) => [r.type, r.audience])).toEqual([
+        ['version.published', 'readers'],
+      ]);
+      const bad = await app.request(`/api/documents/${documentId}/events?include=everything`, { headers: asUser(OWNER) });
+      expect(bad.status).toBe(400);
     });
   });
 });
@@ -205,10 +215,15 @@ describe('GET /api/documents/:id/events/stream?since=0', () => {
       // so a row committed in between is still delivered.
       const { documentId } = await uploadFixture(app);
       const [published] = await primerRows(app, documentId, OWNER);
-      const live = await app.request(`/api/documents/${documentId}/events/stream`, { headers: asUser(OWNER) });
+      const live = await app.request(`/api/documents/${documentId}/events/stream?include=lifecycle`, { headers: asUser(OWNER) });
       expect(await readFrames(live, 300)).toEqual([]);
-      const fromZero = await app.request(`/api/documents/${documentId}/events/stream?since=0`, { headers: asUser(OWNER) });
+      const fromZero = await app.request(`/api/documents/${documentId}/events/stream?since=0&include=lifecycle`, {
+        headers: asUser(OWNER),
+      });
       expect(await readFrames(fromZero, 300)).toEqual([published.id]);
+      // Lifecycle rows are opt-in: a stream that does not ask never carries them.
+      const plain = await app.request(`/api/documents/${documentId}/events/stream?since=0`, { headers: asUser(OWNER) });
+      expect(await readFrames(plain, 300)).toEqual([]);
     });
   });
 });
