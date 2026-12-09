@@ -218,8 +218,9 @@ A session edits and deletes its principal's comments. An authorization edits and
 
 ### D16. The `primer` event namespace
 Only the server writes events in `primer` or beneath it. A client write there is refused. A read that names no namespace
-leaves these rows out, so a client that read events before this change sees the same rows; a reader asks for them by
-name (`?namespace=primer` or `primer/*`).
+leaves these rows out, so a client that read events before this change sees the same rows (apart from any it wrote in
+`primer` itself before the namespace was reserved, still readable by name); a reader asks for them by name
+(`?namespace=primer` or `primer/*`).
 
 ## Cutover: existing credentials keep what they had
 
