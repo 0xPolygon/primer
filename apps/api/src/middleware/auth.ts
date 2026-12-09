@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 
 export const PUBLIC_PATHS = new Set([
   '/api/health',
@@ -14,6 +15,8 @@ export const PUBLIC_PATHS = new Set([
   '/oauth/consent',
   '/oauth/token',
   '/oauth/revoke',
+  '/oauth/device_authorization',
+  '/oauth/device/consent',
 ]);
 
 function isApiPath(path: string): boolean {
@@ -82,7 +85,9 @@ export function authMiddleware(
 
     const user = await resolver(c);
     if (user) {
-      c.set('user', user);
+      if (user.via) c.set('user', { ...user, via: user.via });
+      else if (c.get('authMethod') === 'bearer') throw new Error('bearer resolver returned no provenance');
+      else c.set('user', { ...user, via: sessionProvenance(user.id) });
       return next();
     }
 

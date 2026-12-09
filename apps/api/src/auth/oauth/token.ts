@@ -6,7 +6,11 @@ import {
   oauthAccessTokens,
   oauthRefreshTokens,
 } from '../../db/schema.ts';
+import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import { describeScopes } from '@polygonlabs/primer-api-types';
+import { normalizeStoredScopes } from '../scopes.ts';
 import { getClient } from './clients.ts';
+import { grantForLegacy, getGrant, type GrantRow } from './grants.ts';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -32,10 +36,24 @@ interface IssuedPair {
   scope: string;
 }
 
+/** The grant a code or refresh token belongs to; an old replica may have
+ *  written it without grant_id during a deploy. */
+async function grantFor(row: { grantId: string | null; userId: string; clientId: string }): Promise<GrantRow | null> {
+  return row.grantId ? getGrant(row.grantId) : grantForLegacy(row.userId, row.clientId);
+}
+
+/** What a token may do: what it asked for, within the grant's ceiling. */
+function scopesWithin(grant: GrantRow, stored: unknown): ApiTokenScope[] {
+  const asked = normalizeStoredScopes(stored, 'oauth');
+  return grant.scopes.filter((s) => asked.includes(s));
+}
+
 async function issueTokens(input: {
   userId: string;
   clientId: string;
-  scopes: string[];
+  grantId: string;
+  resourcePath: string;
+  scopes: ApiTokenScope[];
   familyId?: string;
 }): Promise<IssuedPair> {
   const access = generateAccessToken();
@@ -48,6 +66,8 @@ async function issueTokens(input: {
     userId: input.userId,
     clientId: input.clientId,
     scopes: input.scopes,
+    grantId: input.grantId,
+    resourcePath: input.resourcePath,
     expiresAt: new Date(now + ACCESS_TOKEN_TTL_MS),
   });
   await db.insert(oauthRefreshTokens).values({
@@ -57,12 +77,14 @@ async function issueTokens(input: {
     userId: input.userId,
     clientId: input.clientId,
     scopes: input.scopes,
+    grantId: input.grantId,
+    resourcePath: input.resourcePath,
     expiresAt: new Date(now + REFRESH_TOKEN_TTL_MS),
   });
   return {
     accessToken: access.token,
     refreshToken: refresh.token,
-    scope: input.scopes.join(' '),
+    scope: describeScopes(input.scopes).bundles.join(' '),
   };
 }
 
@@ -99,8 +121,8 @@ async function handleAuthCode(c: Context, body: URLSearchParams) {
       AND redirect_uri = ${redirectUri}
       AND client_id = ${clientId}
     RETURNING user_id AS "userId", code_challenge AS "codeChallenge",
-              scopes AS "scopes"
-  `)) as unknown as { userId: string; codeChallenge: string; scopes: string[] }[];
+              scopes AS "scopes", grant_id AS "grantId"
+  `)) as unknown as { userId: string; codeChallenge: string; scopes: string[]; grantId: string | null }[];
 
   if (consumed.length === 0) return err(c, 'invalid_grant', 'code invalid or already used');
 
@@ -110,10 +132,15 @@ async function handleAuthCode(c: Context, body: URLSearchParams) {
     return err(c, 'invalid_grant', 'PKCE verification failed');
   }
 
+  const grant = await grantFor({ grantId: row.grantId, userId: row.userId, clientId });
+  if (!grant) return err(c, 'invalid_grant', 'authorization was revoked');
+
   const pair = await issueTokens({
     userId: row.userId,
     clientId,
-    scopes: row.scopes,
+    grantId: grant.id,
+    resourcePath: grant.resourcePath,
+    scopes: scopesWithin(grant, row.scopes),
   });
 
   return c.json({
@@ -134,7 +161,7 @@ async function handleRefresh(c: Context, body: URLSearchParams) {
   const rows = (await db.execute(sql`
     SELECT id, family_id AS "familyId", user_id AS "userId", client_id AS "clientId",
            scopes, expires_at AS "expiresAt", rotated_at AS "rotatedAt",
-           revoked_at AS "revokedAt"
+           revoked_at AS "revokedAt", grant_id AS "grantId"
     FROM oauth_refresh_tokens
     WHERE token_hash = ${tokenHash}
     LIMIT 1
@@ -147,6 +174,7 @@ async function handleRefresh(c: Context, body: URLSearchParams) {
     expiresAt: Date;
     rotatedAt: Date | null;
     revokedAt: Date | null;
+    grantId: string | null;
   }[];
 
   const row = rows[0];
@@ -191,10 +219,15 @@ async function handleRefresh(c: Context, body: URLSearchParams) {
     return err(c, 'invalid_grant', 'refresh_token reuse detected');
   }
 
+  const grant = await grantFor(row);
+  if (!grant) return err(c, 'invalid_grant', 'authorization was revoked');
+
   const pair = await issueTokens({
     userId: row.userId,
     clientId,
-    scopes: row.scopes,
+    grantId: grant.id,
+    resourcePath: grant.resourcePath,
+    scopes: scopesWithin(grant, row.scopes),
     familyId: row.familyId,
   });
 

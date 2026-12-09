@@ -99,6 +99,7 @@ function commentToDTO(row: CommentRow): CommentDTO {
     updatedAt: row.updatedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     mentions: row.mentions,
+    via: null,
   };
 }
 
@@ -110,6 +111,7 @@ function threadToDTO(row: ThreadRow, threadComments: CommentRow[]): ThreadDTO {
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
     resolvedByDisplayName: row.resolvedByDisplayName,
+    resolvedVia: null,
     createdAt: row.createdAt.toISOString(),
     comments: threadComments.map(commentToDTO),
   };

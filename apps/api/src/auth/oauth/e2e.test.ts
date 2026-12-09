@@ -12,7 +12,7 @@ import {
   oauthAccessTokens,
   oauthAuthorizationCodes,
   oauthClients,
-  oauthConsents,
+  oauthGrants,
   oauthRefreshTokens,
   sessions,
   users,
@@ -40,7 +40,7 @@ beforeEach(async () => {
     oauthAccessTokens,
     oauthRefreshTokens,
     oauthAuthorizationCodes,
-    oauthConsents,
+    oauthGrants,
     oauthClients,
     sessions,
   ]) {

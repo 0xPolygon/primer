@@ -21,6 +21,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -33,6 +34,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
             {
               id: 'c2',
@@ -44,6 +46,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -54,6 +57,7 @@ describe('formatComments', () => {
           resolvedAt: '2026-06-05T11:00:00.000Z',
           resolvedBy: 'u3',
           resolvedByDisplayName: 'Carol',
+          resolvedVia: null,
           createdAt: '2026-06-05T10:30:00.000Z',
           comments: [
             {
@@ -66,6 +70,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -96,6 +101,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -108,6 +114,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: '2026-06-05T10:10:00.000Z',
               mentions: [],
+              via: null,
             },
             {
               id: 'c2',
@@ -119,6 +126,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -156,6 +164,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -168,6 +177,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -195,6 +205,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -207,6 +218,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },

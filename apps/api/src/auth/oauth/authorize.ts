@@ -1,12 +1,14 @@
 import type { Context, Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
-import { sql } from 'drizzle-orm';
+import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import { expandConsent } from '@polygonlabs/primer-api-types';
 import { db } from '../../db/client.ts';
-import { oauthAuthorizationCodes, oauthConsents } from '../../db/schema.ts';
+import { oauthAuthorizationCodes } from '../../db/schema.ts';
 import { parseCookie } from '../cookies.ts';
 import { lookupSession } from '../session.ts';
 import { generateAuthCode } from './tokens.ts';
 import { getClient, type OAuthClientRow } from './clients.ts';
+import { createGrant, findCoveringGrant } from './grants.ts';
 
 const CODE_TTL_MS = 5 * 60 * 1000;
 const REQUIRED_SCOPE = 'primer';
@@ -98,7 +100,7 @@ ${hidden('scope', p.scope)}
 
 async function mintCodeAndRedirect(
   c: Context,
-  input: { userId: string; clientId: string; p: AuthorizeParams },
+  input: { userId: string; clientId: string; grantId: string; scopes: ApiTokenScope[]; p: AuthorizeParams },
 ) {
   const { code, codeHash } = generateAuthCode();
   await db.insert(oauthAuthorizationCodes).values({
@@ -109,7 +111,9 @@ async function mintCodeAndRedirect(
     redirectUri: input.p.redirectUri,
     codeChallenge: input.p.codeChallenge,
     codeChallengeMethod: input.p.codeChallengeMethod,
-    scopes: input.p.scope.split(' ').filter((s) => s.length > 0),
+    scopes: input.scopes,
+    grantId: input.grantId,
+    resourcePath: '/mcp',
     expiresAt: new Date(Date.now() + CODE_TTL_MS),
   });
   const u = new URL(input.p.redirectUri);
@@ -142,14 +146,12 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
     }
 
-    const existing = (await db.execute(sql`
-      SELECT id FROM oauth_consents
-      WHERE user_id = ${session.user.id} AND client_id = ${p.clientId}
-      LIMIT 1
-    `)) as unknown as { id: string }[];
+    const scopes = expandConsent(p.scope);
+    if (!scopes) return errorRedirect(c, p.redirectUri, 'invalid_scope', 'unknown scope', p.state);
 
-    if (existing.length > 0) {
-      return mintCodeAndRedirect(c, { userId: session.user.id, clientId: p.clientId, p });
+    const existing = await findCoveringGrant(session.user.id, p.clientId, '/mcp', scopes);
+    if (existing) {
+      return mintCodeAndRedirect(c, { userId: session.user.id, clientId: p.clientId, grantId: existing.id, scopes, p });
     }
 
     return renderConsent(c, client, p);
@@ -176,14 +178,17 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       return errorRedirect(c, p.redirectUri, 'access_denied', 'user denied consent', p.state);
     }
 
-    // Upsert the consent row.
-    await db.execute(sql`
-      INSERT INTO oauth_consents (id, user_id, client_id, scopes, updated_at)
-      VALUES (${uuidv7()}, ${session.user.id}, ${p.clientId}, ${JSON.stringify(p.scope.split(' ').filter((s) => s.length > 0))}, now())
-      ON CONFLICT (user_id, client_id)
-      DO UPDATE SET scopes = EXCLUDED.scopes, updated_at = now()
-    `);
+    const scopes = expandConsent(p.scope);
+    if (!scopes) return errorRedirect(c, p.redirectUri, 'invalid_scope', 'unknown scope', p.state);
 
-    return mintCodeAndRedirect(c, { userId: session.user.id, clientId: p.clientId, p });
+    const grant = await createGrant({
+      userId: session.user.id,
+      clientId: p.clientId,
+      label: client.clientName,
+      scopes,
+      resourcePath: '/mcp',
+    });
+
+    return mintCodeAndRedirect(c, { userId: session.user.id, clientId: p.clientId, grantId: grant.id, scopes, p });
   });
 }

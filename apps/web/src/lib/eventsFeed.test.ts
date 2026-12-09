@@ -16,6 +16,7 @@ function row(id: number, over: Partial<EventRowDTO> = {}): EventRowDTO {
     type: 'export',
     payload: { id },
     createdAt: '2026-08-24T00:00:00.000Z',
+    via: null,
     ...over,
   };
 }

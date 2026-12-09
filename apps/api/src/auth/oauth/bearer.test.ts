@@ -17,7 +17,7 @@ async function withApp<T>(fn: (app: Hono<{ Variables: AppVariables }>) => Promis
   const resolver = makeOAuthBearerResolver();
   app.use('*', async (c, next) => {
     const user = await resolver(c);
-    if (user) c.set('user', user);
+    if (user) c.set('user', { ...user, via: user.via! });
     await next();
   });
   app.get('/probe', (c) => {

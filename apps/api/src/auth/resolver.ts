@@ -1,9 +1,13 @@
 import type { Context } from 'hono';
-import type { AppVariables } from '../app.ts';
+import type { Provenance } from '@polygonlabs/primer-api-types';
+import type { AppVariables, AuthUser } from '../app.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 import { parseCookie } from './cookies.ts';
 import { lookupSession, refreshSessionIfStale } from './session.ts';
 
-export type ResolvedUser = AppVariables['user'];
+/** What a resolver returns. Bearer resolvers always set `via`; for any other
+ *  method authMiddleware fills in session provenance. */
+export type ResolvedUser = Omit<AuthUser, 'via'> & { via?: Provenance };
 
 export type UserResolver = (
   c: Context<{ Variables: AppVariables }>
@@ -72,8 +76,9 @@ export function makeOktaResolver(opts: OktaResolverOptions): UserResolver {
     const found = await lookupSession(sid);
     if (!found) return null;
     // Sliding refresh — fire and forget; refresh failures don't break the request.
-    void refreshSessionIfStale(sid).catch(() => undefined);
+    // Not for a recheck of an open connection (auth/revocation.ts): that only validates.
+    if (!c.get('validateOnly')) void refreshSessionIfStale(sid).catch(() => undefined);
     c.set('authMethod', 'cookie');
-    return found.user;
+    return { ...found.user, via: sessionProvenance(found.user.id) };
   };
 }

@@ -6,7 +6,7 @@ import { db } from '../../db/client.ts';
 import {
   oauthAuthorizationCodes,
   oauthClients,
-  oauthConsents,
+  oauthGrants,
   sessions,
   users,
 } from '../../db/schema.ts';
@@ -37,7 +37,7 @@ function makeApp(): Hono {
 
 beforeEach(async () => {
   await db.delete(oauthAuthorizationCodes);
-  await db.delete(oauthConsents);
+  await db.delete(oauthGrants);
   await db.delete(oauthClients);
   await db.delete(sessions);
   await db.execute(sql`DELETE FROM users WHERE id LIKE 'u-%' OR id LIKE 'mcp-%'`);
@@ -97,7 +97,7 @@ describe('GET /oauth/authorize', () => {
       redirectUris: [REDIRECT_URI],
       grantTypes: ['authorization_code', 'refresh_token'],
     });
-    await db.insert(oauthConsents).values({
+    await db.insert(oauthGrants).values({
       id: uuidv7(),
       userId,
       clientId: client.clientId,

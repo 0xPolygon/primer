@@ -43,6 +43,11 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
   app.delete('/api/tokens/:id', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
+    // A bearer may revoke only itself (logout); answer as if others don't exist.
+    const auth = c.get('authorization');
+    if (auth && !(auth.kind === 'api_key' && auth.id === id)) {
+      return c.json({ error: 'not_found' }, 404);
+    }
     const found = await revokeTokenForUser(user.id, id);
     if (!found) {
       return c.json({ error: 'not_found' }, 404);

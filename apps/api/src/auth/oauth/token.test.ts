@@ -14,6 +14,8 @@ import {
 import { registerOAuthTokenRoute } from './token.ts';
 import { createClient, type OAuthClientRow } from './clients.ts';
 import { hashHex } from './tokens.ts';
+import { createGrant } from './grants.ts';
+import { expandConsent } from '@polygonlabs/primer-api-types';
 
 const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 
@@ -49,6 +51,8 @@ async function seedAuthCode(
   overrides: { challenge: string; redirectUri?: string; expiresAt?: Date },
 ): Promise<{ code: string }> {
   const code = randomBytes(32).toString('base64url');
+  const scopes = expandConsent('primer')!;
+  const grant = await createGrant({ userId, clientId, label: 'Claude', scopes, resourcePath: '/mcp' });
   await db.insert(oauthAuthorizationCodes).values({
     id: uuidv7(),
     codeHash: hashHex(code),
@@ -57,7 +61,8 @@ async function seedAuthCode(
     redirectUri: overrides.redirectUri ?? REDIRECT_URI,
     codeChallenge: overrides.challenge,
     codeChallengeMethod: 'S256',
-    scopes: ['primer'],
+    scopes,
+    grantId: grant.id,
     expiresAt: overrides.expiresAt ?? new Date(Date.now() + 5 * 60 * 1000),
   });
   return { code };
@@ -96,7 +101,7 @@ describe('POST /oauth/token — grant_type=authorization_code', () => {
     expect(typeof json.access_token).toBe('string');
     expect(typeof json.refresh_token).toBe('string');
     expect(json.expires_in).toBe(3600);
-    expect(json.scope).toBe('primer');
+    expect(json.scope).toBe('read write share');
 
     const consumed = (await db.execute(sql`
       SELECT consumed_at FROM oauth_authorization_codes WHERE code_hash = ${hashHex(code)}

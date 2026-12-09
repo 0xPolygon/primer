@@ -1,12 +1,21 @@
 import { sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
+import { grantProvenance } from '../../lib/provenance.ts';
 import type { UserResolver } from '../resolver.ts';
+import { normalizeStoredScopes } from '../scopes.ts';
+import { grantLabel, LEGACY_GRANT_SCOPES, touchGrant } from './grants.ts';
 import { ACCESS_TOKEN_PREFIX, hashHex } from './tokens.ts';
 
 interface OAuthBearerRow {
   id: string;
   email: string;
   display_name: string;
+  token_scopes: unknown;
+  grant_id: string | null;
+  grant_scopes: unknown;
+  grant_label: string | null;
+  resource_path: string | null;
+  client_name: string;
 }
 
 /**
@@ -17,9 +26,9 @@ interface OAuthBearerRow {
  *   - the token doesn't carry the `primer_oat_` prefix,
  *   - the hashed token matches no live row.
  *
- * This resolver is inserted BEFORE the PAT bearer resolver in the chain, so
- * OAuth-issued tokens win when their prefix matches, and PAT tokens continue
- * to work when they don't.
+ * The token acts with its grant's scopes narrowed by its own. A token minted
+ * before grants existed (no grant_id; drains at its 1 h TTL) holds read +
+ * write + share.
  */
 export function makeOAuthBearerResolver(): UserResolver {
   return async (c) => {
@@ -31,9 +40,13 @@ export function makeOAuthBearerResolver(): UserResolver {
 
     const tokenHash = hashHex(token);
     const rows = (await db.execute(sql`
-      SELECT u.id, u.email, u.display_name
+      SELECT u.id, u.email, u.display_name, t.scopes AS token_scopes, t.grant_id,
+             g.scopes AS grant_scopes, g.label AS grant_label,
+             COALESCE(g.resource_path, t.resource_path) AS resource_path, cl.client_name
       FROM oauth_access_tokens t
       INNER JOIN users u ON u.id = t.user_id
+      INNER JOIN oauth_clients cl ON cl.client_id = t.client_id
+      LEFT JOIN oauth_consents g ON g.id = t.grant_id
       WHERE t.token_hash = ${tokenHash}
         AND t.expires_at > now()
       LIMIT 1
@@ -42,9 +55,23 @@ export function makeOAuthBearerResolver(): UserResolver {
     const row = rows[0];
     if (!row) return null;
 
+    const tokenScopes = normalizeStoredScopes(row.token_scopes, 'oauth');
+    const scopes =
+      row.grant_id === null
+        ? [...LEGACY_GRANT_SCOPES]
+        : normalizeStoredScopes(row.grant_scopes, 'oauth').filter((s) => tokenScopes.includes(s));
+    const label = grantLabel({ label: row.grant_label ?? '', clientName: row.client_name });
+    const via = grantProvenance(row.id, { id: row.grant_id, label, scopes });
+
+    if (row.grant_id !== null) touchGrant(row.grant_id);
     c.set('authMethod', 'bearer');
-    // OAuth tokens carry no scopes yet, so `tokenScopes` stays unset and the
-    // scope checks in auth/scopes.ts don't apply to them.
-    return { id: row.id, email: row.email, displayName: row.display_name };
+    c.set('tokenScopes', scopes);
+    c.set('authorization', {
+      kind: 'oauth_grant',
+      id: row.grant_id,
+      label,
+      resourcePath: row.resource_path === '/' ? '/' : '/mcp',
+    });
+    return { id: row.id, email: row.email, displayName: row.display_name, via };
   };
 }

@@ -157,12 +157,12 @@ export function registerDocumentRoutes(
         );
       }
       updates.visibility = payload.visibility;
-      // A scoped token may narrow a doc to private (so a client can create
-      // then restrict it) but never widen one to org: no scope grants
-      // re-sharing (see auth/scopes.ts). canManage below still applies.
-      if (tokenScopes(c) !== null && payload.visibility !== 'private') {
+      // Narrowing to private needs documents:write (the route's scope);
+      // widening to org also needs documents:publish. canManage below still applies.
+      const scopes = tokenScopes(c);
+      if (scopes !== null && payload.visibility === 'org' && !scopes.includes('documents:publish')) {
         return c.json(
-          { error: 'insufficient_scope', message: 'API tokens with scopes can only make documents private.' },
+          { error: 'insufficient_scope', message: 'This authorization lacks the "documents:publish" scope.' },
           403,
         );
       }

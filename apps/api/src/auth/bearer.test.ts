@@ -13,6 +13,12 @@ import {
   type UserResolver,
 } from './resolver.ts';
 import { createSession } from './session.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../app.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
 
 interface Captured {
   user: string | null;
@@ -228,6 +234,35 @@ describe('composeResolvers', () => {
 
     expect(got.user).toBe(userId);
     expect(got.authMethod).toBe('cookie');
+  });
+
+  it('invalid bearer never falls back to the session', async () => {
+    const userId = await seedUser();
+    const { token, tokenHash, tokenPrefix } = generateToken();
+    await db.insert(apiTokens).values({
+      id: randomUUID(),
+      userId,
+      name: 'revoked',
+      tokenHash,
+      tokenPrefix,
+      scopes: ['documents:read'],
+      revokedAt: new Date(),
+    });
+    const { id: sid } = await createSession({ userId, userAgent: null });
+    const root = await mkdtemp(join(tmpdir(), 'primer-bearer-'));
+    try {
+      const app = createApp({
+        storage: new FilesystemStorage(root),
+        notifier: new NoopNotifier(),
+        userResolver: composeResolvers(makeBearerResolver(), makeOktaResolver({ cookieName: 'primer_sid' })),
+      });
+      const cookie = `primer_sid=${sid}`;
+      expect((await app.request('/api/me', { headers: { cookie } })).status).toBe(200);
+      const res = await app.request('/api/me', { headers: { cookie, authorization: `Bearer ${token}` } });
+      expect(res.status).toBe(401);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('bearer wins over a valid cookie when the bearer is valid (composeResolvers order)', async () => {
