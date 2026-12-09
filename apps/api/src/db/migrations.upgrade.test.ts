@@ -32,9 +32,10 @@ const scratchUrl = new URL(testUrl);
 scratchUrl.pathname = `/${SCRATCH_DB}`;
 
 // The cutover table (spec "Cutover"), as literals the SQL backfill must match:
-// unscoped keys and OAuth grants get all five bundles; scoped keys and service
-// tokens keep their scopes, plus documents:create_org where they could create
-// documents (master created them org-visible).
+// unscoped keys people created get all five bundles; old device-login keys and
+// OAuth grants get the default bundle (read, write, share); scoped keys and
+// service tokens keep their scopes, plus documents:create_org where they could
+// create documents (master created them org-visible).
 const ALL_FIVE = [
   'documents:read', 'users:read',
   'documents:write', 'comments:write', 'events:write', 'folders:write',
@@ -42,17 +43,24 @@ const ALL_FIVE = [
   'documents:share_external',
   'documents:delete',
 ];
+const DEFAULT_BUNDLE = [
+  'documents:read', 'users:read',
+  'documents:write', 'comments:write', 'events:write', 'folders:write',
+  'collaborators:manage', 'documents:publish', 'documents:create_org',
+];
 const PADD = ['documents:read', 'documents:write', 'events:write', 'collaborators:manage', 'users:read'];
 const SERVICE = ['documents:read', 'documents:write'];
 const READER = ['documents:read'];
 const CREATES_ORG = 'documents:create_org';
 const sorted = (xs: readonly string[]) => [...xs].sort();
+const DEFAULT_SCOPE_STRING = 'read write share';
 
 let scratch: ReturnType<typeof postgres>;
 const tmp = mkdtempSync(join(tmpdir(), 'primer-upgrade-'));
 
 const ids = {
   pat: uuidv7(),
+  deviceKey: uuidv7(),
   padd: uuidv7(),
   service: uuidv7(),
   reader: uuidv7(),
@@ -65,6 +73,7 @@ const ids = {
 };
 const CLIENT_ID = 'upgrade-client';
 const pat = generateToken();
+const deviceKey = generateToken();
 const paddKey = generateToken();
 const serviceKey = generateToken();
 const readerKey = generateToken();
@@ -131,7 +140,11 @@ beforeAll(async () => {
                 ('oauth-user', 'oauth@example.com', 'OAuth')
                 ON CONFLICT (id) DO NOTHING`;
   await scratch`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix) VALUES
-                (${ids.pat}, 'mock-user-1', 'device: laptop', ${pat.tokenHash}, ${pat.tokenPrefix})`;
+                (${ids.pat}, 'mock-user-1', 'laptop script', ${pat.tokenHash}, ${pat.tokenPrefix})`;
+  // master's /api/device gave its keys a 90-day expiry; keys people created had none.
+  await scratch`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, expires_at) VALUES
+                (${ids.deviceKey}, 'mock-user-1', 'device login', ${deviceKey.tokenHash}, ${deviceKey.tokenPrefix},
+                 now() + interval '60 days')`;
   await scratch`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, scopes) VALUES
                 (${ids.padd}, 'padd-user', 'padd', ${paddKey.tokenHash}, ${paddKey.tokenPrefix}, ${PADD}),
                 (${ids.service}, 'service-claude', 'claude tag', ${serviceKey.tokenHash}, ${serviceKey.tokenPrefix},
@@ -169,6 +182,7 @@ describe('upgrading a database that already holds credentials', () => {
     const keys = await scratch`SELECT id, scopes FROM api_tokens`;
     const scopesOf = (id: string) => sorted(keys.find((k) => k.id === id)!.scopes);
     expect(scopesOf(ids.pat)).toEqual(sorted(ALL_FIVE));
+    expect(scopesOf(ids.deviceKey)).toEqual(sorted(DEFAULT_BUNDLE));
     expect(scopesOf(ids.padd)).toEqual(sorted([...PADD, CREATES_ORG]));
     expect(scopesOf(ids.service)).toEqual(sorted([...SERVICE, CREATES_ORG]));
     expect(scopesOf(ids.reader)).toEqual(sorted(READER));
@@ -176,12 +190,12 @@ describe('upgrading a database that already holds credentials', () => {
     expect(Number(unscoped)).toBe(0);
 
     const [grant] = await scratch`SELECT scopes, label, resource_path FROM oauth_consents WHERE id = ${ids.consent}`;
-    expect(sorted(grant.scopes)).toEqual(sorted(ALL_FIVE));
+    expect(sorted(grant.scopes)).toEqual(sorted(DEFAULT_BUNDLE));
     expect(grant).toMatchObject({ label: 'Claude', resource_path: '/mcp' });
     for (const table of ['oauth_refresh_tokens', 'oauth_access_tokens']) {
       const rows = await scratch.unsafe(`SELECT grant_id, scopes FROM ${table}`);
       expect(rows.map((r) => ({ grant: r.grant_id, scopes: sorted(r.scopes) }))).toEqual([
-        { grant: ids.consent, scopes: sorted(ALL_FIVE) },
+        { grant: ids.consent, scopes: sorted(DEFAULT_BUNDLE) },
       ]);
     }
   });
@@ -189,10 +203,11 @@ describe('upgrading a database that already holds credentials', () => {
   it('every existing credential authenticates with its cutover scopes', async () => {
     await copyMigratedRows();
     expect(sorted(await resolvedScopes(pat.token))).toEqual(sorted(ALL_FIVE));
+    expect(sorted(await resolvedScopes(deviceKey.token))).toEqual(sorted(DEFAULT_BUNDLE));
     expect(sorted(await resolvedScopes(paddKey.token))).toEqual(sorted([...PADD, CREATES_ORG]));
     expect(sorted(await resolvedScopes(serviceKey.token))).toEqual(sorted([...SERVICE, CREATES_ORG]));
     expect(sorted(await resolvedScopes(readerKey.token))).toEqual(sorted(READER));
-    expect(sorted(await resolvedScopes(access.token))).toEqual(sorted(ALL_FIVE));
+    expect(sorted(await resolvedScopes(access.token))).toEqual(sorted(DEFAULT_BUNDLE));
 
     const a = app();
     const tokens: Record<string, string> = {
@@ -236,7 +251,7 @@ describe('upgrading a database that already holds credentials', () => {
     expect(widened.status).toBe(403);
   });
 
-  it('a pre-cutover refresh token rotates and keeps every scope', async () => {
+  it('a pre-cutover refresh token rotates and keeps the default bundle', async () => {
     await copyMigratedRows();
     const a = app();
     const res = await a.request('/oauth/token', {
@@ -246,7 +261,7 @@ describe('upgrading a database that already holds credentials', () => {
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { access_token: string; scope: string };
-    expect(body.scope).toBe('read write share share_external delete');
+    expect(body.scope).toBe(DEFAULT_SCOPE_STRING);
 
     const bearer = { authorization: `Bearer ${body.access_token}` };
     expect((await a.request('/api/me', { headers: bearer })).status).toBe(200);
