@@ -94,6 +94,10 @@ const ROWS: Row[] = [
     op: 'create with visibility=org',
     run: (ctx) => upload(ctx, 'org'),
     master: { pat: 'org', padd: 'org', claudeTag: 'org', oauth: 'org' },
+    // Master ignored `visibility`; asking for org now needs share
+    // (documents:publish), which no scoped key was given at the cutover.
+    now: { padd: 'denied', claudeTag: 'denied' },
+    declared: 'Difference 3 (D10): org on create needs share; scoped keys keep exactly their scopes',
   },
   {
     op: 'narrow to private',
