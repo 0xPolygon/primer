@@ -163,9 +163,12 @@ explicitly, so nothing is left unscoped afterwards.
 | Existing credential | Before | After |
 |---|---|---|
 | Unscoped API key (including keys from the old device login) | everything the principal can do | all five scopes |
-| Scoped API key | its scopes; could not widen to org, delete or share externally | exactly its scopes; nothing added |
+| Scoped API key | its scopes; could not widen to org, delete or share externally | exactly its scopes, plus `documents:create_org` if it could create documents |
 | OAuth grant (MCP connectors) | everything the principal can do | all five scopes |
-| Admin service token | its scopes | exactly its scopes, until D11 retires it |
+| Admin service token | its scopes | exactly its scopes (plus `documents:create_org` as above), until D11 retires it |
+
+`documents:create_org` (in `share`) lets a key create org-visible documents, as create-capable keys did before, without
+the right to widen an existing document later.
 
 Declared differences for existing credentials:
 1. Managing keys and grants becomes session-only (D2). Self-revocation stays.
