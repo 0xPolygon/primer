@@ -988,7 +988,9 @@ describe('private by default, org on request', () => {
 
       // `share` alone publishes; it edits nothing else.
       const shareOnly = bearer(await seedGrant('mock-user-1', 'publisher', ['share']));
-      expect((await patch(shareOnly, 'org')).status).toBe(200);
+      const published = await patch(shareOnly, 'org');
+      expect(published.status).toBe(200);
+      expect(await published.json()).toEqual({ id: privateId, visibility: 'org' });
       const retitle = await app.request(`/api/documents/${privateId}`, {
         method: 'PATCH',
         headers: shareOnly,

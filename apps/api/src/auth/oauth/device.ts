@@ -126,8 +126,9 @@ export function registerOAuthDeviceRoutes(app: Hono, opts: DeviceRoutesOptions):
   app.get('/oauth/device', async (c) => {
     const session = await consentSession(c, opts.sessionCookieName);
     if (!session) {
-      const url = new URL(c.req.url, 'http://x');
-      return c.redirect(`/auth/login?return_to=${encodeURIComponent(`${url.pathname}${url.search}`)}`, 302);
+      const code = c.req.query('user_code');
+      const back = code ? `/oauth/device?user_code=${encodeURIComponent(code)}` : '/oauth/device';
+      return c.redirect(`/auth/login?return_to=${encodeURIComponent(back)}`, 302);
     }
     const raw = c.req.query('user_code');
     if (!raw) return codeEntryPage(c);
