@@ -112,6 +112,7 @@ describe('live HTML page, two browsers', () => {
     const fd = new FormData();
     fd.append('file', new Blob([PAGE], { type: 'text/html' }), 'page.html');
     fd.append('title', 'Live page e2e');
+    fd.append('mode', 'live');
     const seed = await fetch(`${API}/api/upload`, { method: 'POST', headers: { 'X-Primer-Csrf': '1' }, body: fd });
     expect(seed.status).toBe(200);
     const { documentId } = (await seed.json()) as { documentId: string };

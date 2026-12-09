@@ -84,7 +84,8 @@ export function UploadPage() {
   const isHtml = !!file && (lowerName.endsWith('.html') || lowerName.endsWith('.htm'));
   const livable = !file || isHtml || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
   const liveAvailable = serverRunsLive && livable;
-  const canSubmit = file !== null && title.trim().length > 0 && !submitting;
+  // The mode is fixed at creation: wait to learn whether the server runs live documents.
+  const canSubmit = file !== null && title.trim().length > 0 && !submitting && !(livable && me.isPending);
 
   return (
     <DesktopOnly>

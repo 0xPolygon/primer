@@ -3,14 +3,19 @@ import type { AppVariables } from '../app.ts';
 import { companionScript } from '../companion/asset.ts';
 
 export function registerCompanionRoute(app: Hono<{ Variables: AppVariables }>): void {
-  // Pages load it as /companion/v1.js?v=<hash> (companionScript().url).
+  // New pages load /companion/v1.js?v=<hash of this script>: that URL is
+  // cached for good. Any other URL (stored pages from before a deploy) is
+  // revalidated on every load, so it never runs a previous script.
   app.get('/companion/v1.js', (c) => {
-    return new Response(companionScript().body, {
-      status: 200,
-      headers: {
-        'content-type': 'application/javascript; charset=utf-8',
-        'cache-control': 'public, max-age=3600',
-      },
-    });
+    const { body, hash } = companionScript();
+    const etag = `"${hash}"`;
+    const current = c.req.query('v') === hash;
+    const headers = {
+      'content-type': 'application/javascript; charset=utf-8',
+      'cache-control': current ? 'public, max-age=31536000, immutable' : 'no-cache',
+      etag,
+    };
+    if (!current && c.req.header('if-none-match') === etag) return new Response(null, { status: 304, headers });
+    return new Response(body, { status: 200, headers });
   });
 }

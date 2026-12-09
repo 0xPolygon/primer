@@ -196,6 +196,8 @@ export function CommentRow({
   useReportDraft(editing && draft.trim() !== comment.body.trim());
 
   function startEditing() {
+    setDraft(comment.body);
+    setEditMentions(comment.mentions);
     setEditing(true);
     onStartEditing?.();
   }
