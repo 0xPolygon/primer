@@ -44,11 +44,10 @@ async function mint(
   const res = await app.request(path, {
     method: 'POST',
     headers: asUserJson(ADMIN_ID),
-    // Service tokens must be scoped; the personal token stays unrestricted.
     body: JSON.stringify(
       path === '/api/service-tokens'
         ? { name: 'session-only-test', scopes: ['documents:read'] }
-        : { name: 'session-only-test' },
+        : { name: 'session-only-test', scopes: ['read'] },
     ),
   });
   expect(res.status).toBe(201);
@@ -78,7 +77,7 @@ describe('session-only routes', () => {
     await withApp(async (app) => {
       const { token, summary } = await mint(app, mintPath);
       const routes: [string, string, unknown?][] = [
-        ['POST', '/api/tokens', { name: 'sibling' }],
+        ['POST', '/api/tokens', { name: 'sibling', scopes: ['read'] }],
         ['GET', '/api/service-tokens'],
         ['POST', '/api/service-tokens', { name: 'sibling' }],
         ['DELETE', `/api/service-tokens/${summary.id}`],

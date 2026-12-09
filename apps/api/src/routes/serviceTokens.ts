@@ -42,15 +42,12 @@ export function registerServiceTokenRoutes(
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw);
+    const parsed = parseCreateTokenBody(raw, { allowFull: false, defaultDays: null });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }
-    if (parsed.scopes === null) {
-      return c.json({ error: 'scopes_required' }, 400);
-    }
 
-    const result = await mintTokenForUser(SERVICE_USER_ID, parsed.name, parsed.scopes);
+    const result = await mintTokenForUser(SERVICE_USER_ID, parsed.name, parsed.scopes, parsed.expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
     }
