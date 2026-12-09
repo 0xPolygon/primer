@@ -1,11 +1,13 @@
 # Identity as authorizations: design
 
-Status: rev 3. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+Status: rev 4. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
 
-Rev 3: the device grant stays, hardened against phishing (D13); connectors and old device logins map to the default
-bundle, with no end date (Cutover); no fixed lifetime anywhere, and sessions keep their cookie while they slide (D6); SCIM
-deprovisioning is the next change (D14); every record event, its payload and audience are listed (D7); filing in a folder
-is personal and not recorded.
+Rev 4: one way in: every client signs in with the authorization code flow and PKCE, clients register themselves, and
+the device grant and the old device login are removed (D13).
+
+Rev 3: connectors and old device logins map to the default bundle, with no end date (Cutover); no fixed lifetime
+anywhere, and sessions keep their cookie while they slide (D6); SCIM deprovisioning is the next change (D14); every
+record event, its payload and audience are listed (D7); filing in a folder is personal and not recorded.
 
 ## Intent
 
@@ -44,7 +46,7 @@ classified is refused to every bearer.
 | `share_external` | every external-share route |
 | `delete` | delete and restore (restoring a document with an external share also needs `share_external`) |
 
-Session-only, for every bearer: creating, listing and changing keys and grants; OAuth consent; device approval; admin.
+Session-only, for every bearer: creating, listing and changing keys and grants; OAuth consent; admin.
 A bearer may still revoke itself (logout).
 
 A stored scope list that is empty or contains nothing recognised is refused, never read as access.
@@ -76,8 +78,7 @@ Once someone has signed in or approved a grant, their access stays for as long a
 have no fixed lifetime, and there is no interim cap:
 - Browser sessions slide, as today: 14 days, extended while in use. When the server extends a session it sends the
   cookie again with a fresh `Max-Age`, so the browser keeps it as long as the server does.
-- OAuth grants, including those approved through the device grant (D13), have no fixed end. Refresh tokens rotate on
-  every use and lapse after 30 days without use, as today. An active connection never forces a new sign-in.
+- OAuth grants have no fixed end. Refresh tokens rotate on every use and lapse after 30 days without use, as today. An active connection never forces a new sign-in.
 - Keys end at their chosen expiry, or never if none was chosen.
 
 Why a key gets a default expiry and a grant does not: nothing renews a key, so a forgotten key stays valid until
@@ -168,32 +169,35 @@ A session edits and deletes its principal's comments. An authorization edits and
 - The runbook says who runs it and with what access.
 - A container test runs it inside the built image.
 
-### D13. Device authorization grant (RFC 8628)
-- For clients that cannot receive a redirect: a CLI on a remote machine or in an SSH session, and self-hosted agent
-  platforms, including ones reachable only on a private network or tailnet, that connect to a shared Primer.
-- Why not the alternatives for those platforms:
-  - Registering each instance's redirect URI: a pattern rule broad enough for private hostnames (for example any
-    tailnet name) accepts every tailnet, not only the organization's.
-  - A relay address on the allowlist: a hosted service in the sign-in path, run by someone, that every instance
-    depends on.
-  - Client ID metadata documents (CIMD): the client must be publicly reachable for Primer to fetch its document.
-- It is the same pattern as `gh auth login`, `az login --use-device-code`, `aws sso login`, Google's OAuth for
-  limited-input devices, and Okta's own device authorization grant.
-- The risk is phishing: the person approving is not at the device that asked, so an attacker can start a sign-in and
-  send someone the code. Device-code phishing is in current use. Safeguards:
-  - The code entry page warns, before the code box: "Only enter a code you started yourself on your own device. Never
-    enter a code someone sent you: it gives them access to your documents as you."
-  - The code is typed by hand: the device grant issues no link that carries the code, and the page ignores one.
-  - The consent page (D3) shows the client as unverified, the requesting IP address, the signed-in account and the
-    scopes. Approve stays disabled until the person ticks an unticked "I started this sign-in myself", and the server
-    refuses an approval without it.
-  - User codes are short-lived, single-use and rate-limited per person.
-  - Device codes never reach model output.
-  - Approval issues a grant (D4), not a key, listed and revocable in settings like any grant.
-- A device-issued grant has the same lifetime as every grant (D6): no fixed end.
-- The old `/api/device` flow keeps working until the stdio MCP server's loopback and device-grant release has shipped,
-  then retires in its own change. Until then its page carries the same warning and confirmation, and the keys it issues
-  hold the default bundle (`read`, `write`, `share`). It is the one exception to principle 3 while it remains.
+### D13. One way in
+- Every client signs in with the OAuth authorization code flow and PKCE (S256): the claude.ai connector, other remote
+  MCP clients, self-hosted agent platforms and the stdio MCP server. There is no device grant and no other sign-in
+  flow.
+- Clients register themselves (RFC 7591) at the endpoint the authorization-server metadata advertises. Registration is
+  open and rate-limited. A callback is any `https` URL, or a loopback `http` URL (`127.0.0.1`, `[::1]`, `localhost`) on
+  any port (RFC 8252), with no fragment and no userinfo. `/authorize` matches the callback exactly, a loopback one on
+  any port. Clients are public and PKCE is required. Client ID metadata documents (CIMD) can come later, for clients
+  that are publicly reachable.
+- Why: it is the flow the MCP authorization specification describes, and the one remote MCP servers such as Linear,
+  Notion, Atlassian and Sentry run. One flow means one consent page, one set of safeguards and one code path. A
+  self-hosted platform, including one on a private network or tailnet, registers its own `https` callback: the
+  person's browser must reach it, Primer never does.
+- The stdio MCP server is a fixed public client (`primer-mcp`, registered with a loopback callback). It listens on
+  `127.0.0.1` on a free port, opens the browser, and receives the code there.
+- A client with no browser at hand (a CLI on a remote machine or in an SSH session) uses a scoped key from settings
+  (D5).
+- Risks and safeguards:
+  - Client impersonation: anyone can register any name. The consent page marks every client unverified, except the
+    claude.ai connector (its known callback, registered alone), which is shown under its known name.
+  - Consent phishing: anyone can send a person a link to the consent page for a client they registered. The page shows
+    first and prominently where approving sends the access (the callback host), then the signed-in account and the
+    scopes. A malformed request shows an error on Primer rather than redirecting to the callback.
+  - Silent consent reuse: an existing grant that covers the request skips the page only for a verified client, for the
+    same client and its registered callback. An unverified client gets the page every time.
+  - Code theft: the code goes only to the registered callback, and only the holder of the PKCE verifier redeems it.
+- Approval issues a grant (D4), listed and revocable in settings like any grant.
+- The old device login (`/api/device`) and its page are removed in this change. Keys it issued keep working with the
+  default bundle (Cutover).
 
 ### D14. Leaving the identity provider ends access
 - Delivered by SCIM 2.0 in the next change, with an owner on the PR. It is a gate before any hosted rollout.
@@ -228,9 +232,9 @@ explicitly, so nothing is left unscoped afterwards.
 | OAuth grant (MCP connectors) | everything the principal can do | the default bundle: `read`, `write`, `share` |
 | Admin service token | its scopes | exactly its scopes (plus `documents:create_org` as above), until D11 retires it |
 
-Connectors and device logins get the bundle a person approving today gets by default, so the same client holds the same
-access whenever it connected. Keys people created keep exactly what they had. The mapping has no end date: each
-credential lives by D6.
+Connectors and old device-login keys get the bundle a person approving today gets by default, so the same client holds
+the same access whenever it connected. Keys people created keep exactly what they had. The mapping has no end date:
+each credential lives by D6.
 
 `documents:create_org` (in `share`) lets a key create org-visible documents, as create-capable keys did before, without
 the right to widen an existing document later. The migration adds it once, to keys holding `documents:write`.
@@ -253,13 +257,12 @@ The first deploy stops every old replica, migrates, then starts the new version.
 by side, so the migration adds no compatibility paths for them.
 
 ## In this change
-D1 to D12, D15 and D16, plus D13's device grant and the stdio MCP server's use of it.
+D1 to D13, D15 and D16, including the stdio MCP server's sign-in.
 
 ## Separate changes, each landing with its consumer
 - Identity-provider deactivation by SCIM (D14): the next change, before any hosted rollout.
 - Revocation across replicas and a shared rate limiter: with the multi-replica change, where streams first fan out
   across processes.
-- Retiring `/api/device`: after the stdio MCP server's loopback and device-grant release has shipped.
 - Workload Authorization Grants for service accounts: #199.
 
 ## Checks
@@ -267,7 +270,9 @@ D1 to D12, D15 and D16, plus D13's device grant and the stdio MCP server's use o
 - After two changes to one document through two authorizations, both are recoverable from the events API.
 - Each record event is readable from the event alone, and a commenter cannot read the collaborator list or external
   recipients from the events API.
-- The device code entry page carries the warning and ignores a code in the URL; approval needs the confirmation.
+- Registration accepts an `https` or loopback callback and refuses any other. The consent page marks an unverified
+  client and shows its callback host, and an unverified client never skips it.
+- The stdio MCP server signs in over a loopback redirect.
 - A session extended by use gets its cookie again with a fresh `Max-Age`.
 - With a 64-character agent label, the principal's name is fully visible, and `authorDisplayName` matches today.
 - The connector's consent page shows `share_external` and `delete`, unticked.
