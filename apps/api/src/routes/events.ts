@@ -41,6 +41,7 @@ import { streamSSE } from 'hono/streaming';
 import { bodyLimit } from 'hono/body-limit';
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
+import { credentialHashOf, stillResolves, watchAccess, type OpenedWith } from '../auth/revocation.ts';
 import {
   type EventRowDTO,
   type EventsListResponse,
@@ -81,7 +82,7 @@ export interface EventRoutesDeps {
   resolver: UserResolver;
 }
 
-export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, _deps: EventRoutesDeps): void {
+export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps: EventRoutesDeps): void {
   // ── Write: atomic batch ────────────────────────────────────────────
   // Body is uniformly { events: [event…] } — a single send is a batch of
   // one. Each event carries its own namespace/type/payload/audience
@@ -245,6 +246,17 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, _dep
     const connectIdentity = g.identity;
     const filters = filterParsed.filters;
     const keepaliveMs = Number(process.env.EVENTS_SSE_KEEPALIVE_MS ?? 25_000);
+    // The credential the stream was opened with: every recheck re-resolves it,
+    // so a revoked key, grant or session closes the stream.
+    const headers = c.req.raw.headers;
+    const authMethod = c.get('authMethod') ?? 'cookie';
+    const opened: OpenedWith = {
+      userId: user.id,
+      authMethod,
+      credentialHash: authMethod === 'bearer' ? credentialHashOf(headers.get('authorization')) : undefined,
+    };
+    const authorization = c.get('authorization');
+    const grantId = authorization?.kind === 'oauth_grant' ? (authorization.id ?? undefined) : undefined;
 
     return streamSSE(c, async (stream) => {
       let closed = false;
@@ -265,6 +277,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, _dep
 
       let keepalive: ReturnType<typeof setInterval> | undefined;
       let unsubscribe: () => void = () => {};
+      let unwatch: () => void = () => {};
 
       // Ends this connection from the server side: stop the keepalive, drop
       // the subscription, release the hold below, and close the response so
@@ -276,6 +289,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, _dep
         closed = true;
         clearInterval(keepalive);
         unsubscribe();
+        unwatch();
         releaseHold();
         try {
           await stream.close();
@@ -299,6 +313,10 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, _dep
       const recheck = async (): Promise<EventReadIdentity | null> => {
         let fresh: Awaited<ReturnType<typeof gate>>;
         try {
+          if (!(await stillResolves(deps.resolver, headers, opened))) {
+            await shutdown();
+            return null;
+          }
           fresh = await gate(documentId, user.id);
         } catch {
           await shutdown();
@@ -395,10 +413,15 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, _dep
         void tick();
       }, keepaliveMs);
 
+      unwatch = watchAccess({ userId: user.id, documentId, credentialHash: opened.credentialHash, grantId }, () => {
+        void recheck();
+      });
+
       stream.onAbort(() => {
         closed = true;
         clearInterval(keepalive);
         unsubscribe();
+        unwatch();
         releaseHold();
       });
 
