@@ -205,7 +205,9 @@ describe('OAuth end to end', () => {
         });
         const page = await app.request(`/oauth/authorize?${params}`, { headers: { cookie: `primer_sid=${sid}` } });
         expect(page.status).toBe(200); // never skipped, even with a grant
-        const res = await consent(app, page, sid, '/oauth/consent', [['decision', 'allow'], ['scope', 'read']]);
+        // Unverified: step 1 (started it myself), then step 2 (permissions).
+        const permissions = await consent(app, page, sid, '/oauth/consent/confirm', [['started_here', 'on']]);
+        const res = await consent(app, permissions, sid, '/oauth/consent', [['decision', 'allow'], ['scope', 'read']]);
         const loc = new URL(res.headers.get('location')!);
         expect(loc.origin + loc.pathname).toBe(redirect);
         const issued = await token(app, {

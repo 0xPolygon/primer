@@ -16,6 +16,7 @@ export function registerOAuthRoutes(app: Hono<any>, deps: OAuthRoutesDeps): void
   app.use('/oauth/register', oauthRateLimitMiddleware({ capacity: 5, refillPerSecond: 1 / 60 }));
   app.use('/oauth/authorize', oauthRateLimitMiddleware({ capacity: 20, refillPerSecond: 1 / 3 }));
   app.use('/oauth/consent', oauthRateLimitMiddleware({ capacity: 20, refillPerSecond: 1 / 3 }));
+  app.use('/oauth/consent/confirm', oauthRateLimitMiddleware({ capacity: 20, refillPerSecond: 1 / 3 }));
   app.use('/oauth/token', oauthRateLimitMiddleware({ capacity: 30, refillPerSecond: 1 / 2 }));
   app.use('/oauth/revoke', oauthRateLimitMiddleware({ capacity: 20, refillPerSecond: 1 / 3 }));
 

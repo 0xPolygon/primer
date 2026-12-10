@@ -11,6 +11,7 @@ export const PUBLIC_PATHS = new Set([
   '/oauth/register',
   '/oauth/authorize',
   '/oauth/consent',
+  '/oauth/consent/confirm',
   '/oauth/token',
   '/oauth/revoke',
 ]);

@@ -11,10 +11,12 @@ import { resourcePath } from './resource.ts';
 import {
   approvedBundles,
   approvedLabel,
+  confirmConsentRequest,
   consentSession,
   consumeConsentRequest,
   createConsentRequest,
   errorPage,
+  renderClientStep,
   renderConsent,
   requestedBundles,
 } from './consentPage.ts';
@@ -130,10 +132,38 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
       codeChallenge,
       state,
     });
-    return renderConsent(c, {
+    // An unverified client takes two approvals: first the person confirms
+    // they started this sign-in, then they pick the permissions.
+    const view = {
       clientName: verified ?? client.clientName,
       verified: verified !== null,
       redirectUri,
+      account: session.user,
+      csrf,
+    };
+    return verified ? renderConsent(c, view) : renderClientStep(c, view);
+  });
+
+  // Step 1 for an unverified client. The confirmation is recorded on the
+  // single-use consent request, which step 2 then requires.
+  app.post('/oauth/consent/confirm', async (c) => {
+    const form = new URLSearchParams(await c.req.text());
+    const session = await consentSession(c, opts.sessionCookieName);
+    if (!session) return errorPage(c, 'not_authenticated', 'sign in to Primer in this browser first');
+    if (form.get('started_here') !== 'on') {
+      return errorPage(c, 'invalid_request', 'confirm that you started this sign-in yourself');
+    }
+    const csrf = form.get('csrf') ?? '';
+    const req = await confirmConsentRequest(csrf, session.sid);
+    if (!req) {
+      return errorPage(c, 'invalid_request', 'this approval form has expired or was already used; start again from the app');
+    }
+    const client = await getClient(req.clientId);
+    if (!client) return errorPage(c, 'invalid_client', 'Unknown client_id');
+    return renderConsent(c, {
+      clientName: client.clientName,
+      verified: false,
+      redirectUri: req.redirectUri,
       account: session.user,
       csrf,
     });
@@ -156,6 +186,9 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
 
     if (form.get('decision') !== 'allow') {
       return errorRedirect(c, req.redirectUri, 'access_denied', 'user denied consent', state);
+    }
+    if (!verifiedName(client, req.redirectUri) && !req.confirmedAt) {
+      return errorPage(c, 'invalid_request', 'confirm that you started this sign-in before approving; start again from the app');
     }
     const bundles = approvedBundles(form, req.requested);
     if (!bundles) return errorPage(c, 'invalid_scope', 'a scope was approved that this page did not offer');
