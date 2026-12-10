@@ -193,7 +193,8 @@ ${loopback ? '<p class="warn">This app returns to a program on your own computer
 
 /** Step 1 for an unverified client: the person confirms they started this
  *  sign-in before any permission is offered. Continue stays disabled until
- *  the box is ticked; the server refuses it unticked too. */
+ *  the box is ticked (without script, the box is required); the server
+ *  refuses it unticked too. */
 export function renderClientStep(c: Context, opts: ConsentView) {
   return htmlPage(
     c,
@@ -201,14 +202,17 @@ export function renderClientStep(c: Context, opts: ConsentView) {
     `${consentHeader(opts)}
 <form method="POST" action="/oauth/consent/confirm">
 <input type="hidden" name="csrf" value="${esc(opts.csrf)}">
-<label><input type="checkbox" name="started_here" value="on" id="started_here"> I started this sign-in myself</label>
-<button class="primary" type="submit" id="continue" disabled>Continue</button>
-<button type="submit" name="decision" value="deny" formaction="/oauth/consent">Deny</button>
+<label><input type="checkbox" name="started_here" value="on" id="started_here" required> I started this sign-in myself</label>
+<button class="primary" type="submit" id="continue">Continue</button>
+<button type="submit" name="decision" value="deny" formaction="/oauth/consent" formnovalidate>Deny</button>
 </form>
 <script>
-document.getElementById('started_here').addEventListener('change', function (e) {
-  document.getElementById('continue').disabled = !e.target.checked;
-});
+(function () {
+  var box = document.getElementById('started_here');
+  var go = document.getElementById('continue');
+  go.disabled = !box.checked;
+  box.addEventListener('change', function () { go.disabled = !box.checked; });
+})();
 </script>`,
   );
 }

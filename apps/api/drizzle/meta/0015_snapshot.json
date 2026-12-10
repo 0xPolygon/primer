@@ -1796,6 +1796,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "consumed_at": {
           "name": "consumed_at",
           "type": "timestamp with time zone",
