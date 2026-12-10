@@ -211,7 +211,7 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
           // Revoking the refresh token ends this login and the access tokens
           // issued to it; the access token is revoked too, since one issued
           // before access tokens were tied to their login is not covered.
-          for (const token of [entry.refreshToken, entry.token]) {
+          for (const token of [entry.refreshToken, entry.spentRefreshToken, entry.token]) {
             if (token) await revokeOAuthToken({ baseUrl: deps.baseUrl, token, clientId: entry.clientId });
           }
         } else if (entry && entry.tokenId) {

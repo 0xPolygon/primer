@@ -155,7 +155,8 @@ describe('refresh', () => {
       });
       const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
       expect(await resolveFreshToken(opts)).toBe('old');
-      expect((await loadToken(BASE, { path: storePath }))?.refreshToken).toBeUndefined();
+      const stored = await loadToken(BASE, { path: storePath });
+      expect([stored?.refreshToken, stored?.spentRefreshToken]).toEqual([undefined, 'rt-1']);
       // The next call does not try the spent token again.
       await resolveFreshToken(opts);
       expect(mockFetch).toHaveBeenCalledTimes(1);

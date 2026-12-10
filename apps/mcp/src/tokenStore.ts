@@ -11,6 +11,9 @@ export interface TokenStoreEntry {
   /** Entries written before OAuth have no kind and are PATs. */
   kind?: 'pat' | 'oauth';
   refreshToken?: string;
+  /** A refresh token sent without an answer: never refreshed with again (the
+   *  server may have rotated it), but still revocable, which ends its login. */
+  spentRefreshToken?: string;
   accessExpiresAt?: string;
   clientId?: string;
 }
