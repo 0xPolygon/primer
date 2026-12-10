@@ -1,6 +1,5 @@
 import type { Hono } from 'hono';
 import { eq, desc, sql } from 'drizzle-orm';
-import { v7 as uuidv7 } from 'uuid';
 import type { AppVariables, AppDeps } from '../app.ts';
 import type {
   DocumentDetailResponse,
@@ -13,12 +12,13 @@ import { documents, versions, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
 import { validateUpload } from '../upload/validate.ts';
-import { transformHtml } from '../upload/htmlPipeline.ts';
-import { markdownToHtml } from '../upload/markdown.ts';
 import {
-  canRead, canEdit, canManage, effectiveRole, loadCollaboratorRole,
+  canRead, canEdit, canManage, loadEffectiveRole,
   type Visibility,
 } from '../lib/permissions.ts';
+import { publishDocument } from '../lib/publish.ts';
+import { recheckAccess } from '../auth/revocation.ts';
+import { refusalResponse } from './upload.ts';
 import { hasScope, insufficientScope } from '../auth/scopes.ts';
 import { transactionWithRecord } from '../lib/events.ts';
 
@@ -54,8 +54,7 @@ export function registerDocumentRoutes(
     }
 
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(docId, user.id);
-    const eff = effectiveRole(docRows[0], user.id, collabRole);
+    const eff = await loadEffectiveRole({ id: docId, uploaderId: docRows[0].uploaderId, visibility: docRows[0].visibility as Visibility }, user);
     if (!canRead(docRows[0].visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
     }
@@ -184,8 +183,7 @@ export function registerDocumentRoutes(
     if (!existing) return c.json({ error: 'not_found' }, 404);
     if (existing.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
-    const eff = effectiveRole(existing, user.id, collabRole);
+    const eff = await loadEffectiveRole({ id: docId, uploaderId: existing.uploaderId, visibility: existing.visibility as Visibility }, user);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
     }
@@ -200,11 +198,13 @@ export function registerDocumentRoutes(
 
     await transactionWithRecord(user, async (tx, record) => {
       // The values before, read under the row lock, so the record says what changed.
+      // NO KEY UPDATE: an event writer holding the event-ordering lock takes
+      // KEY SHARE on this row (its foreign key), which FOR UPDATE would block.
       const [before] = await tx
         .select({ title: documents.title, description: documents.description, visibility: documents.visibility })
         .from(documents)
         .where(eq(documents.id, docId))
-        .for('update');
+        .for('no key update');
       await tx.update(documents).set(updates).where(eq(documents.id, docId));
       const changed: PrimerEventPayloads['document-updated'] = {};
       if (updates.title !== undefined && updates.title !== before.title) {
@@ -222,6 +222,7 @@ export function registerDocumentRoutes(
         });
       }
     });
+    if (updates.visibility !== undefined) await recheckAccess({ documentId: docId });
     // A publish-only credential learns the outcome, never the document's metadata.
     if (!hasScope(c, 'documents:read') && !hasScope(c, 'documents:write')) {
       return c.json({ id: docId, visibility: updates.visibility! }, 200);
@@ -268,8 +269,7 @@ export function registerDocumentRoutes(
       .where(eq(documents.id, docId));
     if (!existing) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
-    const eff = effectiveRole(existing, user.id, collabRole);
+    const eff = await loadEffectiveRole({ id: docId, uploaderId: existing.uploaderId, visibility: existing.visibility as Visibility }, user);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
     }
@@ -288,6 +288,7 @@ export function registerDocumentRoutes(
           .returning({ title: documents.title });
         record({ documentId: docId, type: 'document-deleted', payload: { title: row.title } });
       });
+      await recheckAccess({ documentId: docId });
     }
 
     return c.json({ id: docId, deletedAt: deletedAt.toISOString() }, 200);
@@ -311,8 +312,7 @@ export function registerDocumentRoutes(
       .where(eq(documents.id, docId));
     if (!existing) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
-    const eff = effectiveRole(existing, user.id, collabRole);
+    const eff = await loadEffectiveRole({ id: docId, uploaderId: existing.uploaderId, visibility: existing.visibility as Visibility }, user);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
     }
@@ -325,7 +325,7 @@ export function registerDocumentRoutes(
       const [locked] = (await tx.execute(sql`
         SELECT deleted_at AS "deletedAt",
                EXISTS(SELECT 1 FROM external_shares WHERE document_id = ${docId} AND revoked_at IS NULL) AS "shared"
-        FROM documents WHERE id = ${docId} FOR UPDATE
+        FROM documents WHERE id = ${docId} FOR NO KEY UPDATE
       `)) as unknown as { deletedAt: Date | string | null; shared: boolean }[];
       if (!locked || locked.deletedAt === null) return 'ok' as const;
       const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -370,8 +370,7 @@ export function registerDocumentRoutes(
     if (!existingDoc) return c.json({ error: 'not_found' }, 404);
     if (existingDoc.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
-    const eff = effectiveRole(existingDoc, user.id, collabRole);
+    const eff = await loadEffectiveRole({ id: docId, uploaderId: existingDoc.uploaderId, visibility: existingDoc.visibility as Visibility }, user);
     if (!canRead(existingDoc.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
     }
@@ -404,25 +403,19 @@ export function registerDocumentRoutes(
 
   app.post('/api/documents/:docId/versions', async (c) => {
     const docId = c.req.param('docId');
-    const user = c.get('user');
-
-    const [existingDoc] = await db
-      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt })
-      .from(documents)
-      .where(eq(documents.id, docId));
-    if (!existingDoc) return c.json({ error: 'not_found' }, 404);
-    if (existingDoc.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
-
-    const collabRole = await loadCollaboratorRole(docId, user.id);
-    const eff = effectiveRole(existingDoc, user.id, collabRole);
-    if (!canRead(existingDoc.visibility as Visibility, eff)) {
-      return c.json({ error: 'not_found' }, 404);
-    }
-    if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
 
     const form = await c.req.parseBody();
     const file = form['file'];
     const versionNoteRaw = form['versionNote'];
+    const baseRaw = form['baseVersionNumber'];
+
+    let baseVersionNumber: number | undefined;
+    if (typeof baseRaw === 'string' && baseRaw.trim().length > 0) {
+      baseVersionNumber = Number(baseRaw);
+      if (!Number.isInteger(baseVersionNumber) || baseVersionNumber < 1) {
+        return c.json({ error: 'invalid_body', message: 'baseVersionNumber must be a positive integer' }, 400);
+      }
+    }
 
     let bytes: Uint8Array | undefined;
     let filename = '';
@@ -442,89 +435,20 @@ export function registerDocumentRoutes(
       return c.json({ error: validated.error, message: validated.message }, 400);
     }
 
-    const text = new TextDecoder('utf-8').decode(validated.file.bytes);
-    const lowerName = validated.file.filename.toLowerCase();
-    const isMarkdown =
-      lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
-
-    let preparedHtml: string;
-    if (isMarkdown) {
-      let mdResult;
-      try {
-        mdResult = markdownToHtml(text);
-      } catch (err) {
-        return c.json(
-          {
-            error: 'parse_failed',
-            message: `Markdown conversion failed: ${(err as Error).message}`,
-          },
-          400,
-        );
-      }
-      if (mdResult.bodyIsEmpty) {
-        return c.json(
-          { error: 'parse_failed', message: 'Document body is empty.' },
-          400,
-        );
-      }
-      preparedHtml = mdResult.html;
-    } else {
-      preparedHtml = text;
-    }
-
-    // Primer authored the HTML for Markdown uploads, so the parent app owns
-    // its theme; raw HTML uploads keep their own theme handling.
-    const transformed = transformHtml(preparedHtml, { themeManaged: isMarkdown });
-    if (!transformed.ok) {
-      return c.json({ error: transformed.error, message: transformed.message }, 400);
-    }
-
-    let versionNote: string | null = null;
-    if (typeof versionNoteRaw === 'string') {
-      const trimmed = versionNoteRaw.trim();
-      if (trimmed.length > 500) {
-        return c.json({ error: 'invalid_body', message: 'versionNote must be ≤500 chars' }, 400);
-      }
-      versionNote = trimmed.length === 0 ? null : trimmed;
-    }
-
-    const versionId = uuidv7();
-    const storageKey = `v1/${versionId}.html`;
-    const transformedBytes = new TextEncoder().encode(transformed.html);
-
-    const [maxRow] = (await db.execute(sql`
-      SELECT COALESCE(MAX(version_number), 0)::int AS max_n
-      FROM versions
-      WHERE document_id = ${docId}
-    `)) as unknown as { max_n: number }[];
-    const nextNumber = (maxRow?.max_n ?? 0) + 1;
-
-    await deps.storage.put(storageKey, transformedBytes);
-
-    try {
-      await transactionWithRecord(user, async (tx, record) => {
-        await tx.insert(versions).values({
-          id: versionId,
-          documentId: docId,
-          versionNumber: nextNumber,
-          storageKey,
-          sizeBytes: transformedBytes.byteLength,
-          versionNote,
-        });
-        record({ documentId: docId, versionId, type: 'version-added', payload: { versionNumber: nextNumber } });
-      });
-    } catch (err) {
-      try { await deps.storage.delete(storageKey); } catch {}
-      const pgErr = err as { code?: string };
-      if (pgErr.code === '23505') {
-        return c.json({ error: 'version_race', message: 'Concurrent version write; retry.' }, 409);
-      }
-      throw err;
-    }
+    const result = await publishDocument(deps.storage, {
+      actor: c.get('user'),
+      documentId: docId,
+      content: validated.file.bytes,
+      filename: validated.file.filename,
+      format: validated.format,
+      versionNote: typeof versionNoteRaw === 'string' ? versionNoteRaw : null,
+      baseVersionNumber,
+    });
+    if (!result.ok) return refusalResponse(c, result);
 
     const response: AddVersionResponse = {
-      versionId,
-      versionNumber: nextNumber,
+      versionId: result.versionId,
+      versionNumber: result.versionNumber,
       url: `/d/${docId}`,
     };
     return c.json(response, 201);

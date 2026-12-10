@@ -1,3 +1,4 @@
+import { insertThread } from '../testing/threads.ts';
 import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -178,7 +179,7 @@ describe('provenance snapshot', () => {
     const threadId = uuidv7();
     await db.insert(documents).values({ id: documentId, title: 'Doc', uploaderId: owner });
     await db.insert(versions).values({ id: versionId, documentId, versionNumber: 1, storageKey: 'k', sizeBytes: 0 });
-    await db.insert(threads).values({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
+    await insertThread({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
     const headers = bearerWith(await seedGrant(owner, 'Agent platform', ['read', 'write']));
     const [{ id: grantId }] = (await db.execute(
       sql`SELECT id FROM oauth_consents WHERE user_id = ${owner} AND label = 'Agent platform'`,
@@ -203,10 +204,14 @@ describe('provenance snapshot', () => {
       });
       expect(renamed.status).toBe(200);
 
-      const events = ((await (await app.request(`/api/documents/${documentId}/events`, { headers: asUser(owner) })).json()) as {
+      const events = ((await (await app.request(`/api/documents/${documentId}/events?namespace=*`, { headers: asUser(owner) })).json()) as {
         events: EventRowDTO[];
       }).events;
-      expect(events.map((e) => e.via?.label)).toEqual(['Agent platform']);
+      // The padd event and the comment's lifecycle event, both written through the grant.
+      expect(events.map((e) => [e.namespace, e.via?.label])).toEqual([
+        ['padd', 'Agent platform'],
+        ['primer', 'Agent platform'],
+      ]);
       const listed = (await (await app.request(`/api/versions/${versionId}/threads`, { headers: asUser(owner) })).json()) as ThreadsListResponse;
       const comment = listed.threads[0].comments[0];
       expect(comment.via?.label).toBe('Agent platform');

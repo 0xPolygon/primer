@@ -1,3 +1,4 @@
+import { insertThread } from '../testing/threads.ts';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
@@ -18,7 +19,7 @@ async function seedDoc(): Promise<{ documentId: string; versionId: string; threa
   await db.insert(users).values({ id: READER, email: 'reader@x.test', displayName: 'Reader' });
   await db.insert(documents).values({ id: documentId, title: 'Doc', uploaderId: OWNER });
   await db.insert(versions).values({ id: versionId, documentId, versionNumber: 1, storageKey: 'k', sizeBytes: 0 });
-  await db.insert(threads).values({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
+  await insertThread({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
   await db.insert(comments).values({ id: uuidv7(), threadId, authorId: READER, body: 'first' });
   return { documentId, versionId, threadId };
 }

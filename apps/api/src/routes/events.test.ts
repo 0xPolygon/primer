@@ -13,7 +13,7 @@ import { createApp } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
-import { apiTokens, documents, documentCollaborators, users, versions } from '../db/schema.ts';
+import { apiTokens, documents, documentCollaborators, events, users, versions } from '../db/schema.ts';
 import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import type { Notifier } from '../notifications/notifier.ts';
 import type {
@@ -25,7 +25,6 @@ import type {
 import { PRIMER_EVENT_NAMESPACE } from '@polygonlabs/primer-api-types';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
-import { eventMatchesFilters, publishDocEvents } from '../lib/events.ts';
 
 class NullNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -182,6 +181,8 @@ describe('POST /api/documents/:id/events — batch write', () => {
         ev({ namespace: '/padd' }),
         ev({ type: 'padd/export' }), // type is a single name, no slashes
         ev({ type: 'UPPER' }),
+        ev({ type: 'comment.created' }), // dotted types are Primer's own
+        ev({ audience: 'readers' }), // server-only audience
         { type: 'export', payload: {}, audience: 'artifact' }, // no namespace
       ]) {
         const { status } = await postEvents(app, documentId, OWNER, [bad]);
@@ -473,7 +474,7 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
     });
   });
 
-  it("leaves Primer's own `primer` rows out of a read that names no namespace; naming it returns them", async () => {
+  it("leaves Primer's own `primer` rows out of a read that names no namespace; naming it or `*` returns them", async () => {
     await withApp(async (app) => {
       // The upload itself is recorded as a `primer` row.
       const { documentId } = await uploadFixture(app);
@@ -486,12 +487,8 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
         expect(named.events.length).toBeGreaterThan(0);
         expect(named.events.every((r) => r.namespace === PRIMER_EVENT_NAMESPACE)).toBe(true);
       }
-
-      // Live rows on the stream pass the same test.
-      expect(eventMatchesFilters({ namespace: PRIMER_EVENT_NAMESPACE, type: 'x' }, {})).toBe(false);
-      expect(eventMatchesFilters({ namespace: `${PRIMER_EVENT_NAMESPACE}/sub`, type: 'x' }, {})).toBe(false);
-      expect(eventMatchesFilters({ namespace: 'primers', type: 'x' }, {})).toBe(true);
-      expect(eventMatchesFilters({ namespace: PRIMER_EVENT_NAMESPACE, type: 'x' }, { namespace: PRIMER_EVENT_NAMESPACE })).toBe(true);
+      const everything = await listAll(app, documentId, OWNER, '?namespace=*');
+      expect(new Set(everything.events.map((r) => r.namespace))).toEqual(new Set([PRIMER_EVENT_NAMESPACE, 'padd']));
     });
   });
 
@@ -849,25 +846,6 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
     });
   });
 
-  it('delivers a live late-committing LOWER id rather than dropping it (consumers fold by id)', async () => {
-    await withApp(async (app) => {
-      const { documentId } = await uploadFixture(app);
-      const posted = await postEvents(app, documentId, OWNER, [ev(), ev()]);
-      const [lowId, highId] = posted.body.events.map((r) => r.id);
-      // Resume from the highest id — the client believes it is caught up.
-      const res = await app.request(`/api/documents/${documentId}/events/stream`, {
-        headers: { ...asUser(OWNER), 'Last-Event-ID': String(highId) },
-      });
-      const sse = makeSseReader(res);
-      // A concurrent writer whose transaction drew a LOWER id commits only
-      // now — simulate by publishing the earlier row into the live fanout.
-      publishDocEvents(documentId, [posted.body.events[0]]);
-      const frame = await sse.waitFor((f) => f.id === String(lowId));
-      expect((JSON.parse(frame.data ?? '{}') as EventRowDTO).id).toBe(lowId);
-      await sse.close();
-    });
-  });
-
   it('emits periodic keepalive comments', async () => {
     const prev = process.env.EVENTS_SSE_KEEPALIVE_MS;
     process.env.EVENTS_SSE_KEEPALIVE_MS = '50';
@@ -906,7 +884,7 @@ describe('publish flow primitives (issue #78 identity requirements)', () => {
         headers: asUser(OWNER),
       });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ id: COLLAB });
+      expect(await res.json()).toEqual({ id: COLLAB, email: 'two@p.t', displayName: 'User Two' });
 
       const miss = await app.request('/api/users/lookup?email=nobody@p.t', {
         headers: asUser(OWNER),

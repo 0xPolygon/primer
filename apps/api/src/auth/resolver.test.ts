@@ -71,14 +71,15 @@ describe('a sliding session keeps its cookie', () => {
         notifier: new NoopNotifier(),
         userResolver: makeOktaResolver({ cookieName: 'primer_sid' }),
       });
+      // A fresh session's request runs its refresh after the response, so the
+      // slid session below is a separate one that request can't touch.
       const { id: freshId } = await createSession({ userId, userAgent: null });
+      const { id } = await createSession({ userId, userAgent: null });
       const fresh = await app.request('/api/me', { headers: { cookie: `primer_sid=${freshId}` } });
       expect(fresh.status).toBe(200);
       expect(fresh.headers.get('set-cookie')).toBeNull();
 
-      // A separate session, so the fresh request's background touch can't race this one.
       // Logged in 12 days ago: 2 days left, inside the slide threshold.
-      const { id } = await createSession({ userId, userAgent: null });
       await db.update(sessions).set({ expiresAt: new Date(Date.now() + 2 * 24 * 3600_000) }).where(eq(sessions.id, id));
       const slid = await app.request('/api/me', { headers: { cookie: `primer_sid=${id}` } });
       expect(slid.status).toBe(200);

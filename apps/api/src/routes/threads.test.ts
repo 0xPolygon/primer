@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { insertThread } from '../testing/threads.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,11 +9,13 @@ import { createApp } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
+import { buildMcpToolHandlers } from '../mcp/tools.ts';
 import { db } from '../db/client.ts';
 import { documents, versions, threads, comments, users, documentCollaborators } from '../db/schema.ts';
 import type { ThreadsListResponse } from '@polygonlabs/primer-api-types';
 import type { ThreadDTO, CreateThreadRequest } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
+import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 
 async function seedDocument({ uploaderId = 'mock-user-1' }: { uploaderId?: string } = {}) {
   const documentId = uuidv7();
@@ -62,7 +65,7 @@ describe('GET /api/versions/:versionId/threads — happy path', () => {
       const { versionId } = await seedDocument();
       const threadId = uuidv7();
       const commentId = uuidv7();
-      await db.insert(threads).values({
+      await insertThread({
         id: threadId,
         versionId,
         anchor: { type: 'text-range', selectorText: 't', prefix: '', suffix: '', containerPath: 'body' },
@@ -111,7 +114,7 @@ describe('GET /api/versions/:versionId/threads — ETag/304', () => {
       const etag1 = r1.headers.get('etag');
 
       const threadId = uuidv7();
-      await db.insert(threads).values({
+      await insertThread({
         id: threadId,
         versionId,
         anchor: { type: 'text-range', selectorText: 't', prefix: '', suffix: '', containerPath: 'body' },
@@ -223,7 +226,7 @@ describe('POST /api/versions/:versionId/threads', () => {
 
 async function seedThread(versionId: string) {
   const threadId = uuidv7();
-  await db.insert(threads).values({
+  await insertThread({
     id: threadId,
     versionId,
     anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
@@ -558,6 +561,24 @@ describe('threads under visibility + collab', () => {
         }),
       });
       expect(res.status).toBe(404);
+    });
+  });
+});
+
+describe('resolve needs write, not a person', () => {
+  it('a key with comments:write resolves a thread its person wrote in', async () => {
+    await db.insert(users).values({ id: 'mock-user-1', email: 'mock-user-1@x.test', displayName: 'One' }).onConflictDoNothing();
+    const { versionId } = await seedDocument();
+    const threadId = uuidv7();
+    await insertThread({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
+    await db.insert(comments).values({ id: uuidv7(), threadId, authorId: 'mock-user-1', body: 'note', mentions: [] });
+    const key = await seedKey('mock-user-1', 'Agent platform', ['comments:write']);
+    await withCredentialApp(async (app) => {
+      const res = await app.request(`/api/threads/${threadId}/resolve`, { method: 'POST', headers: bearer(key.token) });
+      expect(res.status).toBe(200);
+      const [row] = await db.select({ resolvedVia: threads.resolvedVia }).from(threads).where(eq(threads.id, threadId));
+      expect(row.resolvedVia?.kind).toBe('api_key');
+      expect(row.resolvedVia?.authId).toBe(key.id);
     });
   });
 });

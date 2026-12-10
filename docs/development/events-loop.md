@@ -25,10 +25,10 @@ The route and cookie exist only under `AUTH_MODE=mock` outside production;
 **Mint a local API token for external tooling.** Sign in as the persona the
 tool should act as, open `http://localhost:5173/settings/tokens`, create a
 token (`primer_pat_…`), and point the tool at `http://localhost:3000` with
-`Authorization: Bearer <token>`. If the tool should act as the shared
-service account instead (`service-claude`), add your persona's email to
-`ADMIN_EMAILS` in `.env` (for `mock-user-1` that's `mock@polygon.technology`)
-and mint a service token from the admin section of the same page.
+`Authorization: Bearer <token>`. If the tool is an agent that should act
+under its own name, add an agent in the Agents section of the same page and
+mint a (scoped) token for it: the agent acts via your persona, with at most
+editor access to its documents.
 
 **Scoped keys.** `POST /api/tokens` takes `scopes` (required): consent bundles
 (`read`, `write`, `share`, `share_external`, `delete`), or `"full"`
@@ -72,7 +72,10 @@ recipient; the old and new values), never comment bodies.
 `PrimerEventPayloads` in `@polygonlabs/primer-api-types` lists the types.
 A list or stream without `?namespace=` leaves these rows out, so existing
 consumers see only client events; ask for them with `?namespace=primer` (or
-`primer/*`).
+`primer/*`), or for every namespace with `?namespace=*`. Primer's lifecycle
+events (`comment.created`, `thread.resolved`, `thread.updated`,
+`version.published` and `status`, audience `readers`) live in `primer` too,
+so the same applies to them.
 
 **Artifact-originated submissions: where the gates sit.** When an artifact
 dispatches `primer:submit-events`, two layers run before any network call:

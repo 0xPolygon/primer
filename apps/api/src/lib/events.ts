@@ -1,7 +1,7 @@
 // Core logic for structured document events (issue #78), shared by the REST
 // routes (routes/events.ts) and the MCP tool bridge (mcp/tools.ts): batch
 // validation, atomic insert, audience-scoped listing with keyset pagination,
-// and the in-process SSE fanout.
+// and the SSE stream wake-ups.
 //
 // Design principle (from the issue): Primer is an unopinionated datastore for
 // structured document events. It enforces behavior ONLY on its own columns —
@@ -16,29 +16,35 @@
 // Primer never reads a role, grant or permission out of a payload, so no page
 // can widen its own or anyone's access by submitting one.
 import { sql } from 'drizzle-orm';
-import { db } from '../db/client.ts';
 import type { AuthUser } from '../app.ts';
+import { db } from '../db/client.ts';
+import { logger } from '../logger.ts';
 import type { Provenance } from '@polygonlabs/primer-api-types';
 import { viaDTO } from './provenance.ts';
 import {
+  DOCUMENT_STATUS_TTL_MS,
   EVENT_NAMESPACE_RE,
+  EVENT_TYPE_FILTER_RE,
   EVENT_TYPE_RE,
+  PRIMER_EVENT_NAMESPACE,
   MAX_EVENT_NAMESPACE_LENGTH,
   MAX_EVENT_TYPE_LENGTH,
   MAX_EVENT_PAYLOAD_BYTES,
   MAX_EVENTS_PER_BATCH,
   isEventAudience,
-  PRIMER_EVENT_NAMESPACE,
+  PRIMER_LIFECYCLE_TYPES,
+  type DocumentStatusDTO,
   type EventAudience,
+  type DocumentStatusState,
   type EventRowDTO,
   type PrimerEventPayloads,
   type PrimerEventType,
+  type StoredEventAudience,
   type RecordPerson,
 } from '@polygonlabs/primer-api-types';
 import {
   canRead,
-  effectiveRole,
-  loadCollaboratorRole,
+  loadEffectiveRole,
   type EffectiveRole,
   type Visibility,
 } from './permissions.ts';
@@ -70,26 +76,6 @@ export interface EventReadIdentity {
   userId: string;
   isOwner: boolean;
   isCollaborator: boolean;
-}
-
-/** Per-row read scope (issue #78, Audience table):
- *  - author:        the row's author + the document owner
- *  - collaborators: all authenticated document collaborators (owner included)
- *  - artifact:      same READERS as collaborators; additionally relayed into
- *                   the sandboxed artifact by the parent page (the relay —
- *                   not this function — is the injection boundary).
- *
- *  Commenters keep READ access to `collaborators`- and `artifact`-audience
- *  events (a deliberate requirement): consumers render the page from this
- *  data. Commenters lose event write only — see `canWriteEvents`. */
-export function identityMayReadEvent(
-  row: { audience: EventAudience; authorId: string },
-  identity: EventReadIdentity,
-): boolean {
-  if (row.audience === 'author') {
-    return identity.isOwner || row.authorId === identity.userId;
-  }
-  return identity.isOwner || identity.isCollaborator;
 }
 
 // ───────────────────────── Access gate ─────────────────────────
@@ -130,23 +116,18 @@ export type EventAccessGate =
 /** Read gate: not_found (per existing route conventions) when the document
  *  doesn't exist, is deleted, or the caller can't see it at all. Returns the
  *  caller's read identity for per-row audience scoping. */
-export async function gateEventAccess(documentId: string, userId: string): Promise<EventAccessGate> {
+export async function gateEventAccess(documentId: string, actor: AuthUser): Promise<EventAccessGate> {
   const doc = await loadEventDocContext(documentId);
   if (!doc) return { status: 'not_found' };
-  const collabRole = await loadCollaboratorRole(documentId, userId);
-  const eff = effectiveRole(
-    { uploaderId: doc.uploaderId, visibility: doc.visibility },
-    userId,
-    collabRole,
-  );
+  const eff = await loadEffectiveRole(doc, actor);
   if (!canRead(doc.visibility, eff)) return { status: 'not_found' };
   return {
     status: 'ok',
     doc,
     identity: {
-      userId,
+      userId: actor.id,
       isOwner: eff === 'owner',
-      isCollaborator: collabRole !== null,
+      isCollaborator: eff !== 'owner' && eff !== 'stranger',
     },
     mayWrite: canWriteEvents(eff),
   };
@@ -303,7 +284,7 @@ interface EventDbRow {
   documentId: string;
   versionId: string | null;
   authorId: string;
-  audience: EventAudience;
+  audience: StoredEventAudience;
   namespace: string;
   type: string;
   payload: unknown;
@@ -337,44 +318,98 @@ const SELECT_COLUMNS = sql`
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-async function insertRows(
-  tx: Tx,
-  documentId: string,
-  author: AuthUser,
-  batch: Pick<ValidatedEvent, 'namespace' | 'type' | 'audience' | 'payloadJson' | 'versionId'>[],
-): Promise<EventRowDTO[]> {
-  const viaJson = JSON.stringify(author.via);
-  const rows: EventRowDTO[] = [];
-  for (const ev of batch) {
-    const [row] = (await tx.execute(sql`
-      INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
-      VALUES (${documentId}, ${ev.versionId}, ${author.id}, ${ev.audience},
-              ${ev.namespace}, ${ev.type}, ${ev.payloadJson}::jsonb, ${viaJson}::jsonb)
-      RETURNING ${SELECT_COLUMNS}
-    `)) as unknown as EventDbRow[];
-    rows.push(rowToDTO(row));
-  }
-  return rows;
+interface EventInsert {
+  documentId: string;
+  versionId: string | null;
+  authorId: string;
+  audience: StoredEventAudience;
+  namespace: string;
+  type: string;
+  payloadJson: string;
+  via: Provenance;
 }
 
-/** Inserts a validated batch in ONE transaction, in array order. Sequential
- *  inserts inside the transaction guarantee strictly increasing (not
- *  necessarily contiguous) ids in array order, and commit makes all rows
- *  visible together — the atomicity that lets a consumer split an oversized
- *  logical write across several events without losing all-or-nothing. */
+// Every event write takes this transaction-scoped lock right before it draws
+// ids, and holds it until commit. Postgres releases it only after the commit
+// is visible, so the next writer draws higher ids strictly after this one is
+// readable: ids follow commit order and `id > N` never skips a row that
+// commits later. The lock serializes only the tail of each writing
+// transaction (the event inserts and the commit), which is why callers write
+// events last.
+const EVENT_ORDER_LOCK_KEY = 7_201_948_211;
+
+/** Documents written to, with their owners: who to wake after commit. */
+type Touched = { documentId: string; ownerId: string }[];
+
+async function insertEventsLocked(
+  tx: Tx,
+  rows: EventInsert[],
+): Promise<{ rows: EventRowDTO[]; touched: Touched }> {
+  // Read before taking the lock, so the lock still covers only the inserts.
+  const docIds = [...new Set(rows.map((r) => r.documentId))];
+  // A document's owner stream is its uploader's.
+  const touched = (await tx.execute(sql`
+    SELECT d.id AS "documentId", d.uploader_id AS "ownerId"
+    FROM documents d
+    WHERE d.id IN (${sql.join(docIds.map((id) => sql`${id}::uuid`), sql`, `)})
+  `)) as unknown as Touched;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${EVENT_ORDER_LOCK_KEY})`);
+  const out: EventRowDTO[] = [];
+  for (const r of rows) {
+    const [row] = (await tx.execute(sql`
+      INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
+      VALUES (${r.documentId}, ${r.versionId}, ${r.authorId}, ${r.audience},
+              ${r.namespace}, ${r.type}, ${r.payloadJson}::jsonb, ${JSON.stringify(r.via)}::jsonb)
+      RETURNING ${SELECT_COLUMNS}
+    `)) as unknown as EventDbRow[];
+    out.push(rowToDTO(row));
+  }
+  return { rows: out, touched: [...touched] };
+}
+
+/** Inserts a validated batch in ONE transaction, in array order: strictly
+ *  increasing ids, all visible together at commit — the atomicity that lets
+ *  a consumer split an oversized logical write across several events without
+ *  losing all-or-nothing. Wakes open streams after commit. */
 export async function insertEventBatch(
   documentId: string,
   author: AuthUser,
   batch: ValidatedEvent[],
 ): Promise<EventRowDTO[]> {
-  return db.transaction((tx) => insertRows(tx, documentId, author, batch));
+  const { rows, touched } = await db.transaction((tx) =>
+    insertEventsLocked(
+      tx,
+      batch.map((ev) => ({
+        documentId,
+        versionId: ev.versionId,
+        authorId: author.id,
+        audience: ev.audience,
+        namespace: ev.namespace,
+        type: ev.type,
+        payloadJson: ev.payloadJson,
+        via: author.via,
+      })),
+    ),
+  );
+  notifyEventsCommitted(touched);
+  return rows;
 }
 
-// ───────────────────────── The write record (D7) ─────────────────────────
-// A change to who can see or do something, and every other write whose
-// record no returned column carries, is recorded as one event in the
-// server-only `primer` namespace, carrying `via`. Audience `author`: the
-// acting principal and the document owner read it.
+// ───────────────────── Primer's own events (`primer`) ─────────────────────
+// The write record (D7): a change to who can see or do something, and every
+// other write whose record no returned column carries, is one event carrying
+// `via`, audience `author` (the acting principal and the document owner read
+// it). Lifecycle events (comment created, thread resolved or updated, version
+// published, working status) have audience `readers`: everyone who may read
+// the document. Both live in the server-only `primer` namespace and are
+// written in the same transaction as the change they describe.
+
+const LIFECYCLE_TYPES: ReadonlySet<string> = new Set(PRIMER_LIFECYCLE_TYPES);
+
+/** Who an event's audience is, fixed by its type. */
+function primerAudience(type: PrimerEventType): StoredEventAudience {
+  return LIFECYCLE_TYPES.has(type) ? 'readers' : 'author';
+}
 
 export interface ChangeRecord<T extends PrimerEventType = PrimerEventType> {
   documentId: string;
@@ -391,48 +426,54 @@ export function recordPerson(u: { id: string; email: string; displayName: string
 
 export type RecordChange = <T extends PrimerEventType>(record: ChangeRecord<T>) => void;
 
-/** Runs `fn` in a transaction and writes the records it adds in that same
- *  transaction, so a change never commits without its record. Open streams
- *  get the rows after commit. */
+/** Runs `fn` in a transaction and writes the events it records at the end of
+ *  that same transaction (after everything `fn` wrote, so the ordering lock is
+ *  held only for the tail). A change never commits without its event. Open
+ *  streams are woken after commit. Every `primer` write goes through here. */
 export async function transactionWithRecord<T>(
-  author: AuthUser,
+  author: { id: string; via: Provenance },
   fn: (tx: Tx, record: RecordChange) => Promise<T>,
 ): Promise<T> {
-  let records: ChangeRecord[] = [];
-  let written: EventRowDTO[] = [];
+  let touched: Touched = [];
   const value = await db.transaction(async (tx) => {
-    records = [];
-    written = [];
+    const records: ChangeRecord[] = [];
+    touched = [];
     const result = await fn(tx, (r) => {
       records.push(r as ChangeRecord);
     });
-    for (const r of records) {
-      written.push(
-        ...(await insertRows(tx, r.documentId, author, [
-          {
-            namespace: PRIMER_EVENT_NAMESPACE,
-            type: r.type,
-            audience: 'author',
-            payloadJson: JSON.stringify(r.payload),
-            versionId: r.versionId ?? null,
-          },
-        ])),
-      );
+    if (records.length > 0) {
+      ({ touched } = await insertEventsLocked(
+        tx,
+        records.map((r) => ({
+          documentId: r.documentId,
+          versionId: r.versionId ?? null,
+          authorId: author.id,
+          audience: primerAudience(r.type),
+          namespace: PRIMER_EVENT_NAMESPACE,
+          type: r.type,
+          payloadJson: JSON.stringify(r.payload),
+          via: author.via,
+        })),
+      ));
     }
     return result;
   });
-  for (const row of written) publishDocEvents(row.documentId, [row]);
+  notifyEventsCommitted(touched);
   return value;
 }
 
 // ───────────────────────── Filters ─────────────────────────
 
+/** `?namespace=*`: every namespace, Primer's own included. */
+export const ALL_NAMESPACES = '*';
+
 export interface EventFilters {
-  /** Exact namespace, or the one glob form this API owns: a trailing `/*`
-   *  matches the namespace and every sub-namespace beneath it. Unset reads
-   *  every namespace except Primer's own (`primer` and beneath it), which a
-   *  reader gets only by naming it, so clients that read before Primer
-   *  wrote events see the same rows. */
+  /** Exact namespace, or a glob: a trailing `/*`
+   *  matches the namespace and every sub-namespace beneath it; `*` alone
+   *  matches every namespace. Unset reads every namespace except Primer's
+   *  own (`primer` and beneath it), which a reader gets only by asking
+   *  (`primer`, `primer/*` or `*`), so clients that read before Primer wrote
+   *  events see the same rows. */
   namespace?: string;
   /** Exact type. */
   type?: string;
@@ -440,23 +481,28 @@ export interface EventFilters {
 
 export type FilterValidation = { ok: true; filters: EventFilters } | { ok: false; message: string };
 
-/** Validates ?namespace= / ?type= query params (shared by list and stream —
- *  Pin 14 filter parity). Filters are bandwidth hygiene, never a correctness
- *  or security boundary — `audience` governs who may read. */
+/** Validates ?namespace= / ?type= query params (shared by list
+ *  and stream — Pin 14 filter parity). Filters are bandwidth hygiene, never a
+ *  correctness or security boundary — `audience` governs who may read. */
 export function validateEventFilters(query: {
   namespace?: string;
   type?: string;
 }): FilterValidation {
   const filters: EventFilters = {};
-  if (query.namespace !== undefined) {
+  if (query.namespace === ALL_NAMESPACES) {
+    filters.namespace = ALL_NAMESPACES;
+  } else if (query.namespace !== undefined) {
     const base = query.namespace.endsWith('/*') ? query.namespace.slice(0, -2) : query.namespace;
     if (base.length === 0 || base.length > MAX_EVENT_NAMESPACE_LENGTH || !EVENT_NAMESPACE_RE.test(base)) {
-      return { ok: false, message: 'namespace must be exact (e.g. "example") or a subtree glob (e.g. "example/*")' };
+      return {
+        ok: false,
+        message: 'namespace must be exact (e.g. "example"), a subtree glob (e.g. "example/*") or "*" for every namespace',
+      };
     }
     filters.namespace = query.namespace;
   }
   if (query.type !== undefined) {
-    if (query.type.length === 0 || query.type.length > MAX_EVENT_TYPE_LENGTH || !EVENT_TYPE_RE.test(query.type)) {
+    if (query.type.length === 0 || query.type.length > MAX_EVENT_TYPE_LENGTH || !EVENT_TYPE_FILTER_RE.test(query.type)) {
       return { ok: false, message: 'type must be a single lowercase kebab name' };
     }
     filters.type = query.type;
@@ -464,34 +510,11 @@ export function validateEventFilters(query: {
   return { ok: true, filters };
 }
 
-/** In-memory mirror of the SQL filter — used by the SSE fanout so live rows
- *  and backlog rows pass the same test. */
-export function eventMatchesFilters(
-  row: { namespace: string; type: string },
-  filters: EventFilters,
-): boolean {
-  if (filters.namespace !== undefined) {
-    if (filters.namespace.endsWith('/*')) {
-      const prefix = filters.namespace.slice(0, -2);
-      if (row.namespace !== prefix && !row.namespace.startsWith(`${prefix}/`)) return false;
-    } else if (row.namespace !== filters.namespace) {
-      return false;
-    }
-  } else if (isReservedNamespace(row.namespace)) {
-    return false;
-  }
-  if (filters.type !== undefined && row.type !== filters.type) return false;
-  return true;
-}
-
 // ───────────────────────── since / page tokens ─────────────────────────
 
-/** `since` is a fetch optimization, never a correctness boundary: ids are
- *  assigned before commit, so a row with a lower id can become visible after
- *  a higher id was already read (two writers committing out of assignment
- *  order). Consumers dedupe by id and either re-read with an overlap window
- *  or fetch the full filtered set — a late-committing lower id is picked up
- *  on a later poll, never silently skipped. */
+/** `since` is a complete resume point: ids follow commit order (see
+ *  EVENT_ORDER_LOCK_KEY), so every row committed after a read of `id > N`
+ *  has an id above everything that read returned. */
 export function parseSince(raw: string | undefined): { ok: true; since: number | null } | { ok: false } {
   if (raw === undefined) return { ok: true, since: null };
   if (!/^\d{1,18}$/.test(raw)) return { ok: false };
@@ -537,15 +560,11 @@ export interface ListEventsPage {
   nextPageToken: string | null;
 }
 
-/** One bounded page of ascending-id rows the caller's identity may read,
- *  plus an opaque next-page token when more remain. */
-export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> {
-  const { documentId, identity, filters, afterId, versionId, limit } = args;
-
-  const conditions = [sql`document_id = ${documentId}`];
-  if (afterId !== null) conditions.push(sql`id > ${afterId}`);
-  if (versionId !== undefined) conditions.push(sql`version_id = ${versionId}`);
-  if (filters.namespace !== undefined) {
+function filterConditions(filters: EventFilters) {
+  const conditions = [];
+  if (filters.namespace === ALL_NAMESPACES) {
+    // No namespace condition.
+  } else if (filters.namespace !== undefined) {
     if (filters.namespace.endsWith('/*')) {
       // Subtree form. The namespace regex admits only [a-z0-9-/], so the
       // prefix can never contain LIKE metacharacters — no escaping needed.
@@ -560,12 +579,33 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
     );
   }
   if (filters.type !== undefined) conditions.push(sql`type = ${filters.type}`);
+  return conditions;
+}
+
+/** One bounded page of ascending-id rows the caller's identity may read,
+ *  plus an opaque next-page token when more remain. */
+export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> {
+  const { documentId, identity, filters, afterId, versionId, limit } = args;
+
+  const conditions = [sql`document_id = ${documentId}`, ...filterConditions(filters)];
+  if (afterId !== null) conditions.push(sql`id > ${afterId}`);
+  if (versionId !== undefined) conditions.push(sql`version_id = ${versionId}`);
 
   // Audience scope: exactly the rows this identity may read (issue #78
-  // security requirement 4). Mirrors identityMayReadEvent above.
+  // security requirement 4):
+  //  - readers:       everyone who passed the read gate (Primer's lifecycle
+  //                   rows)
+  //  - author:        the row's author + the document owner
+  //  - collaborators: all document collaborators (owner included)
+  //  - artifact:      same readers as collaborators; additionally relayed
+  //                   into the sandboxed artifact by the parent page (the
+  //                   relay is the injection boundary).
+  // Commenters keep READ access to collaborators- and artifact-audience rows
+  // (consumers render the page from them); they lose event write only.
   const tierReadable = identity.isOwner || identity.isCollaborator;
   conditions.push(sql`(
-    (audience = 'author' AND (author_id = ${identity.userId} OR ${identity.isOwner}))
+    audience = 'readers'
+    OR (audience = 'author' AND (author_id = ${identity.userId} OR ${identity.isOwner}))
     OR (audience IN ('collaborators', 'artifact') AND ${tierReadable})
   )`);
 
@@ -587,36 +627,209 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
   };
 }
 
-// ───────────────────────── SSE fanout ─────────────────────────
-// In-process fanout for the stream endpoint. Fine for the current
-// single-node deployment; swap for Postgres LISTEN/NOTIFY if the API ever
-// scales out horizontally.
-
-export type DocEventListener = (row: EventRowDTO) => void;
-
-const listenersByDoc = new Map<string, Set<DocEventListener>>();
-
-export function subscribeDocEvents(documentId: string, listener: DocEventListener): () => void {
-  let set = listenersByDoc.get(documentId);
-  if (!set) {
-    set = new Set();
-    listenersByDoc.set(documentId, set);
-  }
-  set.add(listener);
-  return () => {
-    const current = listenersByDoc.get(documentId);
-    if (!current) return;
-    current.delete(listener);
-    if (current.size === 0) listenersByDoc.delete(documentId);
+/** One bounded page of ascending-id rows across every live document
+ *  `userId` owns (owners read every audience on their own documents). The
+ *  ownership join runs on every read, so a deleted document drops out at
+ *  once. Backs `GET /api/events/stream?scope=me`. */
+export async function listOwnedEvents(args: {
+  userId: string;
+  filters: EventFilters;
+  afterId: number;
+  limit: number;
+}): Promise<ListEventsPage> {
+  const { userId, filters, afterId, limit } = args;
+  const conditions = [
+    sql`e.id > ${afterId}`,
+    sql`d.uploader_id = ${userId}`,
+    sql`d.deleted_at IS NULL`,
+    ...filterConditions(filters),
+  ];
+  const rows = (await db.execute(sql`
+    SELECT e.id, e.document_id AS "documentId", e.version_id AS "versionId",
+           e.author_id AS "authorId", e.audience, e.namespace, e.type, e.payload,
+           e.created_at AS "createdAt", e.via
+    FROM events e
+    JOIN documents d ON d.id = e.document_id
+    WHERE ${sql.join(conditions, sql` AND `)}
+    ORDER BY e.id ASC
+    LIMIT ${limit + 1}
+  `)) as unknown as EventDbRow[];
+  const page = rows.slice(0, limit).map(rowToDTO);
+  return {
+    rows: page,
+    nextPageToken: rows.length > limit && page.length > 0 ? encodePageToken(page[page.length - 1].id) : null,
   };
 }
 
-/** Called after a batch commits — rows are already visible, so every
- *  listener that re-reads sees at least what it is being pushed. */
-export function publishDocEvents(documentId: string, rows: EventRowDTO[]): void {
-  const set = listenersByDoc.get(documentId);
-  if (!set) return;
-  for (const listener of set) {
-    for (const row of rows) listener(row);
+/** The highest committed id: a stream opened without a resume point starts
+ *  after it. Anything committed later has a higher id. */
+export async function latestEventId(): Promise<number> {
+  const [row] = (await db.execute(sql`SELECT COALESCE(MAX(id), 0) AS id FROM events`)) as unknown as {
+    id: number | string;
+  }[];
+  return Number(row?.id ?? 0);
+}
+
+// ───────────────────────── Stream wake-ups ─────────────────────────
+// Wake-up for the stream endpoints. A wake carries no rows: each open stream
+// re-reads `id > <last id it sent>` from the database, and since ids follow
+// commit order that read is complete — a reader can never be handed a higher
+// id before a lower one is visible. A commit on this replica wakes its own
+// streams at once; commits on other replicas reach them through
+// `startEventWakePoller`, which polls the durable event cursor. Wakes are
+// targeted: a commit wakes only the streams of the documents it wrote to and
+// the owner-scoped streams of those documents' owners, so one busy document
+// never makes every open stream re-query.
+
+type Wake = () => void;
+const wakesByDoc = new Map<string, Set<Wake>>();
+const wakesByOwner = new Map<string, Set<Wake>>();
+
+function addTo(map: Map<string, Set<Wake>>, key: string, wake: Wake): () => void {
+  let set = map.get(key);
+  if (!set) {
+    set = new Set();
+    map.set(key, set);
   }
+  set.add(wake);
+  return () => {
+    const current = map.get(key);
+    if (!current) return;
+    current.delete(wake);
+    if (current.size === 0) map.delete(key);
+  };
+}
+
+/** Wake on commits that write to `documentId`. */
+export function subscribeDocWakes(documentId: string, wake: Wake): () => void {
+  return addTo(wakesByDoc, documentId, wake);
+}
+
+/** Wake on commits that write to any document `ownerId` owns. */
+export function subscribeOwnerWakes(ownerId: string, wake: Wake): () => void {
+  return addTo(wakesByOwner, ownerId, wake);
+}
+
+/** Called after a transaction that wrote events commits. */
+export function notifyEventsCommitted(touched: Touched): void {
+  for (const { documentId, ownerId } of touched) {
+    for (const wake of wakesByDoc.get(documentId) ?? []) wake();
+    for (const wake of wakesByOwner.get(ownerId) ?? []) wake();
+  }
+}
+
+/**
+ * Wakes this replica's streams for events committed by any replica. Every
+ * replica runs one poller (one query per tick, not one per stream): it reads
+ * the distinct documents and owners of events with `id > lastSeen`, advances
+ * `lastSeen` to the highest id it read, and wakes the local streams for them.
+ * Ids follow commit order (EVENT_ORDER_LOCK_KEY), so `id > lastSeen` skips
+ * nothing, and the newest event is delivered without waiting for a later one.
+ * Streams still read their events from Postgres; this only wakes them.
+ * Returns a function that stops the poller.
+ */
+export function startEventWakePoller(
+  opts: { intervalMs?: number; jitterMs?: number } = {},
+): () => void {
+  const intervalMs = opts.intervalMs ?? 1000;
+  const jitterMs = opts.jitterMs ?? 250;
+  let lastSeen: number | null = null;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const tick = async () => {
+    if (lastSeen === null) {
+      lastSeen = await latestEventId();
+      // Streams may have opened before this baseline was read; an event another
+      // replica committed in that gap is behind it and would never wake them.
+      for (const wakes of [...wakesByDoc.values(), ...wakesByOwner.values()]) for (const wake of [...wakes]) wake();
+      return;
+    }
+    const rows = (await db.execute(sql`
+      WITH fresh AS (SELECT id, document_id FROM events WHERE id > ${lastSeen})
+      SELECT DISTINCT f.document_id AS "documentId", d.uploader_id AS "ownerId",
+             (SELECT MAX(id) FROM fresh) AS "maxId"
+      FROM fresh f
+      JOIN documents d ON d.id = f.document_id
+    `)) as unknown as (Touched[number] & { maxId: number | string })[];
+    if (rows.length === 0) return;
+    lastSeen = Math.max(lastSeen, ...rows.map((r) => Number(r.maxId)));
+    notifyEventsCommitted(rows);
+  };
+
+  const schedule = (delay: number) => {
+    timer = setTimeout(() => {
+      void tick()
+        .catch((err) => logger.warn({ err }, 'event wake poller: tick failed'))
+        .finally(() => {
+          if (!stopped) schedule(intervalMs + Math.random() * jitterMs);
+        });
+    }, delay);
+  };
+  schedule(0);
+
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+// ───────────────────────── Working status ─────────────────────────
+
+/** Records `state` for `actor` on the document as a `primer.status` event.
+ *  `working` lasts DOCUMENT_STATUS_TTL_MS unless refreshed; `idle` expires
+ *  at once. Both fields are set here, never by the caller. Each
+ *  authorization of a principal (and each agent it names) has its own status. */
+export async function setDocumentStatus(
+  documentId: string,
+  actor: { id: string; via: Provenance },
+  state: DocumentStatusState,
+  now: Date = new Date(),
+): Promise<void> {
+  const expiresAt = new Date(state === 'working' ? now.getTime() + DOCUMENT_STATUS_TTL_MS : now.getTime());
+  await transactionWithRecord(actor, async (_tx, record) => {
+    record({
+      documentId,
+      type: 'status',
+      payload: { document_id: documentId, state, by: actor.id, expires_at: expiresAt.toISOString() },
+    });
+  });
+}
+
+/** True when `status` was set through `via` (the same principal, authorization and agent). */
+export function isOwnStatus(status: DocumentStatusDTO, via: Provenance): boolean {
+  return (
+    status.by === via.principal &&
+    (status.via?.authId ?? null) === via.authId &&
+    (status.via?.agent?.id ?? null) === (via.agent?.id ?? null)
+  );
+}
+
+/** Every principal, authorization and named agent whose latest status on the
+ *  document is an unexpired `working`. */
+export async function activeDocumentStatuses(
+  documentId: string,
+  now: Date = new Date(),
+): Promise<DocumentStatusDTO[]> {
+  const rows = (await db.execute(sql`
+    SELECT latest.author_id AS "by", u.display_name AS "displayName", latest.via,
+           latest.payload->>'state' AS state, latest.payload->>'expires_at' AS "expiresAt"
+    FROM (
+      SELECT DISTINCT ON (author_id, via->>'authId', via->'agent'->>'id') author_id, via, payload
+      FROM events
+      WHERE document_id = ${documentId} AND namespace = ${PRIMER_EVENT_NAMESPACE} AND type = 'status'
+        AND audience = 'readers'
+      ORDER BY author_id, via->>'authId', via->'agent'->>'id', id DESC
+    ) latest
+    JOIN users u ON u.id = latest.author_id
+  `)) as unknown as { by: string; displayName: string; via: Provenance | null; state: string; expiresAt: string }[];
+  return rows
+    .filter((r) => r.state === 'working' && Date.parse(r.expiresAt) > now.getTime())
+    .map((r) => ({
+      by: r.by,
+      displayName: r.displayName,
+      via: viaDTO(r.via),
+      state: 'working' as const,
+      expiresAt: r.expiresAt,
+    }));
 }

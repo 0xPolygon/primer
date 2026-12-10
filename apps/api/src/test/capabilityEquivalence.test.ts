@@ -1,3 +1,4 @@
+import { insertThread } from '../testing/threads.ts';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
@@ -54,7 +55,7 @@ async function seedDoc(ownerId: string, visibility: 'org' | 'private'): Promise<
   const commentId = uuidv7();
   await db.insert(documents).values({ id: documentId, title: 'Doc', uploaderId: ownerId, visibility });
   await db.insert(versions).values({ id: versionId, documentId, versionNumber: 1, storageKey: `k/${versionId}`, sizeBytes: 0 });
-  await db.insert(threads).values({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
+  await insertThread({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
   // Written through the principal's browser session before the cutover (via NULL).
   await db.insert(comments).values({ id: commentId, threadId, authorId: ownerId, body: 'mine' });
   return { documentId, commentId };
@@ -144,6 +145,26 @@ const ROWS: Row[] = [
     master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'ok' },
     now: { device: 'denied', oauth: 'denied' },
     declared: 'Difference 4: connectors and old device-login keys hold the default bundle, without share_external',
+  },
+  // #193's own routes did not exist on master: `master` holds their outcomes
+  // on #193 before the identity change, where an OAuth token acted as a
+  // per-client agent capped at editor on its person's documents.
+  {
+    op: 'set working status (#193)',
+    run: async (ctx) =>
+      outcome('status', await req(ctx, 'POST', `/api/documents/${(await seedDoc(ctx.userId, 'org')).documentId}/status`, { state: 'working' })),
+    master: { pat: 'ok', device: 'ok', padd: 'ok', claudeTag: 'denied', oauth: 'ok' },
+  },
+  {
+    op: 'resolve a thread the principal started (#193)',
+    run: async (ctx) => {
+      const { commentId } = await seedDoc(ctx.userId, 'org');
+      const [c] = await db.select({ threadId: comments.threadId }).from(comments).where(eq(comments.id, commentId));
+      return outcome('resolve', await req(ctx, 'POST', `/api/threads/${c.threadId}/resolve`));
+    },
+    master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'denied' },
+    now: { oauth: 'ok' },
+    declared: "D1: no agent rows, so no rule keeps an authorization from resolving its principal's thread",
   },
   {
     op: 'folders',
