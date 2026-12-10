@@ -32,6 +32,12 @@ function isPublicCompanionAsset(path: string): boolean {
   return path.startsWith('/companion/');
 }
 
+// SCIM (routes/scim.ts) authenticates the identity provider with its own
+// bearer token, never a person's credential.
+export function isScimPath(path: string): boolean {
+  return path.startsWith('/scim/');
+}
+
 function isPublicWellKnown(path: string): boolean {
   return path.startsWith('/.well-known/oauth-');
 }
@@ -78,7 +84,7 @@ export function authMiddleware(
 ): MiddlewareHandler<{ Variables: AppVariables }> {
   return async (c, next) => {
     const path = c.req.path;
-    if (PUBLIC_PATHS.has(path) || isPublicCompanionAsset(path) || isPublicWellKnown(path) || isExternalSharePath(path) || isPublicSpaAsset(path) || isPublicBrandAsset(path)) return next();
+    if (PUBLIC_PATHS.has(path) || isScimPath(path) || isPublicCompanionAsset(path) || isPublicWellKnown(path) || isExternalSharePath(path) || isPublicSpaAsset(path) || isPublicBrandAsset(path)) return next();
 
     const user = await resolver(c);
     if (user) {

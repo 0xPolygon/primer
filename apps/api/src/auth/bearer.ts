@@ -60,6 +60,7 @@ export function makeBearerResolver(): UserResolver {
       WHERE t.token_hash = ${tokenHash}
         AND t.revoked_at IS NULL
         AND (t.expires_at IS NULL OR t.expires_at > now())
+        AND u.disabled_at IS NULL
       LIMIT 1
     `)) as unknown as BearerLookupRow[];
 

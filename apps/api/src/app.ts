@@ -39,6 +39,7 @@ import type { Storage } from './storage/types.ts';
 import type { Notifier } from './notifications/notifier.ts';
 import type { OktaAdapter } from './auth/okta.ts';
 import { registerAuthorizationRoutes } from './routes/authorizations.ts';
+import { registerScimRoutes } from './routes/scim.ts';
 import { agentHeaderMiddleware } from './middleware/agentHeader.ts';
 import type { ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
 
@@ -75,6 +76,7 @@ export interface AppDeps {
   authBaseUrl?: string;                 // base URL; also the OAuth issuer
   adminEmails?: string[];               // normalized allowlist; defaults to ADMIN_EMAILS env
   checkDatabase?: DatabaseCheck;        // /api/ready probe; defaults to `select 1`
+  scimToken?: string;                   // enables /scim/v2; defaults to SCIM_TOKEN env
 }
 
 export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
@@ -133,6 +135,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerTokenRoutes(app);
   registerAuthorizationRoutes(app);
   registerServiceTokenRoutes(app, { adminEmails });
+  registerScimRoutes(app, { token: deps.scimToken ?? process.env.SCIM_TOKEN });
 
   if (issuer.length > 0) {
     registerOAuthRoutes(app, {
@@ -176,7 +179,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
     app.use('/*', serveStatic({ root: staticRoot }));
     app.get('/*', async (c) => {
       const p = c.req.path;
-      if (p.startsWith('/api/') || p.startsWith('/auth/') || p.startsWith('/companion/')) {
+      if (p.startsWith('/api/') || p.startsWith('/auth/') || p.startsWith('/companion/') || p.startsWith('/scim/')) {
         return c.notFound();
       }
       // Only fall back to index.html for routes (no file extension after the last /).

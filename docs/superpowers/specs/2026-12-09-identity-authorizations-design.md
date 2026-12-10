@@ -10,7 +10,7 @@ Rev 4: one way in: every client signs in with the authorization code flow and PK
 the device grant and the old device login are removed (D13).
 
 Rev 3: connectors and old device logins map to the default bundle, with no end date (Cutover); no fixed lifetime
-anywhere, and sessions keep their cookie while they slide (D6); SCIM deprovisioning is the next change (D14); every
+anywhere, and sessions keep their cookie while they slide (D6); SCIM deprovisioning ends access when the identity provider deactivates a person (D14); every
 record event, its payload and audience are listed (D7); filing in a folder is personal and not recorded.
 
 ## Intent
@@ -214,7 +214,7 @@ A session edits and deletes its principal's comments. An authorization edits and
   default bundle (Cutover).
 
 ### D14. Leaving the identity provider ends access
-- Delivered by SCIM 2.0 in the next change, with an owner on the PR. It is a gate before any hosted rollout.
+- Delivered by SCIM 2.0 (`docs/operations/scim.md`), the change after this one. It is a gate before any hosted rollout.
 - The identity provider (Okta, or any SCIM provider) sends `active=false` when a person is deactivated or unassigned
   from Primer. Primer disables the principal and, in one transaction, deletes its sessions, revokes its keys and deletes
   its grants (their tokens cascade). It then rechecks open streams, which close. Reactivation requires a fresh sign-in;
@@ -277,7 +277,7 @@ by side, so the migration adds no compatibility paths for them.
 D1 to D13, D15 and D16, including the stdio MCP server's sign-in.
 
 ## Separate changes, each landing with its consumer
-- Identity-provider deactivation by SCIM (D14): the next change, before any hosted rollout.
+- Identity-provider deactivation by SCIM (D14): its own change (`docs/operations/scim.md`), before any hosted rollout.
 - Revocation across replicas and a shared rate limiter: with the multi-replica change, where streams first fan out
   across processes.
 - Workload Authorization Grants for service accounts: #199.

@@ -7,7 +7,7 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { composeResolvers, makeBearerResolver } from './bearer.ts';
 import { mockMultiResolver } from './resolver.ts';
-import { PUBLIC_PATHS } from '../middleware/auth.ts';
+import { PUBLIC_PATHS, isScimPath } from '../middleware/auth.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { SERVICE_USER_ID } from './admin.ts';
@@ -113,6 +113,7 @@ describe('route scope table', () => {
   function isPublicOrDev(path: string): boolean {
     return (
       PUBLIC_PATHS.has(path) ||
+      isScimPath(path) ||
       path.startsWith('/api/share/') ||
       path.startsWith('/share/') ||
       path.startsWith('/.well-known/') ||
