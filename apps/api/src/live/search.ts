@@ -1,18 +1,19 @@
-import { sql } from 'drizzle-orm';
-import type { Node as PmNode } from '@tiptap/pm/model';
+import { eq, sql } from 'drizzle-orm';
+import * as Y from '@y/y';
 import { db } from '../db/client.ts';
-import { documentSearchText } from '../db/schema.ts';
+import { documents, documentSearchText } from '../db/schema.ts';
+import { readPageTexts } from '../page/pageText.ts';
 import { exportText } from './export.ts';
-import { withLiveDoc } from './transform.ts';
+import { docTabs, withLiveDoc } from './transform.ts';
 
 // A live document's text is indexed up to this many characters.
 const MAX_INDEXED_CHARS = 1_000_000;
 
-/** Stores `pm`'s text as the document's search body (a no-op when unchanged).
+/** Stores `text` as the document's search body (a no-op when unchanged).
  *  `ifAbsent`: only when the document has none yet (a seed never overwrites a later edit's text). */
-export async function indexLiveText(documentId: string, pm: PmNode, opts: { ifAbsent?: boolean } = {}): Promise<void> {
+export async function indexLiveText(documentId: string, text: string, opts: { ifAbsent?: boolean } = {}): Promise<void> {
   // Postgres text can't hold NUL, which Yjs text can.
-  const body = exportText(pm).replaceAll('\u0000', '').slice(0, MAX_INDEXED_CHARS);
+  const body = text.replaceAll('\u0000', '').slice(0, MAX_INDEXED_CHARS);
   const insert = db.insert(documentSearchText).values({ documentId, body });
   if (opts.ifAbsent) {
     await insert.onConflictDoNothing();
@@ -26,7 +27,14 @@ export async function indexLiveText(documentId: string, pm: PmNode, opts: { ifAb
     });
 }
 
-/** Rebuilds one live document's search body from the hub. */
+/** A live HTML page's text, one element per paragraph: what search indexes. */
+export function pageSearchText(ydoc: Y.Doc): string {
+  return [...readPageTexts(ydoc).values()].filter((t) => t.trim() !== '').join('\n\n');
+}
+
+/** Rebuilds one live document's search body from the hub: every tab's blocks, or a page's text. */
 export async function reindexLiveDoc(documentId: string): Promise<void> {
-  await withLiveDoc(documentId, async ({ pm }) => indexLiveText(documentId, pm));
+  const [doc] = await db.select({ format: documents.format }).from(documents).where(eq(documents.id, documentId));
+  const page = doc?.format === 'html';
+  await withLiveDoc(documentId, async ({ ydoc }) => indexLiveText(documentId, page ? pageSearchText(ydoc) : exportText(docTabs(ydoc))));
 }

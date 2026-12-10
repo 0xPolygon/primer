@@ -126,6 +126,14 @@ describe('live documents: agent edits, limits and sharing', () => {
     expect(hub.patches).toHaveLength(0);
   });
 
+  it('an edit that would take the document over the byte cap is refused, with no PATCH', async () => {
+    const { id, ydoc } = await liveDoc([block('a', 'x')]);
+    process.env.LIVE_MAX_DOC_BYTES = String(Y.encodeStateAsUpdate(ydoc).byteLength + 200);
+    const out = await editLive(id, owner, [{ op: 'add', position: 'end', blocks: ['y'.repeat(1000)] }]);
+    expect(out).toMatchObject({ ok: false, code: 'rate_limited' });
+    expect(hub.patches).toHaveLength(0);
+  });
+
   it('sharing a live document stores an immutable version matching the live text at share time', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-live-test-'));
     const storage = new FilesystemStorage(root);

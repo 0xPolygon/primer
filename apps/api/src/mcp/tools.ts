@@ -10,8 +10,8 @@ import { addCollaborator, listCollaborators, lookupUserByEmail } from '../routes
 import { resolveThread } from '../routes/threads.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
 import { publishDocument } from '../lib/publish.ts';
-import { hubConfigured } from '../live/hub-client.ts';
-import { LIVE_TOOL_CONFIGS, LIVE_TOOL_HANDLERS, LIVE_TOOL_NAMES, LIVE_TOOL_SCOPES, liveToolsEnabled } from './liveTools.ts';
+import { WIDGET_TOOL_CONFIGS, WIDGET_TOOL_HANDLERS, WIDGET_TOOL_NAMES, WIDGET_TOOL_SCOPES } from './widgetTools.ts';
+import { LIVE_TOOL_CONFIGS, LIVE_TOOL_NAMES, LIVE_TOOL_SCOPES, liveToolHandlers, liveToolsEnabled } from './liveTools.ts';
 import { logger } from '../logger.ts';
 import { isCollaboratorRole } from '@polygonlabs/primer-api-types';
 import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance, ProvenanceDTO, PublishFormat, Refusal } from '@polygonlabs/primer-api-types';
@@ -131,6 +131,9 @@ function formatCommentsMarkdown(
       quote = anchor.selectorText;
     } else if (isElementPathAnchor(anchor)) {
       quote = anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
+    } else if (anchor.type === 'page-text') {
+      // The pid is what primer_set_page_text takes.
+      quote = `${anchor.quote} (page text ${anchor.pid})`;
     } else {
       quote = anchor.quote;
     }
@@ -168,6 +171,7 @@ export const TOOL_NAMES = [
   'primer_add_collaborator',
   'primer_list_collaborators',
   ...LIVE_TOOL_NAMES,
+  ...WIDGET_TOOL_NAMES,
 ] as const;
 
 // Default and maximum page sizes for paginated tools.
@@ -227,6 +231,7 @@ export const TOOL_SCOPES: Record<ToolName, ApiTokenScope | null> = {
   primer_add_collaborator: 'collaborators:manage',
   primer_list_collaborators: 'collaborators:manage',
   ...LIVE_TOOL_SCOPES,
+  ...WIDGET_TOOL_SCOPES,
 };
 
 /** Tools available to a request with the given token scopes (null = all). */
@@ -242,7 +247,8 @@ export function toolsForScopes(scopes: readonly ApiTokenScope[] | null): ToolNam
 
 export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandler> {
   return {
-    ...LIVE_TOOL_HANDLERS,
+    ...liveToolHandlers(deps),
+    ...WIDGET_TOOL_HANDLERS,
     primer_whoami: async (_args, user) => ok(user),
 
     primer_resolve_url: async (args) => {
@@ -274,6 +280,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
           mode: documents.mode,
+          format: documents.format,
           createdAt: documents.createdAt,
           deletedAt: documents.deletedAt,
           uploaderDisplayName: users.displayName,
@@ -324,6 +331,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderDisplayName: doc.uploaderDisplayName,
           visibility: doc.visibility,
           mode: doc.mode,
+          format: doc.format,
           createdAt: doc.createdAt.toISOString(),
         },
         latestVersion: {
@@ -554,9 +562,10 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         content: new TextEncoder().encode(content),
         filename: `content.${FORMAT_EXTENSION[format]}`,
         format,
-        // Hosted agents have the live tools, so their Markdown is live unless
-        // they ask otherwise (an omitted mode elsewhere means immutable).
-        mode: args.mode ?? (format === 'markdown' && hubConfigured() ? 'live' : undefined),
+        // Hosted agents have the live tools, so their documents are live when
+        // y/hub is configured unless they ask otherwise; elsewhere omitted means immutable.
+        mode: args.mode,
+        liveByDefault: true,
       });
       if (!result.ok) return refusalErr(result.refusal);
       return ok({
@@ -637,6 +646,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
           mode: documents.mode,
+          format: documents.format,
           createdAt: documents.createdAt,
           uploaderDisplayName: users.displayName,
         })
@@ -657,6 +667,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
         mode: r.mode,
+        format: r.format,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -711,6 +722,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
           mode: documents.mode,
+          format: documents.format,
           createdAt: documents.createdAt,
           uploaderDisplayName: users.displayName,
         })
@@ -731,6 +743,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         uploaderDisplayName: r.uploaderDisplayName,
         visibility: r.visibility as 'org' | 'private',
         mode: r.mode,
+        format: r.format,
         createdAt: r.createdAt.toISOString(),
       }));
 
@@ -1216,6 +1229,7 @@ function commentRecords(list: ThreadDTO[]) {
 
 export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: Record<string, ZodTypeAny> }> = {
   ...LIVE_TOOL_CONFIGS,
+  ...WIDGET_TOOL_CONFIGS,
   primer_whoami: {
     description: 'Return the authenticated Primer user (id, email, displayName).',
     inputSchema: {},
@@ -1248,7 +1262,7 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
   },
   primer_create_document: {
     description:
-      "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (default for markdown; html is immutable for now) is edited in the browser by several people at once; 'immutable' only gains uploaded versions. The mode cannot change afterwards. It is private to you unless visibility is 'org' (everyone in the organization can open it), which needs the share scope; choose org where the document is meant for others or when asked.",
+      "Create a new Primer document and upload the initial version. Returns the doc URL. mode: 'live' (the default for markdown and html when the server runs live documents) is edited in the browser by several people at once (a live html document is a page whose text people and primer_set_page_text edit in place; buttons, links and form controls stay as written); 'immutable' only gains uploaded versions. The mode cannot change afterwards. It is private to you unless visibility is 'org' (everyone in the organization can open it), which needs the share scope; choose org where the document is meant for others or when asked.",
     inputSchema: {
       title: z.string(),
       description: z.string().optional(),
@@ -1260,7 +1274,7 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
   },
   primer_add_version: {
     description:
-      'Upload a new version of an existing Primer document. Pass baseVersionNumber (the version you read) so a newer version published meanwhile is never overwritten: the call is then refused with code "stale_base" and a fix.',
+      'Upload a new version of an existing Primer document. Pass baseVersionNumber (the version you read) so a newer version published meanwhile is never overwritten: the call is then refused with code "stale_base" and a fix. A live Markdown document refuses new versions (edit it with primer_apply_ops). A live HTML page takes a new HTML version: elements whose tag and text it keeps keep the text people edited and their comments; changed and new elements show the upload\'s text.',
     inputSchema: {
       documentId: z.string(),
       content: z.string(),

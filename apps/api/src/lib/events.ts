@@ -339,7 +339,7 @@ interface EventInsert {
 const EVENT_ORDER_LOCK_KEY = 7_201_948_211;
 
 /** Documents written to, with their owners: who to wake after commit. */
-type Touched = { documentId: string; ownerId: string }[];
+export type Touched = { documentId: string; ownerId: string }[];
 
 async function insertEventsLocked(
   tx: Tx,
@@ -436,30 +436,43 @@ export async function transactionWithRecord<T>(
 ): Promise<T> {
   let touched: Touched = [];
   const value = await db.transaction(async (tx) => {
-    const records: ChangeRecord[] = [];
-    touched = [];
-    const result = await fn(tx, (r) => {
-      records.push(r as ChangeRecord);
-    });
-    if (records.length > 0) {
-      ({ touched } = await insertEventsLocked(
-        tx,
-        records.map((r) => ({
-          documentId: r.documentId,
-          versionId: r.versionId ?? null,
-          authorId: author.id,
-          audience: primerAudience(r.type),
-          namespace: PRIMER_EVENT_NAMESPACE,
-          type: r.type,
-          payloadJson: JSON.stringify(r.payload),
-          via: author.via,
-        })),
-      ));
-    }
-    return result;
+    const r = await runWithRecord(tx, author, fn);
+    touched = r.touched;
+    return r.value;
   });
   notifyEventsCommitted(touched);
   return value;
+}
+
+/** `transactionWithRecord` inside a transaction the caller already holds (one
+ *  that also holds a lock the writes depend on). The caller commits, then
+ *  passes `touched` to `notifyEventsCommitted`. */
+export async function runWithRecord<T>(
+  tx: Tx,
+  author: { id: string; via: Provenance },
+  fn: (tx: Tx, record: RecordChange) => Promise<T>,
+): Promise<{ value: T; touched: Touched }> {
+  const records: ChangeRecord[] = [];
+  const value = await fn(tx, (r) => {
+    records.push(r as ChangeRecord);
+  });
+  let touched: Touched = [];
+  if (records.length > 0) {
+    ({ touched } = await insertEventsLocked(
+      tx,
+      records.map((r) => ({
+        documentId: r.documentId,
+        versionId: r.versionId ?? null,
+        authorId: author.id,
+        audience: primerAudience(r.type),
+        namespace: PRIMER_EVENT_NAMESPACE,
+        type: r.type,
+        payloadJson: JSON.stringify(r.payload),
+        via: author.via,
+      })),
+    ));
+  }
+  return { value, touched };
 }
 
 // ───────────────────────── Filters ─────────────────────────

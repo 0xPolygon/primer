@@ -10,6 +10,7 @@ import { db } from '../db/client.ts';
 import { documents } from '../db/schema.ts';
 import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer-api-types';
 import { CSRF_HEADERS, sessionUser } from '../test/harness.ts';
+import { parseDocumentMode } from '../lib/documentMode.ts';
 import { buildMcpToolHandlers } from '../mcp/tools.ts';
 
 // y/hub is configured; a new live document's content is seeded into its room.
@@ -45,7 +46,7 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
 describe('documents.mode', () => {
   beforeEach(() => void (seeded.length = 0));
 
-  it('an upload that omits mode is immutable, as before live documents', async () => {
+  it('an upload without a mode is immutable, as existing REST and stdio clients expect', async () => {
     await withApp(async (app) => {
       const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form() });
       expect(res.status).toBe(200);
@@ -54,6 +55,13 @@ describe('documents.mode', () => {
       const detail = await app.request(`/api/documents/${documentId}`);
       expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
     });
+  });
+
+  it('only hosted MCP (liveByDefault) makes an omitted mode live', () => {
+    expect(parseDocumentMode(undefined, 'html', true)).toEqual({ ok: true, mode: 'immutable' });
+    expect(parseDocumentMode(undefined, 'html', true, true)).toEqual({ ok: true, mode: 'live' });
+    expect(parseDocumentMode(undefined, 'text', true, true)).toEqual({ ok: true, mode: 'immutable' });
+    expect(parseDocumentMode(undefined, 'markdown', false, true)).toEqual({ ok: true, mode: 'immutable' });
   });
 
   it('hosted MCP creates Markdown live when it omits mode', async () => {
@@ -88,14 +96,21 @@ describe('documents.mode', () => {
       const detail = await app.request(`/api/documents/${documentId}`);
       expect(((await detail.json()) as DocumentDetailResponse).document.mode).toBe('immutable');
 
-      const html = new FormData();
-      html.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'a.html');
-      html.append('title', 'Html');
-      html.append('mode', 'live');
-      expect((await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: html })).status).toBe(400);
-
       const bad = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: form('draft') });
       expect(bad.status).toBe(400);
+    });
+  });
+
+  it('a live HTML page whose text y/hub refuses fails the upload loudly and creates nothing', async () => {
+    await withApp(async (app) => {
+      // y/hub reads as configured here, but no hub answers.
+      const html = new FormData();
+      html.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'a.html');
+      html.append('title', 'Unseeded page');
+      html.append('mode', 'live');
+      const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: html });
+      expect(res.status).toBe(500);
+      expect(await db.select().from(documents).where(eq(documents.title, 'Unseeded page'))).toEqual([]);
     });
   });
 

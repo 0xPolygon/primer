@@ -32,6 +32,17 @@ export function hubRoom(documentId: string): string {
   return `${process.env.HUB_ORG || 'primer'}/${documentId}`;
 }
 
+/**
+ * The y/hub branch every suggestion of a document lives on: one shared
+ * branch, forked from `main` on first use (see syncSuggestionBranch).
+ */
+export const SUGGESTION_BRANCH = 'suggestions';
+
+/** `?branch=` for a doc-scoped REST route; `main` is y/hub's default and is left implicit. */
+function branchQuery(branch: string | undefined, first = '?'): string {
+  return branch && branch !== 'main' ? `${first}branch=${encodeURIComponent(branch)}` : '';
+}
+
 function hubConfig(): { url: string; secret: string } | null {
   const url = process.env.YHUB_URL;
   const secret = process.env.PRIMER_INTERNAL_SECRET;
@@ -103,9 +114,9 @@ function attributions(by: HubAttribution): { k: string; v: string }[] {
   return out;
 }
 
-/** The current gc'd document, as one Yjs v14 update (v1 encoding: `Y.applyUpdate`). */
-export async function getDocState(documentId: string): Promise<Uint8Array> {
-  const res = await call(requireHub(), 'GET', `/api/ydoc/v1/${hubRoom(documentId)}`);
+/** The current gc'd document (of `branch`, default main), as one Yjs v14 update (v1 encoding: `Y.applyUpdate`). */
+export async function getDocState(documentId: string, branch?: string): Promise<Uint8Array> {
+  const res = await call(requireHub(), 'GET', `/api/ydoc/v1/${hubRoom(documentId)}${branchQuery(branch)}`);
   const { doc } = (await res.json()) as { doc: string };
   return new Uint8Array(Buffer.from(doc, 'base64'));
 }
@@ -115,8 +126,8 @@ export async function getDocState(documentId: string): Promise<Uint8Array> {
  * as `by`. It merges with whatever humans typed meanwhile: there is no
  * revision guard.
  */
-export async function patchDoc(documentId: string, update: Uint8Array, by: HubAttribution): Promise<void> {
-  await call(requireHub(), 'PATCH', `/api/ydoc/v1/${hubRoom(documentId)}`, {
+export async function patchDoc(documentId: string, update: Uint8Array, by: HubAttribution, branch?: string): Promise<void> {
+  await call(requireHub(), 'PATCH', `/api/ydoc/v1/${hubRoom(documentId)}${branchQuery(branch)}`, {
     actorId: by.actorId,
     body: { update: Buffer.from(update).toString('base64'), customAttributions: attributions(by) },
   });
@@ -151,30 +162,37 @@ export async function restoreToVersion(documentId: string, restore: RestoreReque
 
 /**
  * Erases the live document for good (y/hub hard delete): rows, blobs and
- * history. For the expired-document purge, which calls it only for live
- * documents: without y/hub configured it throws, so the purge keeps the row
- * and retries rather than losing the only pointer to the room.
+ * history, on main and on the suggestion branch (y/hub deletes per branch).
+ * For the expired-document purge, which calls it only for live documents:
+ * without y/hub configured it throws, so the purge keeps the row and retries
+ * rather than losing the only pointer to the room.
  */
 export async function deleteDoc(documentId: string): Promise<void> {
-  await call(requireHub(), 'DELETE', `/api/ydoc/v1/${hubRoom(documentId)}?hard=true`);
+  const hub = requireHub();
+  await call(hub, 'DELETE', `/api/ydoc/v1/${hubRoom(documentId)}?hard=true`);
+  await call(hub, 'DELETE', `/api/ydoc/v1/${hubRoom(documentId)}?hard=true&branch=${SUGGESTION_BRANCH}`);
 }
 
 /**
- * Makes y/hub re-ask Primer about every socket open on the document, on every
- * y/hub server; those that lost access close with 4401. Call it after any ACL,
- * visibility or deletion change. Never throws: the change it follows is
- * already committed, and a socket left open is closed on its next connect.
+ * Makes y/hub re-ask Primer about every socket open on the document (main
+ * and suggestion branch), on every y/hub server; those that lost access close
+ * with 4401. Call it after any ACL, visibility or deletion change. Never
+ * throws: the change it follows is already committed, and a socket left open
+ * is closed on its next connect.
  */
 export async function recheckAccess(documentId: string): Promise<boolean> {
   const hub = hubConfig();
   if (!hub) return true;
-  try {
-    await call(hub, 'POST', `/api/recheckAuth/v1/${hubRoom(documentId)}`, { timeoutMs: RECHECK_TIMEOUT_MS });
-    return true;
-  } catch (err) {
-    logger.warn({ documentId, error: String(err) }, 'live: access recheck failed');
-    return false;
+  let ok = true;
+  for (const branch of [undefined, SUGGESTION_BRANCH]) {
+    try {
+      await call(hub, 'POST', `/api/recheckAuth/v1/${hubRoom(documentId)}${branchQuery(branch)}`, { timeoutMs: RECHECK_TIMEOUT_MS });
+    } catch (err) {
+      logger.warn({ documentId, branch, error: String(err) }, 'live: access recheck failed');
+      ok = false;
+    }
   }
+  return ok;
 }
 
 /**

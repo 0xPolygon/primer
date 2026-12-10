@@ -89,6 +89,7 @@ function anchorQuote(anchor: ThreadDTO['anchor']): string {
     // it, else surface a placeholder so the line stays well-formed.
     return anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
   }
+  if (anchor.type === 'page-text') return `${anchor.quote} (page text ${anchor.pid})`;
   return anchor.quote;
 }
 

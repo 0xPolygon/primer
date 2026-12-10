@@ -3,8 +3,9 @@ import type { Hono } from 'hono';
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import { tokenScopes } from '../auth/scopes.ts';
-import { hubPermissions, liveAccess } from '../live/access.ts';
-import { noteLiveConnection } from '../live/connections.ts';
+import { hubPermissions, liveAccess, LIVE_BRANCHES, type LiveBranch } from '../live/access.ts';
+import { noteLiveConnection, presentOn } from '../live/connections.ts';
+import type { PresenceResponse } from '@polygonlabs/primer-api-types';
 import { credentialHashOf } from '../auth/revocation.ts';
 import { sessionProvenance } from '../lib/provenance.ts';
 import { bodyLimit } from 'hono/body-limit';
@@ -51,7 +52,7 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
    * y/hub's auth plugin asks here, server to server, about the end user whose
    * cookie or Authorization header it forwards. Without `documentId` the
    * answer is who they are; with it, also their y/hub permission object for
-   * that document (null: no access). The auth middleware skips this path:
+   * that document and `branch` (main by default; null: no access). The auth middleware skips this path:
    * the internal secret authenticates the caller, then the forwarded
    * credential goes through Primer's normal resolver chain here.
    */
@@ -66,6 +67,10 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
     if (documentId === undefined) return c.json({ userid: user.id }, 200);
     if (!UUID_RE.test(documentId)) return c.json({ userid: user.id, permissions: null }, 200);
 
+    // The branch y/hub is asking about (main when omitted); an unknown one has no access.
+    const branch = c.req.query('branch') ?? 'main';
+    if (!(LIVE_BRANCHES as readonly string[]).includes(branch)) return c.json({ userid: user.id, permissions: null }, 200);
+
     const authMethod = c.get('authMethod');
     const access = await liveAccess(user, authMethod, tokenScopes(c), documentId);
     if (access !== 'none') {
@@ -77,9 +82,9 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
       const credentialHash = authMethod === 'bearer' ? (credentialHashOf(c.req.header('authorization')) ?? '') : '';
       const authorization = c.get('authorization');
       const grantId = authorization?.kind === 'oauth_grant' ? authorization.id : null;
-      await noteLiveConnection(user.id, documentId, credentialHash, grantId);
+      await noteLiveConnection(user.id, documentId, credentialHash, grantId, authMethod === 'bearer' ? user.via : null);
     }
-    return c.json({ userid: user.id, permissions: hubPermissions(access, authMethod === 'bearer') }, 200);
+    return c.json({ userid: user.id, permissions: hubPermissions(access, branch as LiveBranch, authMethod === 'bearer') }, 200);
   });
 
   /** Where the browser's live editor connects for this document. */
@@ -101,6 +106,22 @@ export function registerLiveRoutes(app: Hono<{ Variables: AppVariables }>, deps:
       },
       200,
     );
+  });
+
+  /**
+   * An open live document's heartbeat (every PRESENCE_HEARTBEAT_MS): the
+   * caller is in it now. Answers with everyone else who is, people and
+   * agents, which the editor's header and the library show.
+   */
+  app.post('/api/documents/:docId/presence', async (c) => {
+    const documentId = c.req.param('docId');
+    if (!UUID_RE.test(documentId)) return c.json({ error: 'not_found' }, 404);
+    const user = c.get('user');
+    const access = await liveAccess(user, c.get('authMethod'), tokenScopes(c), documentId);
+    if (access === 'none') return c.json({ error: 'not_found' }, 404);
+    await noteLiveConnection(user.id, documentId, '', null, null);
+    const body: PresenceResponse = { present: (await presentOn([documentId], user.id)).get(documentId) ?? [] };
+    return c.json(body, 200);
   });
 
   /**

@@ -21,6 +21,7 @@ async function upload(app: ReturnType<typeof createApp>): Promise<string> {
     'r.html'
   );
   fd.append('title', 'Sample');
+  fd.append('mode', 'immutable');
   const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
   const body = (await res.json()) as { versionId: string };
   return body.versionId;
@@ -43,7 +44,7 @@ describe('GET /api/versions/:versionId/content', () => {
 
       const html = await res.text();
       expect(html).toContain('<h1>Sample</h1>');
-      expect(html).toContain('<script src="/companion/v1.js"');
+      expect(html).toContain('<script src="/companion/v1.js?v=');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -107,6 +108,7 @@ async function uploadFixture(app: ReturnType<typeof createApp>) {
   const fd = new FormData();
   fd.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'r.html');
   fd.append('title', 'Fixture');
+  fd.append('mode', 'immutable');
   const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
   return (await res.json()) as { documentId: string; versionId: string };
 }

@@ -32,6 +32,7 @@ export async function repairIdentitySchema(sql: postgres.Sql, migrationsFolder: 
   await sql.unsafe(`
     ALTER TABLE live_connections ADD COLUMN IF NOT EXISTS grant_id uuid;
     CREATE INDEX IF NOT EXISTS live_connections_grant_idx ON live_connections USING btree (grant_id);
+    ALTER TABLE live_connections ADD COLUMN IF NOT EXISTS via jsonb;
   `);
 
   const hadAgents = await hasColumn(sql, 'users', 'kind');
@@ -82,6 +83,10 @@ export async function repairIdentitySchema(sql: postgres.Sql, migrationsFolder: 
         FROM agent_fold f WHERE dc.granted_by = f.agent_id;
         UPDATE external_shares s SET created_by = f.person_id FROM agent_fold f WHERE s.created_by = f.agent_id;
         UPDATE external_recipients r SET added_by = f.person_id FROM agent_fold f WHERE r.added_by = f.agent_id;
+        UPDATE doc_records r SET updated_by = f.person_id
+        FROM agent_fold f WHERE r.updated_by = f.agent_id;
+        UPDATE widgets w SET updated_by = f.person_id
+        FROM agent_fold f WHERE w.updated_by = f.agent_id;
         UPDATE api_tokens k SET user_id = f.person_id FROM agent_fold f WHERE k.user_id = f.agent_id;
         DELETE FROM document_collaborators dc USING agent_fold f WHERE dc.user_id = f.agent_id;
         DELETE FROM document_collaborators dc USING documents d

@@ -77,8 +77,9 @@ import { documentCollaborators } from '../db/schema.ts';
 export async function loadCollaboratorRole(
   docId: string,
   userId: string,
+  conn: Pick<typeof db, 'select'> = db,
 ): Promise<CollaboratorRole | null> {
-  const [row] = await db
+  const [row] = await conn
     .select({ role: documentCollaborators.role })
     .from(documentCollaborators)
     .where(
@@ -118,6 +119,7 @@ export async function loadCollaboratorRoles(
 export async function loadEffectiveRole(
   doc: { id: string; uploaderId: string; visibility: Visibility },
   actor: { id: string },
+  conn: Pick<typeof db, 'select'> = db,
 ): Promise<EffectiveRole> {
-  return effectiveRole(doc, actor.id, await loadCollaboratorRole(doc.id, actor.id));
+  return effectiveRole(doc, actor.id, await loadCollaboratorRole(doc.id, actor.id, conn));
 }

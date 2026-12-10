@@ -61,7 +61,7 @@ export function UploadPage() {
       fd.append('file', file);
       fd.append('title', title);
       if (description) fd.append('description', description);
-      // Always explicit: the server treats an omitted mode as immutable.
+      // The server makes an upload without a mode immutable: ask for live.
       fd.append('mode', liveAvailable && mode === 'live' ? 'live' : 'immutable');
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
@@ -79,12 +79,13 @@ export function UploadPage() {
     }
   }
 
-  // Live editing supports Markdown for now; HTML uploads are immutable.
+  // Markdown and HTML can be live; plain text is always immutable.
   const lowerName = file?.name.toLowerCase() ?? '';
-  const markdown = !file || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
-  const liveAvailable = serverRunsLive && markdown;
-  // Wait for /api/me: it says whether this server runs live documents.
-  const canSubmit = file !== null && title.trim().length > 0 && !submitting && !me.isPending;
+  const isHtml = !!file && (lowerName.endsWith('.html') || lowerName.endsWith('.htm'));
+  const livable = !file || isHtml || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
+  const liveAvailable = serverRunsLive && livable;
+  // The mode is fixed at creation: wait to learn whether the server runs live documents.
+  const canSubmit = file !== null && title.trim().length > 0 && !submitting && !(livable && me.isPending);
 
   return (
     <DesktopOnly>
@@ -141,9 +142,11 @@ export function UploadPage() {
                   <span className="block text-xs text-neutral-600 dark:text-neutral-400">
                     {disabled
                       ? serverRunsLive
-                        ? 'Live editing supports Markdown for now. HTML uploads are immutable.'
+                        ? 'Plain-text uploads are immutable.'
                         : 'This server does not run live documents.'
-                      : hint}
+                      : value === 'live' && isHtml
+                        ? 'People edit the page’s text in place; its buttons, links and scripts keep working as written.'
+                        : hint}
                   </span>
                 </span>
               </label>

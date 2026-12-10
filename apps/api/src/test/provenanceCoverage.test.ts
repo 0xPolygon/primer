@@ -26,13 +26,15 @@ vi.mock('../live/hub-client.ts', async (importOriginal) => {
     if (!hub.docs.has(id)) hub.docs.set(id, new Y.Doc());
     return hub.docs.get(id) as InstanceType<typeof Y.Doc>;
   };
+  // A branch (the suggestions) is a document of its own here.
+  const room = (id: string, branch?: string) => (branch ? `${id}@${branch}` : id);
   return {
     ...(await importOriginal<typeof import('../live/hub-client.ts')>()),
     hubConfigured: () => true,
-    getDocState: async (id: string) => Y.encodeStateAsUpdate(doc(id)),
-    patchDoc: async (id: string, update: Uint8Array, by: { via: unknown }) => {
+    getDocState: async (id: string, branch?: string) => Y.encodeStateAsUpdate(doc(room(id, branch))),
+    patchDoc: async (id: string, update: Uint8Array, by: { via: unknown }, branch?: string) => {
       hub.writes.push(by);
-      Y.applyUpdate(doc(id), update);
+      Y.applyUpdate(doc(room(id, branch)), update);
     },
     rollbackRun: async (_id: string, _runId: string, by: { via: unknown }) => void hub.writes.push(by),
     deleteDoc: async () => {},
@@ -65,7 +67,19 @@ interface State {
   recipientId: string;
   liveId: string;
   runId: string;
+  pageId: string;
+  widgetId: string;
 }
+
+/** A chart bound to the "sales" records. */
+const BAR_CHART = `export default function render({ rows, tokens }) {
+  return (
+    <svg viewBox="0 0 760 120" role="img" aria-label="Sales">
+      <text data-text-id="title" x="12" y="20" fill={tokens.fg}>Sales</text>
+      {rows.map((r, i) => <rect key={r.id} data-row={r.id} data-col="n" x="12" y={30 + i * 14} width={Number(r.n) * 10} height="10" fill={tokens.accent1} />)}
+    </svg>
+  );
+}`;
 
 /** Writes through `headers`; returns the `via` values the write left. */
 type Step = (app: App, headers: Record<string, string>, s: State) => Promise<unknown[]>;
@@ -288,6 +302,54 @@ const COVERED: Record<string, Step> = {
   },
   'tool:primer_undo_run': async (app, h, s) => {
     await mcpCall(app, h, 'primer_undo_run', { documentId: s.liveId, runId: s.runId });
+    return [hub.writes.at(-1)?.via];
+  },
+  'tool:primer_edit_tabs': async (app, h, s) => {
+    await mcpCall(app, h, 'primer_edit_tabs', { documentId: s.liveId, ops: [{ op: 'add', title: 'Notes' }] });
+    return [hub.writes.at(-1)?.via];
+  },
+  'tool:primer_suggest_ops': async (app, h, s) => {
+    await mcpCall(app, h, 'primer_suggest_ops', { documentId: s.liveId, ops: [{ op: 'add', position: 'end', blocks: ['proposal'] }] });
+    return [hub.writes.at(-1)?.via];
+  },
+  'POST /api/documents/:docId/records': async (app, h, s) => {
+    await json(app, h, 'POST', `/api/documents/${s.liveId}/records`, {
+      ops: [{ verb: 'set', collection: 'sales', recordId: 'rest', data: { n: 1 } }],
+    });
+    return [hub.writes.at(-1)?.via];
+  },
+  'tool:primer_write_records': async (app, h, s) => {
+    await mcpCall(app, h, 'primer_write_records', {
+      documentId: s.liveId,
+      ops: [{ verb: 'set', collection: 'sales', recordId: 'tool', data: { n: 2 } }],
+    });
+    return [hub.writes.at(-1)?.via];
+  },
+  'tool:primer_widget_draft': async (app, h, s) => {
+    const draft = await mcpCall(app, h, 'primer_widget_draft', { documentId: s.liveId, source: BAR_CHART, collection: 'sales' });
+    s.widgetId = draft.widgetId as string;
+    return [hub.writes.at(-1)?.via];
+  },
+  'tool:primer_widget_publish': async (app, h, s) => {
+    const { previewHash } = await mcpCall(app, h, 'primer_widget_draft', { documentId: s.liveId, source: BAR_CHART, collection: 'sales', widgetId: s.widgetId });
+    const before = hub.writes.length;
+    await mcpCall(app, h, 'primer_widget_publish', { widgetId: s.widgetId, previewHash });
+    expect(hub.writes.length).toBeGreaterThan(before);
+    return [hub.writes.at(-1)?.via];
+  },
+  'tool:primer_widget_set_label': async (app, h, s) => {
+    await mcpCall(app, h, 'primer_widget_set_label', { widgetId: s.widgetId, textId: 'title', text: 'Units' });
+    return [hub.writes.at(-1)?.via];
+  },
+  'tool:primer_set_page_text': async (app, h, s) => {
+    const fd = new FormData();
+    fd.append('file', new Blob(['<!doctype html><html><body><h1>Report</h1></body></html>'], { type: 'text/html' }), 'page.html');
+    fd.append('title', 'Page');
+    fd.append('mode', 'live');
+    const res = await ok(app.request('/api/upload', { method: 'POST', headers: noJson(h), body: fd }));
+    s.pageId = ((await res.json()) as UploadResponse).documentId;
+    const { pids } = (await mcpCall(app, h, 'primer_get_page_text', { documentId: s.pageId })) as { pids: { pid: string }[] };
+    await mcpCall(app, h, 'primer_set_page_text', { documentId: s.pageId, texts: { [pids[0].pid]: 'Yearly report' } });
     return [hub.writes.at(-1)?.via];
   },
   'POST /api/documents/:docId/external-share/freeze': async (app, h, s) => {

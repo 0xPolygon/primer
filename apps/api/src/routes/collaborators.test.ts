@@ -10,7 +10,9 @@ import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
 import type { Notifier, NotifyCommentArgs, NotifyCollaboratorAddedArgs } from '../notifications/notifier.ts';
-import type { Collaborator, CollaboratorsListResponse } from '@polygonlabs/primer-api-types';
+import type { Collaborator, CollaboratorsListResponse, DocumentPeopleResponse, LibraryResponse } from '@polygonlabs/primer-api-types';
+import { noteLiveConnection, presenceKey, presentOn } from '../live/connections.ts';
+import { grantProvenance } from '../lib/provenance.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
 import { onAccessRecheck, type AccessMatch } from '../auth/revocation.ts';
@@ -50,6 +52,52 @@ async function withMultiUserApp<T>(
     await rm(root, { recursive: true, force: true });
   }
 }
+
+describe('GET /api/documents/:docId/people', () => {
+  it('any reader sees who has access by name; a stranger gets 404; the library shows who is in a live doc', async () => {
+    await withMultiUserApp(async (app) => {
+      const upload = await uploadFixture(app);
+      await db.update(documents).set({ visibility: 'private', mode: 'live' }).where(eq(documents.id, upload.documentId));
+      await db.insert(documentCollaborators).values({ id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2', role: 'commenter', grantedBy: 'mock-user-1' });
+
+      const res = await app.request(`/api/documents/${upload.documentId}/people`, { headers: asUser('mock-user-2') });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as DocumentPeopleResponse;
+      expect(body).toEqual({
+        visibility: 'private',
+        people: [
+          { id: 'mock-user-1', name: expect.any(String), role: 'owner' },
+          { id: 'mock-user-2', name: 'User Two', role: 'commenter' },
+        ],
+      });
+      expect(JSON.stringify(body)).not.toContain('@');
+      expect((await app.request(`/api/documents/${upload.documentId}/people`, { headers: asUser('mock-user-3') })).status).toBe(404);
+
+      // User Two has it open now: the owner's library says so, and never lists the owner.
+      await noteLiveConnection('mock-user-2', upload.documentId, '', null, null);
+      await noteLiveConnection('mock-user-1', upload.documentId, '', null, null);
+      const lib = (await (await app.request('/api/library', { headers: asUser('mock-user-1') })).json()) as LibraryResponse;
+      const doc = lib.documents.find((d) => d.id === upload.documentId)!;
+      expect(doc.mode).toBe('live');
+      expect(doc.present).toEqual([{ id: 'mock-user-2', name: 'User Two', via: null }]);
+
+      // Two agents on one of the owner's grants are two present actors, shown to the owner too.
+      const grant = uuidv7();
+      for (const agent of [{ id: 'researcher', label: 'Researcher' }, { id: 'drafter', label: 'Drafter' }]) {
+        const via = { ...grantProvenance('mock-user-1', { id: grant, label: 'Agent platform' }), agent };
+        await noteLiveConnection('mock-user-1', upload.documentId, presenceKey(via), grant, via);
+      }
+      const present = (await presentOn([upload.documentId], 'mock-user-1')).get(upload.documentId)!;
+      // The person is named; the grant and agent are facts beside it.
+      expect(present.map((a) => [a.name, a.via?.agent?.label ?? null])).toEqual([
+        ['Mock User', 'Drafter'],
+        ['Mock User', 'Researcher'],
+        ['User Two', null],
+      ]);
+      expect(present[0].via).toMatchObject({ kind: 'oauth_grant', authId: grant, agent: { label: 'Drafter' } });
+    });
+  });
+});
 
 describe('GET /api/documents/:docId/collaborators', () => {
   it('owner: returns empty list initially', async () => {

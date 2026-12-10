@@ -219,3 +219,14 @@ describe('GET /api/users (typeahead)', () => {
     });
   });
 });
+
+describe('GET /api/users/names', () => {
+  it('names people by display name, and leaves out unknown ids', async () => {
+    await withApp(async (app) => {
+      await db.insert(users).values([{ id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' }]).onConflictDoNothing();
+      const res = await app.request('/api/users/names?ids=mock-user-2,nobody');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ names: { 'mock-user-2': 'User Two' } });
+    });
+  });
+});

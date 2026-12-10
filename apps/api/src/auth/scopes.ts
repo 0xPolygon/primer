@@ -33,6 +33,10 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/documents/:docId', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId/versions', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId/live', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:docId/people', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:docId/page', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:docId/records', scope: 'documents:read' },
+  { method: 'GET', path: '/api/widgets/:widgetId/image', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/content', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/threads', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events', scope: 'documents:read' },
@@ -41,6 +45,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/documents/:documentId/status', scope: 'documents:read' },
 
   { method: 'POST', path: '/api/upload', scope: 'documents:write' },
+  { method: 'POST', path: '/api/documents/:docId/records', scope: 'documents:write' },
   { method: 'POST', path: '/api/documents/:docId/versions', scope: 'documents:write' },
   // Per field, in routes/documents.ts: title, description and narrowing to
   // private need documents:write; widening to org needs documents:publish.
@@ -66,6 +71,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/users/lookup', scope: 'users:read' },
   { method: 'GET', path: '/api/users', scope: 'users:read' },
   { method: 'GET', path: '/api/users/mentionable', scope: 'users:read' },
+  { method: 'GET', path: '/api/users/names', scope: 'users:read' },
 
   { method: 'DELETE', path: '/api/documents/:docId', scope: 'documents:delete' },
   { method: 'POST', path: '/api/documents/:docId/restore', scope: 'documents:delete' },
@@ -95,6 +101,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
  * "forgotten".
  */
 export const SESSION_ONLY: readonly { method: Method; path: string; reason: string }[] = [
+  { method: 'POST', path: '/api/documents/:docId/presence', reason: 'an open editor\'s heartbeat; agents are present through the live tools' },
   { method: 'GET', path: '/api/tokens', reason: 'credential management' },
   { method: 'POST', path: '/api/tokens', reason: 'credential management' },
   { method: 'GET', path: '/api/authorizations', reason: 'credential management' },

@@ -623,7 +623,7 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
       content: z.string().optional(),
       contentPath: z.string().optional(),
       format: z.enum(['html', 'markdown', 'text']),
-      mode: z.enum(['live', 'immutable']).optional().describe("'immutable' (default): only gains uploaded versions. 'live' (markdown only): edited in the browser by several people at once. Fixed at creation."),
+      mode: z.enum(['live', 'immutable']).optional().describe("'live': edited in the browser by several people at once (markdown and html, when the server runs live documents). 'immutable' (the default): only gains uploaded versions. Fixed at creation."),
       visibility: z.enum(['org', 'private']).optional(),
     },
   },

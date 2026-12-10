@@ -35,6 +35,7 @@ export function useEditDocument(docId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['document', docId] });
+      qc.invalidateQueries({ queryKey: ['document-people', docId] });
       qc.invalidateQueries({ queryKey: ['library'] });
     },
   });
@@ -50,6 +51,7 @@ export function useDeleteDocument(docId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['document', docId] });
+      qc.invalidateQueries({ queryKey: ['document-people', docId] });
       qc.invalidateQueries({ queryKey: ['library'] });
     },
   });
@@ -68,6 +70,7 @@ export function useRestoreDocument(docId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['document', docId] });
+      qc.invalidateQueries({ queryKey: ['document-people', docId] });
       qc.invalidateQueries({ queryKey: ['library'] });
     },
   });

@@ -60,11 +60,13 @@ export function createPrimerAuth({ primerUrl, secret, org, timeout = AUTH_TIMEOU
    *
    * @param {{ cookie?: string, authorization?: string }} credential
    * @param {string} [documentId]
+   * @param {string} [branch]
    * @returns {Promise<{ userid: string|null, permissions: any }>}
    */
-  async function ask(credential, documentId) {
+  async function ask(credential, documentId, branch) {
     const url = new URL('/internal/live/permissions', primerUrl);
     if (documentId) url.searchParams.set('documentId', documentId);
+    if (documentId && branch) url.searchParams.set('branch', branch);
     /** @type {Record<string, string>} */
     const headers = { [INTERNAL_HEADER]: secret, accept: 'application/json' };
     if (credential.cookie) headers.cookie = credential.cookie;
@@ -117,9 +119,10 @@ export function createPrimerAuth({ primerUrl, secret, org, timeout = AUTH_TIMEOU
         if (authInfo.internal) return docRefs.map((resource) => ({ resource, permissions: INTERNAL_DOCUMENT_GRANT }));
         return Promise.all(
           docRefs.map(async (resource) => {
-            // Browsers work on the main branch of Primer's own org only.
-            if (resource.org !== org || resource.branch !== 'main') return { resource, permissions: null };
-            const answer = await ask(authInfo, resource.docid);
+            // Browsers work on Primer's own org only; Primer decides per branch
+            // (main, and the suggestion branch) and refuses any other.
+            if (resource.org !== org) return { resource, permissions: null };
+            const answer = await ask(authInfo, resource.docid, resource.branch);
             // The credential now resolving to someone else counts as revoked.
             const permissions = answer.userid === authInfo.userid ? answer.permissions : null;
             return { resource, permissions };

@@ -1,6 +1,7 @@
 import * as Y from '@y/y';
 import { resolvedPositionsToRelativePositions } from '@y/prosemirror';
 import type { BlockNoteEditor } from '@blocknote/core';
+import { MAIN_TAB } from '@primer/blocks';
 import { ThreadStore, ThreadStoreAuth, type CommentData, type ThreadData } from '@blocknote/core/comments';
 import type {
   CommentDTO,
@@ -35,15 +36,40 @@ export class PrimerThreadStore extends ThreadStore {
   private subscribers = new Set<(threads: Map<string, ThreadData>) => void>();
   /** Set once the editor exists: thread creation reads its selection. */
   editor: BlockNoteEditor<any, any, any> | null = null;
+  /**
+   * The document itself, set while the editor shows the suggestion branch:
+   * a thread always anchors to the document's own text, never to text that
+   * is only suggested.
+   */
+  main: Y.Doc | null = null;
   /** The people who can be mentioned: an `@<displayName>` in a comment notifies them. */
   mentionable: ReadonlyArray<MentionableUser> = [];
 
+  /** `tab`: the document tab the editor shows; the store lists and creates that tab's threads only. */
   constructor(
     private readonly versionId: string,
     viewer: StoreViewer,
+    private readonly tab: string = MAIN_TAB,
     private readonly fetcher: Fetch = api,
   ) {
     super(new PrimerThreadStoreAuth(viewer));
+  }
+
+  /**
+   * Display names for user ids (people and agents, as Primer names them),
+   * for comment authors and suggestion authors alike. Never a raw id: an id
+   * Primer doesn't know reads "Someone".
+   */
+  async resolveNames(ids: string[]): Promise<Map<string, string>> {
+    const missing = [...new Set(ids)].filter((id) => !this.names.has(id));
+    if (missing.length > 0) {
+      const res = await this.fetcher(`/api/users/names?ids=${missing.map(encodeURIComponent).join(',')}`).catch(() => null);
+      if (res?.ok) {
+        const body = (await res.json()) as { names: Record<string, string> };
+        for (const [id, name] of Object.entries(body.names)) this.names.set(id, name);
+      }
+    }
+    return new Map(ids.map((id) => [id, this.names.get(id) ?? 'Someone']));
   }
 
   /** Re-reads the document's threads (on load, after every change here, and on a timer). */
@@ -54,7 +80,7 @@ export class PrimerThreadStore extends ThreadStore {
     const threads = new Map<string, ThreadData>();
     const anchors = new Map<string, LiveRangeAnchor>();
     for (const dto of body.threads) {
-      if (dto.anchor.type !== 'live-range') continue;
+      if (dto.anchor.type !== 'live-range' || (dto.anchor.tab ?? MAIN_TAB) !== this.tab) continue;
       for (const c of dto.comments) {
         const via = authorVia(c.via);
         this.names.set(commentUserId(c), via ? `${c.authorDisplayName} (${via})` : c.authorDisplayName);
@@ -102,8 +128,14 @@ export class PrimerThreadStore extends ThreadStore {
     const { $from, $to, from, to } = view.state.selection;
     const [start, end] = resolvedPositionsToRelativePositions(view, [$from, $to]);
     if (!start || !end || from === to) throw new Error('Select some text to comment on.');
+    // The suggestion branch shares the document's Yjs ids, so a range of the
+    // document's own text is the same range in both.
+    if (this.main && [start, end].some((p) => Y.createAbsolutePositionFromRelativePosition(p, this.main!) === null)) {
+      throw new Error('Comment on the document’s own text: suggested text is not part of it yet.');
+    }
     const anchor: LiveRangeAnchor = {
       type: 'live-range',
+      ...(this.tab === MAIN_TAB ? {} : { tab: this.tab }),
       quote: view.state.doc.textBetween(from, to, '\n') || ' ',
       anchor: Y.relativePositionToJSON(start),
       head: Y.relativePositionToJSON(end),

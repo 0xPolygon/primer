@@ -36,7 +36,13 @@ const OLD_LIVE_CONNECTIONS = `CREATE TABLE "live_connections" (
 	PRIMARY KEY("user_id","document_id","credential_hash")
 );`;
 
-/** The migrations folder as #193 and #194 shipped it: master's chain, c1's three, then c2's three. */
+/** #195's 0021 before live_connections gained provenance. */
+function oldRichLive(): string {
+  return readFileSync(join(drizzleDir, '0021_rich_live.sql'), 'utf8')
+    .replace('ALTER TABLE "live_connections" ADD COLUMN "via" jsonb;--> statement-breakpoint\n', '');
+}
+
+/** The migrations folder as #193, #194 and #195 shipped it: master's chain, c1's three, c2's three, then c3's. */
 function oldChain(dir: string): string {
   const folder = join(dir, 'drizzle-old');
   mkdirSync(join(folder, 'meta'), { recursive: true });
@@ -51,6 +57,8 @@ function oldChain(dir: string): string {
   const c2 = journal.entries.filter((e) => e.idx >= 18 && e.idx <= 20);
   for (const e of c2.slice(0, 2)) copyFileSync(join(drizzleDir, `${e.tag}.sql`), join(folder, `${e.tag}.sql`));
   writeFileSync(join(folder, `${c2[2]!.tag}.sql`), OLD_LIVE_CONNECTIONS);
+  const c3 = journal.entries.find((e) => e.tag === '0021_rich_live')!;
+  writeFileSync(join(folder, `${c3.tag}.sql`), oldRichLive());
   const entry = (idx: number, when: number, tag: string) => ({ idx, version: '7', when, tag, breakpoints: true });
   writeFileSync(
     join(folder, 'meta/_journal.json'),
@@ -62,6 +70,7 @@ function oldChain(dir: string): string {
         entry(16, 1795102543624, '0016_version_originals'),
         entry(17, 1795102939182, '0017_agent_identities'),
         ...c2,
+        c3,
       ],
     }),
   );
@@ -72,7 +81,7 @@ let scratch: ReturnType<typeof postgres>;
 const tmp = mkdtempSync(join(tmpdir(), 'primer-repair-'));
 const PERSON = 'repair-person';
 const AGENT = 'agent_repair';
-const ids = { doc: uuidv7(), version: uuidv7(), thread: uuidv7(), comment: uuidv7(), token: uuidv7() };
+const ids = { doc: uuidv7(), version: uuidv7(), thread: uuidv7(), comment: uuidv7(), token: uuidv7(), widget: uuidv7() };
 
 beforeAll(async () => {
   await testSql.unsafe(`DROP DATABASE IF EXISTS ${SCRATCH_DB}`);
@@ -93,6 +102,9 @@ beforeAll(async () => {
   await scratch`INSERT INTO threads (id, document_id, version_id, anchor)
                 VALUES (${ids.thread}, ${ids.doc}, ${ids.version}, '{"type":"text-range","selectorText":"x"}'::jsonb)`;
   await scratch`INSERT INTO comments (id, thread_id, author_id, body) VALUES (${ids.comment}, ${ids.thread}, ${AGENT}, 'hi')`;
+  await scratch`INSERT INTO doc_records (document_id, collection, record_id, data, updated_by)
+                VALUES (${ids.doc}, 'tasks', 'r1', '{}'::jsonb, ${AGENT})`;
+  await scratch`INSERT INTO widgets (id, document_id, block_id, updated_by) VALUES (${ids.widget}, ${ids.doc}, 'b1', ${AGENT})`;
 
   // What migrate.ts does on start: drizzle (nothing newer to apply), then the repair.
   await migrate(drizzle(scratch), { migrationsFolder: drizzleDir });
@@ -112,6 +124,10 @@ describe('repairing a database that ran the old agent-identities chain', () => {
     const [comment] = await scratch`SELECT author_id, via FROM comments WHERE id = ${ids.comment}`;
     expect(comment).toMatchObject({ author_id: PERSON, via: { kind: 'api_key', label: 'Researcher', agent: null } });
     expect(comment.via).not.toHaveProperty('ownAct');
+    const [record] = await scratch`SELECT updated_by FROM doc_records WHERE document_id = ${ids.doc}`;
+    expect(record).toMatchObject({ updated_by: PERSON });
+    const [widget] = await scratch`SELECT updated_by FROM widgets WHERE id = ${ids.widget}`;
+    expect(widget).toMatchObject({ updated_by: PERSON });
 
     const [token] = await scratch`SELECT user_id, scopes FROM api_tokens WHERE id = ${ids.token}`;
     expect(token.user_id).toBe(PERSON);
@@ -132,6 +148,7 @@ describe('repairing a database that ran the old agent-identities chain', () => {
     expect(after).not.toContain('users.via_user_id');
     expect(after).toContain('oauth_consents.label');
     expect(after).toContain('live_connections.grant_id');
+    expect(after).toContain('live_connections.via');
     await repairIdentitySchema(scratch, drizzleDir);
     expect(await columns()).toEqual(after);
   });

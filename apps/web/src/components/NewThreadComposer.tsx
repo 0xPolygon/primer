@@ -28,7 +28,7 @@ interface Props {
 }
 
 function anchorPreview(a: AnchorData): string {
-  if (a.type === 'text-range' || a.type === 'live-range') {
+  if (a.type === 'text-range' || a.type === 'live-range' || a.type === 'page-text') {
     const text = a.type === 'text-range' ? a.selectorText : a.quote;
     return `"…${text.slice(0, 80)}${text.length > 80 ? '…' : ''}"`;
   }

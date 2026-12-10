@@ -20,6 +20,7 @@ async function uploadFixture(app: ReturnType<typeof createApp>): Promise<UploadR
   const fd = new FormData();
   fd.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'r.html');
   fd.append('title', 'Fixture');
+  fd.append('mode', 'immutable');
   fd.append('description', 'desc');
   const res = await app.request('/api/upload', { method: 'POST', headers: CSRF_HEADERS, body: fd });
   return (await res.json()) as UploadResponse;
@@ -491,7 +492,7 @@ describe('POST /api/documents/:docId/versions', () => {
       expect(combined).toContain('data-theme="light"');
       // Primer-authored Markdown carries the theme-ownership marker.
       expect(combined).toContain('data-primer-theme="managed"');
-      expect(combined).toContain('<script src="/companion/v1.js"');
+      expect(combined).toContain('<script src="/companion/v1.js?v=');
       expect(combined).not.toContain('---'); // frontmatter stripped
     } finally {
       await rm(root, { recursive: true, force: true });

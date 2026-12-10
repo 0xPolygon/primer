@@ -80,6 +80,15 @@ describe('publishDocument', () => {
     });
   });
 
+  it('names the document by its canonical id however the caller spelled it', async () => {
+    await withStorage(async (storage) => {
+      const v1 = await publishOk(storage, md('# One\n'));
+      const v2 = await publishOk(storage, md('# Two\n', { documentId: v1.documentId.toUpperCase() }));
+      expect(v2.documentId).toBe(v1.documentId);
+      expect(v2.versionNumber).toBe(2);
+    });
+  });
+
   it('REST and MCP produce identical stored HTML', async () => {
     await withStorage(async (storage) => {
       const source = '# Same\n\nBody text.\n';

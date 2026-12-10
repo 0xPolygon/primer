@@ -1,6 +1,7 @@
 import type { DefaultTreeAdapterMap } from 'parse5';
 import { STORAGE_POLYFILL_JS } from './storagePolyfill.ts';
 import { EVENT_GUARD_SHIM_JS } from './eventGuardShim.ts';
+import { companionScript } from '../companion/asset.ts';
 
 type Document = DefaultTreeAdapterMap['document'];
 type Element = DefaultTreeAdapterMap['element'];
@@ -45,7 +46,7 @@ export function injectCompanionScript(doc: Document): void {
     nodeName: 'script',
     tagName: 'script',
     attrs: [
-      { name: 'src', value: '/companion/v1.js' },
+      { name: 'src', value: companionScript().url },
       { name: 'defer', value: '' },
     ],
     namespaceURI: 'http://www.w3.org/1999/xhtml',

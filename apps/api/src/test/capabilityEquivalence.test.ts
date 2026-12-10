@@ -1,5 +1,5 @@
 import { insertThread } from '../testing/threads.ts';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { DEFAULT_CONSENT, FULL_ACCESS, expandBundles, type UploadResponse } from '@polygonlabs/primer-api-types';
@@ -77,6 +77,44 @@ async function upload(ctx: Ctx, visibility?: 'org'): Promise<Outcome> {
 
 const req = (ctx: Ctx, method: string, path: string, body?: unknown) =>
   ctx.app.request(path, { method, headers: ctx.headers, body: body === undefined ? undefined : JSON.stringify(body) });
+
+async function seedLiveDoc(ownerId: string): Promise<string> {
+  const { documentId } = await seedDoc(ownerId, 'private');
+  await db.update(documents).set({ mode: 'live' }).where(eq(documents.id, documentId));
+  return documentId;
+}
+
+/**
+ * An MCP tool call's outcome. This suite runs against a y/hub that is not
+ * there, so a live tool that got past scope and role stops at the hub
+ * (`rate_limited`: it did not answer) or at its own validation
+ * (`bad_request`, `widget_invalid`): both count as allowed.
+ */
+async function tool(ctx: Ctx, name: string, args: Record<string, unknown>): Promise<Outcome> {
+  vi.stubEnv('YHUB_URL', 'http://127.0.0.1:9');
+  vi.stubEnv('PRIMER_INTERNAL_SECRET', 'unused');
+  let res: Response;
+  let text: string;
+  try {
+    res = await ctx.app.request('/mcp', {
+      method: 'POST',
+      headers: { ...ctx.headers, accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    text = await res.text();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  if (res.status !== 200) return outcome(name, res);
+  const data = text.startsWith('{') ? text : text.split('\n').filter((l) => l.startsWith('data: ')).pop()!.slice(6);
+  const { result } = JSON.parse(data) as { result: { isError?: boolean; content: { text: string }[] } };
+  if (!result.isError) return 'ok';
+  const { code } = JSON.parse(result.content[0].text) as { code: string };
+  if (code === 'bad_request' || code === 'rate_limited' || code === 'widget_invalid') return 'ok';
+  if (code === 'not_found') return 'not_found';
+  if (code === 'forbidden' || code === 'insufficient_scope') return 'denied';
+  throw new Error(`${name}: unexpected ${code}`);
+}
 
 const ROWS: Row[] = [
   {
@@ -165,6 +203,33 @@ const ROWS: Row[] = [
     master: { pat: 'ok', device: 'ok', padd: 'denied', claudeTag: 'denied', oauth: 'denied' },
     now: { oauth: 'ok' },
     declared: "D1: no agent rows, so no rule keeps an authorization from resolving its principal's thread",
+  },
+  // #194 and #195 (live documents, records, widgets) on the principal's own live document.
+  {
+    op: 'open a live document (#194)',
+    run: async (ctx) => outcome('live', await req(ctx, 'GET', `/api/documents/${await seedLiveDoc(ctx.userId)}/live`)),
+    master: { pat: 'ok', device: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
+  },
+  {
+    op: 'apply live ops (#194)',
+    run: async (ctx) => tool(ctx, 'primer_apply_ops', { documentId: await seedLiveDoc(ctx.userId), ops: [{ op: 'add', position: 'end', blocks: ['x'] }] }),
+    master: { pat: 'ok', device: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
+  },
+  {
+    op: 'write records (#195)',
+    run: async (ctx) =>
+      outcome(
+        'records',
+        await req(ctx, 'POST', `/api/documents/${await seedLiveDoc(ctx.userId)}/records`, {
+          ops: [{ verb: 'set', collection: 'tasks', recordId: 'r1', data: { done: false } }],
+        }),
+      ),
+    master: { pat: 'ok', device: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
+  },
+  {
+    op: 'draft a widget (#195)',
+    run: async (ctx) => tool(ctx, 'primer_widget_draft', { documentId: await seedLiveDoc(ctx.userId), source: 'not a widget' }),
+    master: { pat: 'ok', device: 'ok', padd: 'ok', claudeTag: 'ok', oauth: 'ok' },
   },
   {
     op: 'folders',
