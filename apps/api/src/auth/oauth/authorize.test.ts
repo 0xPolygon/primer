@@ -372,8 +372,8 @@ describe('two approvals for an unverified client', () => {
     expect(html).toContain('127.0.0.1:51234');
     expect(html).toContain('returns to a program on your own computer (localhost)');
     expect(html).toContain(userId);
-    expect(html).toMatch(/<input type="checkbox" name="started_here" value="on" id="started_here">/);
-    expect(html).toMatch(/id="continue" disabled/);
+    expect(html).toMatch(/<input type="checkbox" name="started_here" value="on" id="started_here" required>/);
+    expect(html).toContain('go.disabled = !box.checked');
     expect(html).not.toContain('name="scope"');
   });
 
