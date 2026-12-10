@@ -146,6 +146,31 @@ describe('authorizations', () => {
     });
   });
 
+  it("revoking a grant closes a stream open on its token", async () => {
+    const s = await seed();
+    await withApp(async (app) => {
+      const fd = new FormData();
+      fd.append('file', new Blob(['<html><body><p>x</p></body></html>'], { type: 'text/html' }), 'r.html');
+      fd.append('title', 'Doc');
+      const up = await app.request('/api/upload', { method: 'POST', headers: asUser(s.userId), body: fd });
+      const { documentId } = (await up.json()) as { documentId: string };
+      const res = await app.request(`/api/documents/${documentId}/events/stream`, { headers: bearer(s.accessToken) });
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const ended = (async () => {
+        for (;;) if ((await reader.read()).done) return true;
+      })();
+
+      const revoked = await app.request(`/api/authorizations/oauth_grant/${s.grantId}`, {
+        method: 'DELETE',
+        headers: asUser(s.userId),
+      });
+      expect(revoked.status).toBe(200);
+      const timeout = new Promise<false>((r) => setTimeout(() => r(false), 4000));
+      expect(await Promise.race([ended, timeout])).toBe(true);
+    });
+  });
+
   it('settings narrow a grant, which applies to its live tokens; never widen it', async () => {
     const s = await seed();
     await withApp(async (app) => {
