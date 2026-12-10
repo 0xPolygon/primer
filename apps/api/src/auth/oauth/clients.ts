@@ -4,6 +4,14 @@ import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
 import { generateClientId } from './tokens.ts';
 
+/**
+ * The fixed callback allow-list: registration accepts these exact URIs, plus
+ * a loopback http one on any port (RFC 8252). Add a client here to onboard it.
+ */
+export const REDIRECT_URI_ALLOWLIST: readonly string[] = [
+  'https://claude.ai/api/mcp/auth_callback',
+] as const;
+
 /** The one known client: claude.ai's connector, identified by its callback. */
 const VERIFIED_CALLBACKS: Readonly<Record<string, string>> = {
   'https://claude.ai/api/mcp/auth_callback': 'Claude',
@@ -12,15 +20,15 @@ const VERIFIED_CALLBACKS: Readonly<Record<string, string>> = {
 /** The stdio MCP server's fixed public client (migration 0015 seeds it). */
 export const MCP_CLI_CLIENT_ID = 'primer-mcp';
 
-const LOOPBACK = /^http:\/\/(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?(?=[/?]|$)/;
+const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(?=[/?]|$)/;
+
+/** A callback that returns to a program on the person's own computer. */
+export const isLoopback = (uri: string) => LOOPBACK.test(uri);
 
 /** A loopback URI without its port: RFC 8252 lets a native app pick any port. */
 const withoutLoopbackPort = (uri: string) => uri.replace(LOOPBACK, 'http://$1');
 
-/**
- * Open registration (RFC 7591) accepts any https callback, or a loopback
- * http one on any port (RFC 8252). No fragment and no userinfo.
- */
+/** An allow-listed callback, or a loopback one; never a fragment or userinfo. */
 export function isRedirectUriAllowed(uri: string): boolean {
   let parsed: URL;
   try {
@@ -30,16 +38,15 @@ export function isRedirectUriAllowed(uri: string): boolean {
   }
   const authority = uri.split('//')[1]?.split(/[/?]/)[0] ?? '';
   if (uri.includes('#') || authority.includes('@') || parsed.username || parsed.password) return false;
-  if (parsed.protocol === 'https:') return parsed.hostname !== '';
-  return parsed.protocol === 'http:' && LOOPBACK.test(uri);
+  return REDIRECT_URI_ALLOWLIST.includes(uri) || isLoopback(uri);
 }
 
 /** Exact match against a registered URI; for loopback, any port. */
 export function redirectMatches(registered: readonly string[], requested: string): boolean {
   if (registered.includes(requested)) return true;
-  if (!LOOPBACK.test(requested) || !URL.canParse(requested)) return false;
+  if (!isLoopback(requested) || !URL.canParse(requested)) return false;
   const bare = withoutLoopbackPort(requested);
-  return registered.some((r) => LOOPBACK.test(r) && withoutLoopbackPort(r) === bare);
+  return registered.some((r) => isLoopback(r) && withoutLoopbackPort(r) === bare);
 }
 
 /**

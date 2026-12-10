@@ -96,6 +96,8 @@ describe('GET /oauth/authorize', () => {
     expect(html).toMatch(/name="scope" value="delete">/);
     expect(html).toContain('name="full_access"');
     expect(html).toContain('name="label"');
+    expect(html).toContain('claude.ai');
+    expect(html).not.toContain('your own computer');
     // Session id must not be leaked into the rendered HTML.
     expect(html).not.toContain(sid);
   });
@@ -186,13 +188,14 @@ describe('GET /oauth/authorize', () => {
     const html = await res.text();
     expect(html).toContain('unverified');
     expect(html).toContain('127.0.0.1:51234');
+    expect(html).toContain('returns to a program on your own computer (localhost)');
   });
 
   it('a covering grant is not reused when the client also registered another callback', async () => {
     const { userId, sid } = await seedUserAndSession();
     const client = await createClient({
       clientName: 'Claude',
-      redirectUris: [REDIRECT_URI, 'https://evil.example.com/cb'],
+      redirectUris: [REDIRECT_URI, 'http://127.0.0.1/callback'],
       grantTypes: ['authorization_code', 'refresh_token'],
     });
     await db.insert(oauthGrants).values({
