@@ -287,9 +287,9 @@ async function refreshAccessToken(
     };
   } catch (err) {
     // No answer in time: the server may have rotated the token anyway, and
-    // sending it again would end the whole grant. Drop it; the next call that
-    // needs a token asks for a sign-in.
-    if (signal.aborted) return { refreshToken: undefined };
+    // sending it again would end the whole grant. Set it aside for logout to
+    // revoke; the next call that needs a token asks for a sign-in.
+    if (signal.aborted) return { refreshToken: undefined, spentRefreshToken: entry.refreshToken };
     throw err;
   }
 }
