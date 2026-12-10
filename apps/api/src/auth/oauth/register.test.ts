@@ -34,14 +34,17 @@ describe('POST /oauth/register', () => {
     expect(body.token_endpoint_auth_method).toBe('none');
   });
 
-  it('accepts any https callback', async () => {
+  it('accepts a loopback callback and refuses an https one off the allow-list', async () => {
     const app = await makeApp();
-    const res = await app.request('/oauth/register', {
+    const register = (uri: string) => app.request('/oauth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ client_name: 'Agent', redirect_uris: ['https://agents.example.com/cb'] }),
+      body: JSON.stringify({ client_name: 'Agent', redirect_uris: [uri] }),
     });
-    expect(res.status).toBe(201);
+    expect((await register('http://127.0.0.1:8123/cb')).status).toBe(201);
+    const res = await register('https://agents.example.com/cb');
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe('invalid_redirect_uri');
   });
 
   it('rejects a non-loopback http redirect_uri', async () => {
