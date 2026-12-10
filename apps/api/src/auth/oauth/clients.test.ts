@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
-import { isRedirectUriAllowed, redirectMatches, verifiedName, getClient, createClient } from './clients.ts';
+import { isLoopback, isRedirectUriAllowed, redirectMatches, verifiedName, getClient, createClient } from './clients.ts';
 
 beforeEach(async () => {
   await db.delete(oauthClients);
@@ -31,6 +31,15 @@ describe('isRedirectUriAllowed', () => {
       'javascript:alert(1)',
       'not a url',
     ]) expect({ uri, ok: isRedirectUriAllowed(uri) }).toEqual({ uri, ok: false });
+  });
+});
+
+describe('isLoopback', () => {
+  it('reads the parsed host, so a callback stored in any case still counts', () => {
+    expect(isLoopback('http://LOCALHOST:8123/cb')).toBe(true);
+    expect(isLoopback('http://127.0.0.1/callback')).toBe(true);
+    expect(isLoopback('https://claude.ai/api/mcp/auth_callback')).toBe(false);
+    expect(isLoopback('http://127.0.0.1.evil.com/cb')).toBe(false);
   });
 });
 
