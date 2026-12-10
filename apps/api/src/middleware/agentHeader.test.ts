@@ -80,6 +80,19 @@ describe('Primer-Agent header', () => {
     });
   });
 
+  it('a label is cut at 64 characters, never inside an emoji', async () => {
+    await withCredentialApp(async (app) => {
+      const { threadId } = await seedDoc();
+      // 63 + an emoji (two UTF-16 units) + more: a cut at 64 units would split the emoji.
+      const name = `${'k'.repeat(63)}\u{1F600}tail`;
+      const key = await seedKey(OWNER, name, ['documents:read', 'comments:write']);
+      const res = await reply(app, threadId, bearer(key.token));
+      expect(res.status).toBe(201);
+      const { comment } = (await res.json()) as { comment: CommentDTO };
+      expect(comment.via?.label).toBe(`${'k'.repeat(63)}\u{1F600}`);
+    });
+  });
+
   it('is refused on a session and when sent twice', async () => {
     await withCredentialApp(async (app) => {
       const { documentId } = await seedDoc();

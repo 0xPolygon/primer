@@ -125,6 +125,9 @@ export function registerAuthRoutes(
     if (sid) {
       await deleteSession(sid);
     }
+    // Resolving this request may have slid the session; the sign-out must not
+    // send its cookie back after clearing it.
+    c.set('setCookie', undefined);
     const clearCookie = serializeCookie(sessionCookieName, '', sessionCookieOpts(0));
     c.header('set-cookie', clearCookie);
     return c.body(null, 204);
