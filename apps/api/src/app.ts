@@ -34,6 +34,7 @@ import { registerDocumentFolderRoutes } from './routes/documentFolder.ts';
 import { registerLibraryRoute } from './routes/library.ts';
 import { registerOAuthRoutes } from './auth/oauth/routes.ts';
 import { registerMcpRoute } from './mcp/routes.ts';
+import { registerLiveRoutes } from './routes/live.ts';
 import { registerHealthRoutes, type DatabaseCheck } from './routes/health.ts';
 import type { Storage } from './storage/types.ts';
 import type { Notifier } from './notifications/notifier.ts';
@@ -131,6 +132,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerMeRoute(app, { adminEmails });
   registerUserRoutes(app);
   registerTokenRoutes(app);
+  registerLiveRoutes(app, { resolver });
   registerAuthorizationRoutes(app);
   registerServiceTokenRoutes(app, { adminEmails });
 

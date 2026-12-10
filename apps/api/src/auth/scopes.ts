@@ -32,6 +32,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/library', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId/versions', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:docId/live', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/content', scope: 'documents:read' },
   { method: 'GET', path: '/api/versions/:versionId/threads', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events', scope: 'documents:read' },
@@ -75,6 +76,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'POST', path: '/api/documents/:docId/external-share/recipients', scope: 'documents:share_external' },
   { method: 'DELETE', path: '/api/documents/:docId/external-share/recipients/:recipientId', scope: 'documents:share_external' },
   { method: 'POST', path: '/api/documents/:docId/external-share/publish', scope: 'documents:share_external' },
+  { method: 'POST', path: '/api/documents/:docId/external-share/freeze', scope: 'documents:share_external' },
   { method: 'GET', path: '/api/documents/:docId/external-share/views', scope: 'documents:share_external' },
 
   { method: 'POST', path: '/api/folders', scope: 'folders:write' },
@@ -103,6 +105,7 @@ export const SESSION_ONLY: readonly { method: Method; path: string; reason: stri
   { method: 'DELETE', path: '/api/service-tokens/:id', reason: 'credential management' },
   { method: 'GET', path: '/api/admin/stats', reason: 'admin' },
   { method: 'POST', path: '/auth/logout', reason: 'browser session' },
+  { method: 'POST', path: '/hub/api/rollback/v1/:org/:docId', reason: 'browser version restore (session-only)' },
 ];
 
 function compile(path: string): RegExp {

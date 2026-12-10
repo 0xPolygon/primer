@@ -21,7 +21,7 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { AnchorData, TextRangeAnchor } from '@polygonlabs/primer-api-types';
 import { isElementPathAnchor, isTextRangeAnchor } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
-import { threadPlacements, threads, versions } from '../db/schema.ts';
+import { documents, threadPlacements, threads, versions } from '../db/schema.ts';
 import type { Storage } from '../storage/types.ts';
 
 type Node = DefaultTreeAdapterMap['node'];
@@ -268,10 +268,13 @@ export async function lockDocumentForThreads(tx: Tx, documentId: string): Promis
  */
 export async function placeReopened(tx: Tx, threadId: string): Promise<string | null> {
   const [t] = await tx
-    .select({ documentId: threads.documentId, anchor: threads.anchor })
+    .select({ documentId: threads.documentId, versionId: threads.versionId, anchor: threads.anchor, mode: documents.mode })
     .from(threads)
+    .innerJoin(documents, eq(documents.id, threads.documentId))
     .where(eq(threads.id, threadId));
   if (!t) return null;
+  // A live document's threads stay on version 1 (the live text), where they started.
+  if (t.mode === 'live') return t.versionId;
   const [latest] = await tx
     .select({ id: versions.id })
     .from(versions)

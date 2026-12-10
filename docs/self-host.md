@@ -1,9 +1,10 @@
 # Self-hosting Primer
 
 Primer runs as two containers: the app (the API, which also serves the web
-app) and Postgres. Documents are stored on a volume. People sign in through
-your OpenID Connect provider; software acting for them (MCP clients, CLIs,
-scripts) uses OAuth grants or scoped API keys.
+app) and Postgres, plus y/hub and Redis if you turn on live documents (below).
+Documents are stored on a volume. People sign in through your OpenID Connect provider;
+software acting for them (MCP clients, CLIs, scripts) uses OAuth grants or
+scoped API keys.
 
 ## Quick start
 
@@ -23,6 +24,7 @@ time the app container starts, and a failed migration fails the container.
 | Variable | Required | Purpose |
 |---|---|---|
 | `POSTGRES_PASSWORD` | yes | Password for the bundled Postgres |
+| `PRIMER_INTERNAL_SECRET` | with live documents | Shared by the API and y/hub (a long random string) |
 | `AUTH_BASE_URL` | yes | Public URL of the instance (sign-in redirects, secure cookies, links in emails, OAuth issuer for MCP) |
 | `OKTA_ISSUER` | yes | Your OIDC issuer URL. Any standard OpenID Connect provider works; the variable names say Okta for historical reasons |
 | `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | yes | The OIDC client Primer signs in with |
@@ -75,3 +77,66 @@ sends no email.
 Primer was built for one organization and some interface text still says
 "Polygon". Primer's API is stateless: run as many replicas as you like, with
 rolling updates. Postgres and object storage hold all state.
+
+## Live documents
+
+Live documents are optional. Without them every document is immutable (it gains uploaded
+versions), as before. They are served by [y/hub](https://github.com/yjs/yhub), which runs
+next to the Primer API as its own container (`packages/yhub-auth`), with Redis. y/hub keeps
+its tables in a `yhub` database on Primer's Postgres.
+
+To turn them on, set `PRIMER_INTERNAL_SECRET` in `.env`, route `/hub/` (below), and add the
+live override to every `docker compose` command:
+
+```bash
+docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.live.yml up -d --build
+```
+
+The first deploy that turns them on stops every old app container before starting the new
+ones (a Recreate, not a rolling update).
+
+In development, start them with the rest of the stack:
+
+```sh
+pnpm db:up
+pnpm hub:up          # redis + yhub from docker-compose.yml
+```
+
+Elsewhere, set on the **Primer API**:
+
+| Variable | Value |
+| --- | --- |
+| `YHUB_URL` | y/hub's private URL, e.g. `http://localhost:4400` |
+| `PRIMER_INTERNAL_SECRET` | a long random string, the same on y/hub |
+| `HUB_ORG` | optional, default `primer` |
+
+Set on **y/hub**: `PRIMER_INTERNAL_URL` (the API's private URL), `PRIMER_INTERNAL_SECRET`,
+`REDIS`, `POSTGRES` (see `packages/yhub-auth/README.md`).
+
+Redis holds edits until y/hub's worker persists them: turn persistence on and use
+`maxmemory-policy noeviction` (the compose files do both).
+
+### The `/hub/` route
+
+Browsers reach y/hub on Primer's own origin under `/hub/`, so the session cookie rides
+along and y/hub's same-origin check passes. Route `/hub/*` to y/hub with the `/hub` prefix
+stripped and the `Host` header kept, and forward **only**:
+
+| Path (after `/hub`) | Methods |
+| --- | --- |
+| `/api/ws/v1/…` | GET (WebSocket upgrade) |
+| `/api/ydoc/v1/…`, `/api/activity/v1/…`, `/api/changeset/v1/…` | GET |
+| `/api/version/v1/…` | GET, POST, PUT, PATCH, DELETE |
+
+Route `POST /hub/api/rollback/v1/…` (restoring a version) to the **Primer API**, path
+unchanged: Primer lets owners and editors restore by time range only and forwards it.
+Refuse everything else (patch, prune, delete, updated, recheckAuth), and strip
+the `x-primer-internal` and `x-primer-actor` request headers. y/hub's permission objects
+refuse those routes to browsers anyway; the proxy is the second layer. In development
+Vite does this (`apps/web/vite.config.ts`). Never expose y/hub's port publicly.
+
+Leave `LIVE_RUN_UNDO` unset: undoing an agent's run (y/hub rollback by attribution) also
+deletes text a person typed inside a block the agent inserted.
+
+The browser asks `GET /api/documents/:id/live` for `{ wsUrl, room, historyUrl }`, as
+same-origin `/hub/` paths.

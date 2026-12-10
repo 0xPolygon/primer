@@ -44,6 +44,9 @@ function relativeTime(iso: string): string {
 }
 
 function anchorPreview(t: ThreadDTO): string {
+  if (t.anchor.type === 'live-range') {
+    return `"${t.anchor.quote.slice(0, 60)}${t.anchor.quote.length > 60 ? '…' : ''}"`;
+  }
   if (t.anchor.type === 'text-range') {
     const text = t.anchor.selectorText;
     return `"${text.slice(0, 60)}${text.length > 60 ? '…' : ''}"`;

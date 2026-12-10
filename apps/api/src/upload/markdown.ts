@@ -37,6 +37,11 @@ const FRONTMATTER_ENGINES = {
   },
 };
 
+/** The Markdown body without its YAML frontmatter (what a live document starts with). */
+export function markdownBody(input: string): string {
+  return matter(input, { engines: FRONTMATTER_ENGINES }).content;
+}
+
 export function markdownToHtml(input: string): MarkdownConversionResult {
   const parsed = matter(input, { engines: FRONTMATTER_ENGINES });
   const body = parsed.content.trim();

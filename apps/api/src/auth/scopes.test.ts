@@ -24,6 +24,9 @@ import {
   expandConsent,
 } from '@polygonlabs/primer-api-types';
 
+// primer_undo_run is listed only with this flag; the scope tables are checked with every tool on.
+process.env.LIVE_RUN_UNDO = '1';
+
 const ADMIN_ID = 'admin-user';
 const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;
 const HUMAN_ID = 'human-1';
@@ -118,6 +121,9 @@ describe('route scope table', () => {
       path.startsWith('/.well-known/') ||
       path.startsWith('/companion/') ||
       path.startsWith('/dev/') ||
+      // Server to server with the internal secret (y/hub's auth plugin); the
+      // forwarded credential's scopes are checked in the handler.
+      path.startsWith('/internal/') ||
       path === '/api/health' ||
       path === '/auth/mock'
     );
@@ -162,6 +168,8 @@ describe('route scope table', () => {
       'primer_whoami',
       'primer_create_document',
       'primer_add_version',
+      'primer_apply_ops',
+      'primer_undo_run',
     ]);
   });
 });

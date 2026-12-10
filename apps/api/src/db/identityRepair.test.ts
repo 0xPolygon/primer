@@ -27,7 +27,16 @@ ALTER TABLE "users" ADD CONSTRAINT "users_via_user_id_users_id_fk" FOREIGN KEY (
 UPDATE "users" SET "kind" = 'agent' WHERE "id" = 'service-claude';--> statement-breakpoint
 UPDATE "api_tokens" SET "revoked_at" = now() WHERE "user_id" = 'service-claude' AND "revoked_at" IS NULL;`;
 
-/** The migrations folder as #193 shipped it: master's chain, then c1's three. */
+// #194's 0020 before live_connections gained grant_id.
+const OLD_LIVE_CONNECTIONS = `CREATE TABLE "live_connections" (
+	"user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+	"document_id" uuid NOT NULL REFERENCES "documents"("id") ON DELETE cascade,
+	"credential_hash" text DEFAULT '' NOT NULL,
+	"last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
+	PRIMARY KEY("user_id","document_id","credential_hash")
+);`;
+
+/** The migrations folder as #193 and #194 shipped it: master's chain, c1's three, then c2's three. */
 function oldChain(dir: string): string {
   const folder = join(dir, 'drizzle-old');
   mkdirSync(join(folder, 'meta'), { recursive: true });
@@ -39,6 +48,9 @@ function oldChain(dir: string): string {
   copyFileSync(join(drizzleDir, '0016_threads_across_versions.sql'), join(folder, '0015_threads_across_versions.sql'));
   copyFileSync(join(drizzleDir, '0017_version_originals.sql'), join(folder, '0016_version_originals.sql'));
   writeFileSync(join(folder, '0017_agent_identities.sql'), OLD_AGENT_IDENTITIES);
+  const c2 = journal.entries.filter((e) => e.idx >= 18 && e.idx <= 20);
+  for (const e of c2.slice(0, 2)) copyFileSync(join(drizzleDir, `${e.tag}.sql`), join(folder, `${e.tag}.sql`));
+  writeFileSync(join(folder, `${c2[2]!.tag}.sql`), OLD_LIVE_CONNECTIONS);
   const entry = (idx: number, when: number, tag: string) => ({ idx, version: '7', when, tag, breakpoints: true });
   writeFileSync(
     join(folder, 'meta/_journal.json'),
@@ -49,6 +61,7 @@ function oldChain(dir: string): string {
         entry(15, 1795036339972, '0015_threads_across_versions'),
         entry(16, 1795102543624, '0016_version_originals'),
         entry(17, 1795102939182, '0017_agent_identities'),
+        ...c2,
       ],
     }),
   );
@@ -118,6 +131,7 @@ describe('repairing a database that ran the old agent-identities chain', () => {
     expect(after).not.toContain('users.kind');
     expect(after).not.toContain('users.via_user_id');
     expect(after).toContain('oauth_consents.label');
+    expect(after).toContain('live_connections.grant_id');
     await repairIdentitySchema(scratch, drizzleDir);
     expect(await columns()).toEqual(after);
   });

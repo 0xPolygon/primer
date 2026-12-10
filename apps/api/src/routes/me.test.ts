@@ -27,6 +27,7 @@ describe('GET /api/me', () => {
         email: 'mock@polygon.technology',
         displayName: 'Mock User',
         isAdmin: false,
+        liveDocuments: false,
       });
     } finally {
       await rm(root, { recursive: true, force: true });

@@ -6,12 +6,17 @@ import type { AppVariables, AuthUser } from '../app.ts';
 import type { UserResolver } from './resolver.ts';
 import { sql as pg } from '../db/client.ts';
 import { logger } from '../logger.ts';
+import { recheckAccess as recheckLiveDoc } from '../live/hub-client.ts';
+import { forgetCredential, liveDocumentsOf } from '../live/connections.ts';
 
-// Long-lived connections (event streams) authenticate once and then stay
-// open. Everything here keeps them honest: they can re-resolve their
-// credentials, and every handler that removes credentials or access rechecks
-// the affected ones at once, on every replica (Postgres NOTIFY). Streams also
-// re-resolve on each keepalive tick, which bounds a missed notification.
+// Long-lived connections (live-sync sockets, event streams) authenticate once
+// and then stay open. Event streams register here; live-sync sockets live on
+// y/hub, which rechecks per document, so live_connections remembers the
+// documents each credential opened. Everything here keeps them honest: they
+// can re-resolve their credentials, and every handler that removes
+// credentials or access rechecks the affected ones at once, on every replica
+// (Postgres NOTIFY). Streams also re-resolve on each keepalive tick, which
+// bounds a missed notification.
 
 /** Who opened a connection, resolved from its request headers. */
 export type ResolvedAuth = {
@@ -70,6 +75,9 @@ export type AccessMatch =
 /** What a watched connection is keyed by. */
 export type AccessKey = { userId: string; credentialHash?: string; documentId?: string; grantId?: string };
 
+/** Live documents rechecked at once (each call is a bounded request to y/hub). */
+const RECHECK_BATCH = 20;
+
 const watchers = new Set<{ key: AccessKey; recheck: () => void }>();
 const matchers = new Set<(match: AccessMatch) => Promise<void>>();
 
@@ -110,6 +118,27 @@ async function recheckLocal(match: AccessMatch): Promise<void> {
   }
 }
 
+/**
+ * Live-document sockets live on y/hub (shared by every replica), which
+ * rechecks by document: a user's, a token's or a grant's revocation rechecks
+ * every document it opened a socket on (live_connections), so the dead
+ * credential loses them now. Run once, by the replica that made the change.
+ */
+async function recheckLiveSockets(match: AccessMatch): Promise<void> {
+  try {
+    const documentIds = 'documentId' in match ? [match.documentId] : await liveDocumentsOf(match);
+    let allRechecked = true;
+    for (let i = 0; i < documentIds.length; i += RECHECK_BATCH) {
+      const done = await Promise.all(documentIds.slice(i, i + RECHECK_BATCH).map((id) => recheckLiveDoc(id)));
+      if (done.includes(false)) allRechecked = false;
+    }
+    // A failed recheck keeps the credential's documents, so a later recheck still finds them.
+    if (allRechecked && ('credentialHash' in match || 'grantId' in match)) await forgetCredential(match);
+  } catch (err) {
+    logger.warn({ error: String(err) }, 'live socket recheck after an access change failed');
+  }
+}
+
 const CHANNEL = 'primer_access';
 /** Tags this replica's own notifications so its listener skips them. */
 const REPLICA = randomUUID();
@@ -120,7 +149,7 @@ const REPLICA = randomUUID();
  * Never throws: the change it follows has already been made.
  */
 export async function recheckAccess(match: AccessMatch): Promise<void> {
-  await recheckLocal(match);
+  await Promise.all([recheckLocal(match), recheckLiveSockets(match)]);
   try {
     await pg`SELECT pg_notify(${CHANNEL}, ${JSON.stringify({ ...match, origin: REPLICA })})`;
   } catch (err) {

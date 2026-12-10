@@ -7,6 +7,7 @@ import { storageFromEnv } from './storage/fromEnv.ts';
 import { notifierFromEnv } from './notifications/fromEnv.ts';
 import { startPurgeInterval } from './jobs/purge.ts';
 import { startEventWakePoller } from './lib/events.ts';
+import { startLiveIndexInterval } from './jobs/liveIndex.ts';
 import { mockResolver, makeOktaResolver, type UserResolver } from './auth/resolver.ts';
 import { OpenIdClientAdapter, makeDisabledOktaAdapter, type OidcAdapter } from './auth/okta.ts';
 import { makeBearerResolver, composeResolvers } from './auth/bearer.ts';
@@ -97,6 +98,8 @@ const purgeIntervalMs = process.env.PURGE_INTERVAL_MS
 const stopPurge = startPurgeInterval({ storage, intervalMs: purgeIntervalMs });
 // Streams on this replica wake for events committed by any replica.
 const stopEventWakes = startEventWakePoller();
+// Live documents' text reaches search after people edit them in the browser.
+const stopLiveIndex = startLiveIndexInterval();
 const stopAccessListener = startAccessListener();
 
 const server = serve({ fetch: app.fetch, port }, () => {
@@ -104,7 +107,7 @@ const server = serve({ fetch: app.fetch, port }, () => {
 });
 
 const shutdown = async () => {
-  await stopPurge();
+  await Promise.all([stopPurge(), stopLiveIndex()]);
   // Open streams keep cross-replica wakes and revocations until they close.
   const stopListeners = () => {
     stopEventWakes();

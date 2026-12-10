@@ -28,6 +28,12 @@ async function hasColumn(sql: postgres.Sql, table: string, column: string): Prom
 }
 
 export async function repairIdentitySchema(sql: postgres.Sql, migrationsFolder: string): Promise<void> {
+  // Columns added in place to a migration such a database may already have run.
+  await sql.unsafe(`
+    ALTER TABLE live_connections ADD COLUMN IF NOT EXISTS grant_id uuid;
+    CREATE INDEX IF NOT EXISTS live_connections_grant_idx ON live_connections USING btree (grant_id);
+  `);
+
   const hadAgents = await hasColumn(sql, 'users', 'kind');
   const missingIdentity = !(await hasColumn(sql, 'oauth_consents', 'label'));
   if (!hadAgents && !missingIdentity) return;
@@ -81,6 +87,7 @@ export async function repairIdentitySchema(sql: postgres.Sql, migrationsFolder: 
         DELETE FROM document_collaborators dc USING documents d
           WHERE dc.document_id = d.id AND dc.user_id = d.uploader_id;
         DELETE FROM document_views dv USING agent_fold f WHERE dv.user_id = f.agent_id;
+        DELETE FROM live_connections lc USING agent_fold f WHERE lc.user_id = f.agent_id;
         DELETE FROM users u USING agent_fold f WHERE u.id = f.agent_id;
       `);
       await tx.unsafe(`ALTER TABLE users DROP COLUMN via_user_id; ALTER TABLE users DROP COLUMN kind;`);

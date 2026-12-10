@@ -44,7 +44,9 @@ export function formatThreadsAsMarkdown(
     const status = t.resolvedAt !== null ? 'resolved' : 'active';
     lines.push(`## Thread ${i + 1} — ${status}`);
 
-    if (t.anchor.type === 'text-range') {
+    if (t.anchor.type === 'live-range') {
+      lines.push(`**Anchored on:** "${t.anchor.quote}"`);
+    } else if (t.anchor.type === 'text-range') {
       lines.push(`**Anchored on:** "${t.anchor.selectorText}"`);
       // Prefix + selection + suffix gives Claude enough surrounding text to
       // disambiguate the same phrase appearing multiple times. New

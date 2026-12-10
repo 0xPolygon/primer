@@ -1,6 +1,10 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+  # y/hub's own image (npm, its own lockfile): y/hub depends on uWebSockets.js
+  # from GitHub, which blockExoticSubdeps refuses, and it runs as a separate
+  # AGPL process that apps/* never import. See packages/yhub-auth/README.md.
+  - '!packages/yhub-auth'
   # Versioning shells only — each plugin's package.json exists so changesets
   # can version it; the mirror script copies that version into the plugin
   # manifest Claude Code clients actually read (.claude-plugin/plugin.json).
@@ -47,6 +51,10 @@ allowBuilds:
 # inside the 14-day minimumReleaseAge gate when it was last resolved — hence
 # explicit floors, so a future re-resolve cannot silently drop back.
 overrides:
+  # One lib0 for BlockNote, every @y/* package and y/hub (packages/yhub-auth pins the same): the
+  # Yjs 14 delta classes must not be duplicated across copies. BlockNote 0.57 pins rc.36 exactly,
+  # but y/hub 0.11 needs rc.37 (promise.race), so rc.37 overrides BlockNote's pin.
+  lib0: '1.0.0-rc.37'
   esbuild: '^0.25.0'
   undici: '^7.29.0'
   'js-yaml@3': '^3.15.2'   # gray-matter (api) — GHSA-52cp-r559-cp3m, !!omap quadratic CPU, GHSA-2883-xcg3-v3hh

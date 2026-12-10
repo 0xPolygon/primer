@@ -63,6 +63,13 @@ function isPublicBrandAsset(path: string): boolean {
   return path.startsWith('/brand/');
 }
 
+// Server-to-server routes (y/hub's auth plugin). The handler authenticates
+// the caller by the internal secret, then resolves the end user's forwarded
+// credential itself: unresolved is an answer there, not a 401 or a redirect.
+function isInternalPath(path: string): boolean {
+  return path.startsWith('/internal/');
+}
+
 export interface AuthMiddlewareOptions {
   /**
    * OAuth issuer URL. When set, unauthenticated requests to /mcp will
@@ -78,7 +85,7 @@ export function authMiddleware(
 ): MiddlewareHandler<{ Variables: AppVariables }> {
   return async (c, next) => {
     const path = c.req.path;
-    if (PUBLIC_PATHS.has(path) || isPublicCompanionAsset(path) || isPublicWellKnown(path) || isExternalSharePath(path) || isPublicSpaAsset(path) || isPublicBrandAsset(path)) return next();
+    if (PUBLIC_PATHS.has(path) || isPublicCompanionAsset(path) || isPublicWellKnown(path) || isExternalSharePath(path) || isPublicSpaAsset(path) || isPublicBrandAsset(path) || isInternalPath(path)) return next();
 
     const user = await resolver(c);
     if (user) {

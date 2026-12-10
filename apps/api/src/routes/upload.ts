@@ -64,6 +64,7 @@ export function registerUploadRoute(
         content: validated.file.bytes,
         filename: validated.file.filename,
         format: validated.format,
+        mode: form['mode'],
       });
     } catch (err) {
       logger.warn({ err }, 'upload: publish failed');

@@ -1,0 +1,21 @@
+{
+  "name": "@primer/yhub-auth",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runs y/hub (unmodified) for Primer's live documents, with Primer's auth plugin.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0 <25.0.0"
+  },
+  "scripts": {
+    "start": "node node_modules/@y/hub/bin/init-db.js && node src/server.js"
+  },
+  "dependencies": {
+    "@y/hub": "0.11.0"
+  },
+  "overrides": {
+    "@y/y": "14.0.0-rc.29",
+    "lib0": "1.0.0-rc.37"
+  }
+}

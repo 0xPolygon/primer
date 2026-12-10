@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import {
   expandBundles,
   PRIMER_EVENT_NAMESPACE,
@@ -15,6 +15,30 @@ import { ROUTE_SCOPES } from '../auth/scopes.ts';
 import { TOOL_NAMES, TOOL_SCOPES } from '../mcp/tools.ts';
 import { asUser, asUserJson } from './harness.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './credentials.ts';
+
+// A fake y/hub: live documents in memory, recording the attribution of every
+// write Primer sends it. Live edits keep their record there, as y/hub
+// attributions.
+const hub = vi.hoisted(() => ({ docs: new Map<string, unknown>(), writes: [] as { via: unknown }[] }));
+vi.mock('../live/hub-client.ts', async (importOriginal) => {
+  const Y = await import('@y/y');
+  const doc = (id: string) => {
+    if (!hub.docs.has(id)) hub.docs.set(id, new Y.Doc());
+    return hub.docs.get(id) as InstanceType<typeof Y.Doc>;
+  };
+  return {
+    ...(await importOriginal<typeof import('../live/hub-client.ts')>()),
+    hubConfigured: () => true,
+    getDocState: async (id: string) => Y.encodeStateAsUpdate(doc(id)),
+    patchDoc: async (id: string, update: Uint8Array, by: { via: unknown }) => {
+      hub.writes.push(by);
+      Y.applyUpdate(doc(id), update);
+    },
+    rollbackRun: async (_id: string, _runId: string, by: { via: unknown }) => void hub.writes.push(by),
+    deleteDoc: async () => {},
+    recheckAccess: async () => {},
+  };
+});
 
 /**
  * D7: every write a token can make leaves a record of which authorization
@@ -39,6 +63,8 @@ interface State {
   threadId: string;
   commentId: string;
   recipientId: string;
+  liveId: string;
+  runId: string;
 }
 
 /** Writes through `headers`; returns the `via` values the write left. */
@@ -246,6 +272,33 @@ const COVERED: Record<string, Step> = {
     const listed = await ok(app.request(`/api/documents/${s.documentId}/events?namespace=padd&type=tool`, { headers: h }));
     return [((await listed.json()) as EventsListResponse).events.find((e) => e.id === events[0].id)?.via];
   },
+  // Live documents: an agent's edit and its undo keep their record in y/hub.
+  'tool:primer_apply_ops': async (app, h, s) => {
+    const fd = new FormData();
+    fd.append('file', new Blob(['# Live\n\nfirst'], { type: 'text/markdown' }), 'live.md');
+    fd.append('title', 'Live');
+    fd.append('mode', 'live');
+    const res = await ok(app.request('/api/upload', { method: 'POST', headers: noJson(h), body: fd }));
+    s.liveId = ((await res.json()) as UploadResponse).documentId;
+    ({ runId: s.runId } = (await mcpCall(app, h, 'primer_apply_ops', {
+      documentId: s.liveId,
+      ops: [{ op: 'add', position: 'end', blocks: ['agent text'] }],
+    })) as { runId: string });
+    return [hub.writes.at(-1)?.via];
+  },
+  'tool:primer_undo_run': async (app, h, s) => {
+    await mcpCall(app, h, 'primer_undo_run', { documentId: s.liveId, runId: s.runId });
+    return [hub.writes.at(-1)?.via];
+  },
+  'POST /api/documents/:docId/external-share/freeze': async (app, h, s) => {
+    await json(app, h, 'POST', `/api/documents/${s.liveId}/external-share`, {});
+    const res = await json(app, h, 'POST', `/api/documents/${s.liveId}/external-share/freeze`, {});
+    const { versionId } = (await res.json()) as { versionId: string };
+    return [
+      ...(await recorded(app, h, s.liveId, 'version-added', versionId)),
+      ...(await recorded(app, h, s.liveId, 'external-share-published', versionId)),
+    ];
+  },
 };
 
 /** A bearer may call these only on its own credential. */
@@ -285,6 +338,9 @@ describe('write record coverage (D7)', () => {
   });
 
   it('each covered write is recoverable through the API with the key that made it', async () => {
+    // Run undo is off by default; the tool is offered only with it on.
+    process.env.LIVE_RUN_UNDO = '1';
+    onTestFinished(() => void delete process.env.LIVE_RUN_UNDO);
     await seedPeople();
     const key = await seedKey(OWNER, 'padd', ALL);
     const headers = bearer(key.token);

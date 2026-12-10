@@ -1,0 +1,219 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eq, sql } from 'drizzle-orm';
+import { Transform } from '@tiptap/pm/transform';
+import { blocksToYDoc, docDiffToDelta } from '@blocknote/core/y';
+import * as Y from '@y/y';
+import { createApp } from '../app.ts';
+import { db } from '../db/client.ts';
+import { documentSearchText, documents, externalShares } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { CSRF_HEADERS } from '../test/harness.ts';
+import { docToPm, LIVE_FRAGMENT, serverEditor } from './editor.ts';
+import { editLive } from './service.ts';
+import { v7 as uuidv7 } from 'uuid';
+import { generateShareToken } from '../external/tokens.ts';
+import { composeResolvers } from '../auth/bearer.ts';
+import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
+import { grantProvenance } from '../lib/provenance.ts';
+import { bearer, seedGrant, seedKey, withCredentialApp } from '../test/credentials.ts';
+
+// A fake y/hub: one in-memory Y.Doc per document, recording every patch.
+const hub = vi.hoisted(() => ({
+  docs: new Map<string, unknown>(),
+  patches: [] as { documentId: string; by: { actorId: string; runId?: string; via: unknown } }[],
+  afterGet: null as null | (() => void),
+}));
+vi.mock('./hub-client.ts', async () => {
+  const Y = await import('@y/y');
+  return {
+    hubRoom: (id: string) => `primer/${id}`,
+    getDocState: async (id: string) => {
+      const state = Y.encodeStateAsUpdate(hub.docs.get(id) as never);
+      hub.afterGet?.();
+      return state;
+    },
+    patchDoc: async (documentId: string, update: Uint8Array, by: never) => {
+      hub.patches.push({ documentId, by });
+      Y.applyUpdate(hub.docs.get(documentId) as never, update);
+    },
+    rollbackRun: async () => {},
+    deleteDoc: async () => {},
+    recheckAccess: async () => {},
+    hubConfigured: () => true,
+  };
+});
+
+// The owner acting through an OAuth grant.
+const ownerGrantId = uuidv7();
+const owner = {
+  id: 'mock-user-1',
+  email: 'mock@example.com',
+  displayName: 'Mock',
+  via: grantProvenance('mock-user-1', { id: ownerGrantId, label: 'Agent platform' }),
+};
+
+const block = (id: string, text: string) => ({ id, type: 'paragraph', content: text }) as never;
+
+async function liveDoc(blocks: unknown[]): Promise<{ id: string; ydoc: Y.Doc }> {
+  const id = uuidv7();
+  await db.insert(documents).values({ id, title: 'Live doc', uploaderId: 'mock-user-1', mode: 'live' });
+  const ydoc = blocksToYDoc(serverEditor(), blocks as never);
+  hub.docs.set(id, ydoc);
+  return { id, ydoc };
+}
+
+/** A person typing at the end of a block, as the editor's sync would send it. */
+function humanTypes(ydoc: Y.Doc, blockId: string, text: string): void {
+  const before = docToPm(ydoc);
+  let end = -1;
+  before.descendants((n, pos) => {
+    if (n.type.name === 'blockContainer' && n.attrs.id === blockId) end = pos + 1 + n.firstChild!.nodeSize - 1;
+    return true;
+  });
+  const tr = new Transform(before).insert(end, serverEditor().pmSchema.text(text));
+  ydoc.get(LIVE_FRAGMENT).applyDelta(docDiffToDelta(before, tr.doc) as never);
+}
+
+const texts = (ydoc: Y.Doc): string[] => {
+  const out: string[] = [];
+  docToPm(ydoc).descendants((n) => {
+    if (n.type.name === 'blockContainer') out.push(n.firstChild!.textContent);
+    return true;
+  });
+  return out;
+};
+
+beforeEach(() => {
+  hub.docs.clear();
+  hub.patches.length = 0;
+  hub.afterGet = null;
+});
+afterEach(() => {
+  delete process.env.LIVE_MAX_DOC_BYTES;
+});
+
+describe('live documents: agent edits, limits and sharing', () => {
+  it('an agent inserts a block while a human types in another block, and both survive', async () => {
+    const { id, ydoc } = await liveDoc([block('a', 'first'), block('b', 'second')]);
+    // The person types after the agent's call fetched the document and before its patch lands.
+    hub.afterGet = () => {
+      hub.afterGet = null;
+      humanTypes(ydoc, 'b', ' (typed by a person)');
+    };
+    const out = await editLive(id, owner, [{ op: 'add', at: 'a', position: 'after', blocks: ['Agent **paragraph**'] }]);
+    expect(out.ok).toBe(true);
+    expect(texts(ydoc)).toEqual(['first', 'Agent paragraph', 'second (typed by a person)']);
+    // The patch is attributed to the agent run, and the new text is searchable.
+    expect(hub.patches).toHaveLength(1);
+    expect(hub.patches[0]!.by).toEqual({
+      actorId: 'mock-user-1',
+      runId: expect.any(String),
+      via: { kind: 'oauth_grant', authId: ownerGrantId, label: 'Agent platform', agent: null },
+    });
+    const [indexed] = await db.select().from(documentSearchText).where(eq(documentSearchText.documentId, id));
+    expect(indexed!.body).toContain('Agent paragraph');
+  });
+
+  it('a document over the byte cap is refused with 429 and no PATCH', async () => {
+    const { id } = await liveDoc([block('a', 'x'.repeat(500))]);
+    process.env.LIVE_MAX_DOC_BYTES = '100';
+    const out = await editLive(id, owner, [{ op: 'delete', target: 'a' }]);
+    expect(out).toMatchObject({ ok: false, code: 'rate_limited' });
+    expect(hub.patches).toHaveLength(0);
+  });
+
+  it('sharing a live document stores an immutable version matching the live text at share time', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'primer-live-test-'));
+    const storage = new FilesystemStorage(root);
+    const app = createApp({ storage, notifier: new NoopNotifier() });
+    const { id, ydoc } = await liveDoc([block('a', 'Hello live world')]);
+    await db.insert(externalShares).values({ id: uuidv7(), documentId: id, shareToken: generateShareToken(), createdBy: 'mock-user-1' });
+    humanTypes(ydoc, 'a', ' and then some');
+
+    const res = await app.request(`/api/documents/${id}/external-share/freeze`, { method: 'POST', headers: CSRF_HEADERS });
+    expect(res.status).toBe(200);
+    const { versionId, versionNumber } = (await res.json()) as { versionId: string; versionNumber: number };
+    expect(versionNumber).toBe(1);
+
+    const stored = await app.request(`/api/versions/${versionId}/content`, { headers: CSRF_HEADERS });
+    const html = await stored.text();
+    expect(html).toContain('Hello live world and then some');
+    const [share] = await db.select().from(externalShares).where(eq(externalShares.documentId, id));
+    expect(share!.publishedVersionId).toBe(versionId);
+  });
+
+  it('primer_apply_ops takes an anchored add and an edge add through the MCP tool schema', async () => {
+    const app = createApp({
+      storage: new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-live-mcp-'))),
+      notifier: new NoopNotifier(),
+      userResolver: composeResolvers(makeOAuthBearerResolver()),
+      authBaseUrl: 'http://localhost:5173',
+    });
+    const token = await seedGrant('mock-user-1', 'test', ['read', 'write']);
+    const { id, ydoc } = await liveDoc([block('a', 'first')]);
+    const res = await app.request('/mcp', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'primer_apply_ops',
+          arguments: {
+            documentId: id,
+            ops: [
+              { op: 'add', at: 'a', position: 'after', blocks: ['second'] },
+              { op: 'add', position: 'end', blocks: ['last'] },
+            ],
+          },
+        },
+      }),
+    });
+    const body = await res.text();
+    expect(body).not.toContain('"isError":true');
+    expect(body).toContain('runId');
+    expect(texts(ydoc)).toEqual(['first', 'second', 'last']);
+  });
+
+  it('primer_apply_ops records the authorization and agent an edit came through', async () => {
+    const applyOps = (headers: Record<string, string>, documentId: string) =>
+      withCredentialApp(async (app) =>
+        app.request('/mcp', {
+          method: 'POST',
+          headers: { ...headers, accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'primer_apply_ops', arguments: { documentId, ops: [{ op: 'add', position: 'end', blocks: ['x'] }] } },
+          }),
+        }),
+      );
+
+    // Through an OAuth grant, naming the agent with the Primer-Agent header.
+    const { id: viaGrant } = await liveDoc([block('a', 'first')]);
+    const token = await seedGrant('mock-user-1', 'Agent platform', ['read', 'write']);
+    const res = await applyOps(bearer(token, { 'primer-agent': 'researcher; label="Researcher"' }), viaGrant);
+    expect(await res.text()).not.toContain('"isError":true');
+    const [grant] = (await db.execute(sql`SELECT id FROM oauth_consents WHERE label = 'Agent platform' ORDER BY created_at DESC LIMIT 1`)) as unknown as { id: string }[];
+    expect(hub.patches.at(-1)!.by).toMatchObject({
+      actorId: 'mock-user-1',
+      via: { kind: 'oauth_grant', authId: grant!.id, label: 'Agent platform', agent: { id: 'researcher', label: 'Researcher' } },
+    });
+
+    // Through a key: the facts only, with no verdict on what kind of actor it was.
+    const { id: viaKey } = await liveDoc([block('a', 'first')]);
+    const key = await seedKey('mock-user-1', 'My laptop', ['documents:read', 'documents:write']);
+    expect(await (await applyOps(bearer(key.token), viaKey)).text()).not.toContain('"isError":true');
+    expect(hub.patches.at(-1)!.by).toEqual({
+      actorId: 'mock-user-1',
+      runId: expect.any(String),
+      via: { kind: 'api_key', authId: key.id, label: 'My laptop', agent: null },
+    });
+  });
+});

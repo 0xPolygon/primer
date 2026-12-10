@@ -268,6 +268,7 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
         const title = String(args.title);
         const format = args.format as DocumentFormat;
         const description = typeof args.description === 'string' ? args.description : undefined;
+        const mode = args.mode === 'live' || args.mode === 'immutable' ? args.mode : undefined;
         const visibility = args.visibility;
         if (visibility !== undefined && visibility !== 'org' && visibility !== 'private') {
           return err('bad_request', '`visibility` must be "org" or "private".');
@@ -278,6 +279,7 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
           format,
           description,
           visibility,
+          mode,
         });
         return ok(result);
       } catch (e) {
@@ -411,9 +413,14 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
           resolvedVersionId = versionId;
         } else {
           const detail = await auth.client.getDocument(documentId!);
-          resolvedVersionId = detail.latestVersion.id;
+          // A live document's threads are on version 1 (its later versions are frozen exports).
+          const target =
+            detail.document.mode === 'live'
+              ? ((await auth.client.listVersions(documentId!)).versions.find((v) => v.versionNumber === 1) ?? detail.latestVersion)
+              : detail.latestVersion;
+          resolvedVersionId = target.id;
           docTitle = detail.document.title;
-          versionNumber = detail.latestVersion.versionNumber;
+          versionNumber = target.versionNumber;
         }
         const threads = await auth.client.getVersionThreads(resolvedVersionId);
         // `content[0].text` stays the Markdown summary it has always been;
@@ -616,6 +623,7 @@ const TOOL_CONFIGS: Record<string, ToolConfig> = {
       content: z.string().optional(),
       contentPath: z.string().optional(),
       format: z.enum(['html', 'markdown', 'text']),
+      mode: z.enum(['live', 'immutable']).optional().describe("'immutable' (default): only gains uploaded versions. 'live' (markdown only): edited in the browser by several people at once. Fixed at creation."),
       visibility: z.enum(['org', 'private']).optional(),
     },
   },
