@@ -280,12 +280,14 @@ export const oauthAccessTokens = pgTable(
     clientId: text('client_id').notNull().references(() => oauthClients.clientId, { onDelete: 'cascade' }),
     scopes: jsonb('scopes').$type<string[]>().notNull(),
     grantId: uuid('grant_id').references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    familyId: uuid('family_id'),                                           // the login (refresh family) it was issued to
     resourcePath: text('resource_path'),                                   // null = '/mcp'
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
     byTokenHash: uniqueIndex('oauth_access_tokens_hash_unique').on(t.tokenHash),
+    byFamily: index('oauth_access_tokens_family_idx').on(t.familyId),
     byExpiry: index('oauth_access_tokens_expires_at_idx').on(t.expiresAt),
   }),
 );

@@ -38,9 +38,23 @@ beforeEach(async () => {
 });
 
 describe('POST /oauth/revoke', () => {
-  it('revokes a refresh token family', async () => {
+  it('revokes a refresh token family and the access tokens issued to it', async () => {
     const { userId, clientId } = await seed();
     const familyId = uuidv7();
+    const otherFamily = uuidv7();
+    const loginAccess = generateAccessToken();
+    const otherAccess = generateAccessToken();
+    for (const [t, fam] of [[loginAccess, familyId], [otherAccess, otherFamily]] as const) {
+      await db.insert(oauthAccessTokens).values({
+        id: uuidv7(),
+        tokenHash: t.tokenHash,
+        userId,
+        clientId,
+        scopes: ['primer'],
+        familyId: fam,
+        expiresAt: new Date(Date.now() + 3600 * 1000),
+      });
+    }
     const first = generateRefreshToken();
     const second = generateRefreshToken();
     for (const t of [first, second]) {
@@ -64,7 +78,10 @@ describe('POST /oauth/revoke', () => {
     const rows = (await db.execute(sql`
       SELECT revoked_at FROM oauth_refresh_tokens WHERE family_id = ${familyId}
     `)) as unknown as { revoked_at: Date | null }[];
+    expect(rows).toHaveLength(2);
     expect(rows.every((r) => r.revoked_at !== null)).toBe(true);
+    const access = (await db.execute(sql`SELECT token_hash FROM oauth_access_tokens`)) as unknown as { token_hash: string }[];
+    expect(access.map((r) => r.token_hash)).toEqual([otherAccess.tokenHash]);
   });
 
   it('deletes an access token', async () => {
