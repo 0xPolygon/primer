@@ -2,7 +2,7 @@ import * as http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrimerApiError } from './client.ts';
-import { loadToken, refreshStoredToken, type TokenStoreEntry } from './tokenStore.ts';
+import { loadToken, refreshStoredToken, REFRESH_TIMEOUT_MS, type TokenStoreEntry } from './tokenStore.ts';
 
 /**
  * Sign-in for the stdio MCP server and the `primer-mcp login` CLI: OAuth
@@ -63,12 +63,18 @@ async function parseJsonBody(res: Response): Promise<unknown | null> {
   }
 }
 
-async function postForm(fetchImpl: typeof fetch, url: string, body: Record<string, string>): Promise<Response> {
+async function postForm(
+  fetchImpl: typeof fetch,
+  url: string,
+  body: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<Response> {
   try {
     return await fetchImpl(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(body).toString(),
+      signal,
     });
   } catch (err) {
     throw new PrimerApiError('network', err instanceof Error ? err.message : String(err));
@@ -253,11 +259,12 @@ async function refreshAccessToken(
   entry: TokenStoreEntry,
   fetchImpl: typeof fetch,
 ): Promise<Partial<TokenStoreEntry>> {
-  const res = await postForm(fetchImpl, `${baseUrl}/oauth/token`, {
-    grant_type: 'refresh_token',
-    refresh_token: entry.refreshToken ?? '',
-    client_id: entry.clientId ?? '',
-  });
+  const res = await postForm(
+    fetchImpl,
+    `${baseUrl}/oauth/token`,
+    { grant_type: 'refresh_token', refresh_token: entry.refreshToken ?? '', client_id: entry.clientId ?? '' },
+    AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+  );
   if (res.status === 400) {
     throw new PrimerApiError('not_authenticated', 'Session expired — run `primer_login` again.', 400);
   }

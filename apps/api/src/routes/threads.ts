@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
@@ -360,12 +360,9 @@ export function registerThreadRoutes(
     const commentId = uuidv7();
     const insertedAt = new Date();
 
-    await db.transaction(async (tx) => {
-      await tx.insert(threads).values({
-        id: threadId,
-        versionId,
-        anchor: payload.anchor!,
-      });
+    const anchor = payload.anchor!;
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx.insert(threads).values({ id: threadId, versionId, anchor });
       await tx.insert(comments).values({
         id: commentId,
         threadId,
@@ -373,6 +370,13 @@ export function registerThreadRoutes(
         body: bodyValidation.body,
         mentions: cleanedMentions,
         via: user.via,
+      });
+      const quote = anchor.type === 'text-range' ? anchor.selectorText : (anchor.innerText ?? null);
+      record({
+        documentId: ctx.docId,
+        versionId,
+        type: 'thread-created',
+        payload: { threadId, commentId, anchor: anchor.type, quote },
       });
     });
 
@@ -408,10 +412,14 @@ export function registerThreadRoutes(
     if (authz === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (authz === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    await db
-      .update(threads)
-      .set({ resolvedAt: new Date(), resolvedBy: user.id, resolvedVia: user.via })
-      .where(eq(threads.id, threadId));
+    await transactionWithRecord(user, async (tx, record) => {
+      const resolved = await tx
+        .update(threads)
+        .set({ resolvedAt: new Date(), resolvedBy: user.id, resolvedVia: user.via })
+        .where(and(eq(threads.id, threadId), isNull(threads.resolvedAt)))
+        .returning({ id: threads.id });
+      if (resolved.length > 0) record({ documentId: ctx.docId, type: 'thread-resolved', payload: { threadId } });
+    });
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);
@@ -432,11 +440,12 @@ export function registerThreadRoutes(
     if (authz === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
     await transactionWithRecord(user, async (tx, record) => {
-      await tx
+      const reopened = await tx
         .update(threads)
         .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
-        .where(eq(threads.id, threadId));
-      record({ documentId: ctx.docId, type: 'thread-reopened', payload: { threadId } });
+        .where(and(eq(threads.id, threadId), isNotNull(threads.resolvedAt)))
+        .returning({ id: threads.id });
+      if (reopened.length > 0) record({ documentId: ctx.docId, type: 'thread-reopened', payload: { threadId } });
     });
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
