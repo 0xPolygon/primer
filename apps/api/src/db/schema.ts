@@ -23,6 +23,9 @@ export const users = pgTable('users', {
   email: text('email').notNull(),
   displayName: text('display_name').notNull(),
   slackUserId: text('slack_user_id'),                                // nullable; populated in Phase 2
+  // Set when `provision` created the row: 'person' or 'service', the form it
+  // was named in. Provision accepts an existing id only when it made the row.
+  provisionedAs: text('provisioned_as'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

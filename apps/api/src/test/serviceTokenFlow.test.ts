@@ -13,8 +13,10 @@ import { apiTokens, comments, documents, users } from '../db/schema.ts';
 import { SERVICE_USER_ID } from '../auth/admin.ts';
 import { asUserJson } from './harness.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
-import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
 import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
+
+// A service token holds fewer than all the scopes.
+const SERVICE_SCOPES = ['read', 'write', 'share'];
 
 /**
  * End-to-end flow for the Claude service account: an admin mints a token,
@@ -111,7 +113,7 @@ async function mintServiceToken(app: ReturnType<typeof createApp>): Promise<Crea
   const res = await app.request('/api/service-tokens', {
     method: 'POST',
     headers: asUserJson(ADMIN_ID),
-    body: JSON.stringify({ name: 'e2e-flow', scopes: API_TOKEN_SCOPES }),
+    body: JSON.stringify({ name: 'e2e-flow', scopes: SERVICE_SCOPES }),
   });
   expect(res.status).toBe(201);
   return (await res.json()) as CreateTokenResponse;

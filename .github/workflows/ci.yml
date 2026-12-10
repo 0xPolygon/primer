@@ -80,6 +80,50 @@ jobs:
       - name: Test
         run: pnpm test
 
+  image:
+    name: provision in the release image
+    runs-on: ubuntu-latest
+    # GitHub-hosted runners have Docker. The test builds apps/api/Dockerfile and
+    # runs `provision` in it against a throwaway Postgres, so it runs only when
+    # something that goes into the image changed.
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Changed paths
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # An unknown base (a new branch) fails the diff and runs the test.
+          if git diff --quiet "$BASE" HEAD -- apps/api packages pnpm-lock.yaml .nvmrc .github/workflows/ci.yml; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install pnpm
+        if: steps.changes.outputs.run == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.changes.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Image test
+        if: steps.changes.outputs.run == 'true'
+        run: pnpm --filter @primer/api test:image
+
   audit:
     name: pnpm audit (non-blocking)
     runs-on: ubuntu-latest

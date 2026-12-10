@@ -35,16 +35,16 @@ Each command prints one line of JSON and exits non-zero with `{"error":"…"}` o
 
 - **Person principal.** `issuer` must equal `OKTA_ISSUER`, and the principal id is `subject`, the id `/auth/callback` signs the person in as.
 - **Service principal.** `{ "service": "<id>", "email": …, "name": … }`. The id is used as given.
-- **Existing principals.** A principal is created if it does not exist. If the id already exists, the spec must carry the same email and name, and the call fails otherwise: `provision` never overwrites an email or a name, and refuses a spec that names someone else's id.
-- **Key.** The caller mints the secret (`primer_pat_…`) and sends only its sha256 and the first 8 characters of its random part (`prefix`), so the secret never reaches Primer. The key is matched by hash: a matching key gets its label, scopes and expiry set to the spec, and a revoked key makes the call fail. `scopes` is a list of bundles (`read`, `write`, `share`, `share_external`, `delete`) or `"full"` (all of them). A service principal cannot hold all of them: list fewer. `expiresAt` is an ISO time, or absent for no expiry.
+- **Existing principals.** A principal is created if it does not exist, and the row records that `provision` created it and in which form (person or service). `provision` names only principals it created: a repeat must use the same form, email and name, and fails otherwise (it never overwrites an email or a name). Any other existing id is refused, even when the email and name match: a person who has signed in, a principal from before `provision`, or the seeded `service-claude` account.
+- **Key.** The caller mints the secret (`primer_pat_…`) and sends only its sha256 and the first 8 characters of its random part (`prefix`), so the secret never reaches Primer. The key is matched by hash: a matching key gets its label, scopes and expiry set to the spec, and a revoked key makes the call fail. `scopes` is a list of bundles (`read`, `write`, `share`, `share_external`, `delete`) or `"full"` (all of them). A service principal cannot hold all of them, however they are named: list fewer. `expiresAt` is an ISO time, or absent for no expiry.
 
 ## Bundled install
 
-The bundle provisions its own principal and key at start-up with `ensure`, using the id its identity provider emits as `sub`, and a `read write share` key. Provisioning is safe to repeat, so run it on every start. It must run against the same image version as the server, so the entry point and the schema agree.
+The bundle provisions its own principal and key at start-up with `ensure`, using the id its identity provider emits as `sub`, and a `read write share` key. Provisioning is safe to repeat, so run it on every start. An install upgraded from before `provision` already has its principal and key: `ensure` refuses that principal, because `provision` did not create it. Such an install keeps its existing key and does not run `ensure`. It must run against the same image version as the server, so the entry point and the schema agree.
 
 **Upgrade gate.** Upgrade the bundled install only when both hold:
 
-1. its identity provider emits the existing principal ids as `sub`, so nobody gets a second account;
+1. its identity provider emits the existing principal ids as `sub`, so nobody gets a second account (the existing principal signs in as itself and keeps what it owns);
 2. its subscriber reads `via` on events and comments (it still works without, but attribution is lost).
 
 Old keys keep working across the upgrade with the scopes they had.

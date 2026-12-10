@@ -13,8 +13,11 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { SERVICE_USER_ID, parseAdminEmails } from '../auth/admin.ts';
 import { asUserJson } from '../test/harness.ts';
-import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
+import { FULL_ACCESS } from '@polygonlabs/primer-api-types';
 import type { ApiTokensListResponse, CreateTokenResponse } from '@polygonlabs/primer-api-types';
+
+// A service token holds fewer than all the scopes.
+const SERVICE_SCOPES = ['read', 'write', 'share'];
 
 // mockMultiResolver synthesizes emails as `${id}@polygon.technology`.
 const ADMIN_ID = 'admin-user';
@@ -129,7 +132,7 @@ describe('POST /api/service-tokens', () => {
       const res = await app.request('/api/service-tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'claude-slack', scopes: API_TOKEN_SCOPES }),
+        body: JSON.stringify({ name: 'claude-slack', scopes: SERVICE_SCOPES }),
       });
       expect(res.status).toBe(201);
       const body = (await res.json()) as CreateTokenResponse;
@@ -160,6 +163,21 @@ describe('POST /api/service-tokens', () => {
     });
   });
 
+  it('refuses full access in every form', async () => {
+    await withApp(async (app) => {
+      for (const scopes of ['full', ['read', 'write', 'share', 'share_external', 'delete'], [...FULL_ACCESS]]) {
+        const res = await app.request('/api/service-tokens', {
+          method: 'POST',
+          headers: asUserJson(ADMIN_ID),
+          body: JSON.stringify({ name: 'too-much', scopes }),
+        });
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as { error: string }).error).toBe('invalid_scopes');
+      }
+      expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, SERVICE_USER_ID))).toEqual([]);
+    });
+  });
+
   it('rejects invalid names with 400', async () => {
     await withApp(async (app) => {
       const res = await app.request('/api/service-tokens', {
@@ -187,7 +205,7 @@ describe('GET /api/service-tokens', () => {
       await app.request('/api/service-tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'service', scopes: API_TOKEN_SCOPES }),
+        body: JSON.stringify({ name: 'service', scopes: SERVICE_SCOPES }),
       });
 
       const res = await app.request('/api/service-tokens', {
@@ -210,7 +228,7 @@ describe('DELETE /api/service-tokens/:id', () => {
       const created = await app.request('/api/service-tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'short-lived', scopes: API_TOKEN_SCOPES }),
+        body: JSON.stringify({ name: 'short-lived', scopes: SERVICE_SCOPES }),
       });
       const body = (await created.json()) as CreateTokenResponse;
       plaintext = body.token;

@@ -81,18 +81,29 @@ short message. It never echoes the bare token.
 keyed by normalized `PRIMER_API_URL`, so one store can hold tokens for
 local-dev, staging, and prod simultaneously without collision.
 
-Each entry holds `{ tokenId, token, prefix, savedAt }`. Writes are
+A sign-in entry holds the access token, its refresh token, the access
+token's expiry and the client id (`kind: "oauth"`); an entry written
+before the browser sign-in holds a key (`tokenId`, `token`). Writes are
 **atomic** — temp file with mode `0600`, `fsync`, rename — so an
 in-agent `primer_login_status` and a `primer-mcp login` running side by
 side can't tear a write.
+
+An access token with under a minute left is refreshed before the call.
+The refresh holds `<store>.lock` from start to finish (it gives up after
+30 s), and whoever takes the lock next re-reads the store first: servers
+sharing one store refresh once and use the result, never replaying a
+refresh token, which would end the grant.
 
 Token lookup precedence on every tool call:
 1. `PRIMER_API_TOKEN` env var
 2. Store entry for the current `PRIMER_API_URL`
 3. No token → tools return `code: 'not_authenticated'`.
 
-`primer_logout` revokes the server-side token (`DELETE /api/tokens/:id`)
-and removes the local entry. Idempotent.
+`primer_logout` revokes this sign-in on the server (`/oauth/revoke`,
+which ends its refresh token and its access tokens; for an older key
+entry, `DELETE /api/tokens/:id`) and removes the local entry. Other
+sign-ins under the same grant keep working; revoke the whole grant in
+Settings. Idempotent.
 
 ## Tools
 

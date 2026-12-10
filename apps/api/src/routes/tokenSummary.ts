@@ -8,6 +8,7 @@ import {
   canonicalScopes,
   expandBundles,
   FULL_ACCESS,
+  isFullAccess,
   isApiTokenScope,
   isConsentScope,
 } from '@polygonlabs/primer-api-types';
@@ -104,7 +105,6 @@ export function parseCreateTokenBody(
   if (rawScopes === undefined) {
     return { ok: false, error: 'scopes_required' };
   } else if (rawScopes === 'full') {
-    if (!opts.allowFull) return { ok: false, error: 'invalid_scopes' };
     scopes = [...FULL_ACCESS];
   } else if (Array.isArray(rawScopes) && rawScopes.length > 0) {
     if (!rawScopes.every((s) => isApiTokenScope(s) || isConsentScope(s))) {
@@ -117,6 +117,8 @@ export function parseCreateTokenBody(
   } else {
     return { ok: false, error: 'invalid_scopes' };
   }
+  // Refused in every form: 'full', all five bundles, or fine scopes adding up to it.
+  if (!opts.allowFull && isFullAccess(scopes)) return { ok: false, error: 'invalid_scopes' };
 
   let expiresAt: Date | null;
   const rawExpiry = body?.expiresAt;
