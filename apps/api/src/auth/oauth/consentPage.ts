@@ -84,6 +84,7 @@ export interface ConsentRequestRow {
   state: string | null;
   requested: string[];
   resourcePath: string;
+  confirmedAt: Date | string | null;
 }
 
 /** Stores a pending consent bound to this session, offering every bundle;
@@ -122,8 +123,25 @@ export async function consumeConsentRequest(csrf: string, sid: string): Promise<
     WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}
       AND consumed_at IS NULL AND expires_at > now()
     RETURNING id, user_id AS "userId", client_id AS "clientId", redirect_uri AS "redirectUri",
-              code_challenge AS "codeChallenge", state, requested, resource_path AS "resourcePath"
+              code_challenge AS "codeChallenge", state, requested, resource_path AS "resourcePath",
+              confirmed_at AS "confirmedAt"
   `)) as unknown as ConsentRequestRow[];
+  return rows[0] ?? null;
+}
+
+/**
+ * Step 1 for an unverified client: marks the pending consent as confirmed by
+ * the person (they started this sign-in), once, same session, unexpired and
+ * not yet used. Step 2 is accepted only for a confirmed request.
+ */
+export async function confirmConsentRequest(csrf: string, sid: string): Promise<{ clientId: string; redirectUri: string } | null> {
+  if (!csrf) return null;
+  const rows = (await db.execute(sql`
+    UPDATE oauth_consent_requests SET confirmed_at = now()
+    WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}
+      AND confirmed_at IS NULL AND consumed_at IS NULL AND expires_at > now()
+    RETURNING client_id AS "clientId", redirect_uri AS "redirectUri"
+  `)) as unknown as { clientId: string; redirectUri: string }[];
   return rows[0] ?? null;
 }
 
@@ -148,25 +166,62 @@ export function approvedLabel(form: URLSearchParams, clientName: string): string
 
 const TICKED_BY_DEFAULT: readonly ConsentScope[] = DEFAULT_CONSENT;
 
-/** The consent page. It offers every bundle, whatever the client asked
- *  for: read, write and share ticked, share_external and delete not, plus a
- *  Full access switch. Anyone can register a client under any name, so the
- *  name is marked unverified unless it is a known client, and the callback
- *  host, where the access goes, is shown first, with a warning when it is
- *  this computer. */
-export function renderConsent(
-  c: Context,
-  opts: {
-    clientName: string;
-    verified: boolean;
-    redirectUri: string;
-    account: { email: string; displayName: string };
-    csrf: string;
-  },
-) {
+interface ConsentView {
+  clientName: string;
+  verified: boolean;
+  redirectUri: string;
+  account: { email: string; displayName: string };
+  csrf: string;
+}
+
+/** Who asks, where approving sends the access, and who is signed in. */
+function consentHeader(opts: ConsentView): string {
   const name = sanitizeLabel(opts.clientName);
   const host = new URL(opts.redirectUri).host;
   const loopback = isLoopback(opts.redirectUri);
+  const who = opts.verified
+    ? `<strong>${esc(name)}</strong>`
+    : `An app calling itself &ldquo;${esc(name)}&rdquo; <span class="warn">unverified</span>`;
+  const where = loopback
+    ? `an app on this computer (<code>${esc(host)}</code>)`
+    : `<code>${esc(host)}</code>`;
+  return `<h1>${who} wants access to your Primer documents.</h1>
+<p class="warn">Approving sends this access to <strong>${where}</strong>.${opts.verified ? '' : ' Primer has not checked who runs it.'}</p>
+${loopback ? '<p class="warn">This app returns to a program on your own computer (localhost). Only approve if you started this sign-in from an app on this computer.</p>\n' : ''}<p>Signed in as <strong>${esc(opts.account.displayName)}</strong> (${esc(opts.account.email)}).</p>
+<p class="note">If you weren&rsquo;t expecting this prompt, or don&rsquo;t recognise that address, click <strong>Deny</strong>.</p>`;
+}
+
+/** Step 1 for an unverified client: the person confirms they started this
+ *  sign-in before any permission is offered. Continue stays disabled until
+ *  the box is ticked; the server refuses it unticked too. */
+export function renderClientStep(c: Context, opts: ConsentView) {
+  return htmlPage(
+    c,
+    'Authorize access to Primer',
+    `${consentHeader(opts)}
+<form method="POST" action="/oauth/consent/confirm">
+<input type="hidden" name="csrf" value="${esc(opts.csrf)}">
+<label><input type="checkbox" name="started_here" value="on" id="started_here"> I started this sign-in myself</label>
+<button class="primary" type="submit" id="continue" disabled>Continue</button>
+<button type="submit" name="decision" value="deny" formaction="/oauth/consent">Deny</button>
+</form>
+<script>
+document.getElementById('started_here').addEventListener('change', function (e) {
+  document.getElementById('continue').disabled = !e.target.checked;
+});
+</script>`,
+  );
+}
+
+/** The permissions page (step 2 for an unverified client, the only page for
+ *  a verified one). It offers every bundle, whatever the client asked
+ *  for: read, write and share ticked, share_external and delete not, plus a
+ *  Full access switch. Anyone can register a loopback client under any name,
+ *  so the name is marked unverified unless it is a known client, and the
+ *  callback host, where the access goes, is shown first, with a warning when
+ *  it is this computer. */
+export function renderConsent(c: Context, opts: ConsentView) {
+  const name = sanitizeLabel(opts.clientName);
   const boxes = CONSENT_SCOPES
     .map(
       (b) =>
@@ -174,19 +229,10 @@ export function renderConsent(
     )
     .join('\n');
   const full = `<label><input type="checkbox" name="full_access" value="on"> <strong>Full access</strong>: everything above</label>`;
-  const who = opts.verified
-    ? `<strong>${esc(name)}</strong>`
-    : `An app calling itself &ldquo;${esc(name)}&rdquo; <span class="warn">unverified</span>`;
-  const where = loopback
-    ? `an app on this computer (<code>${esc(host)}</code>)`
-    : `<code>${esc(host)}</code>`;
   return htmlPage(
     c,
     'Authorize access to Primer',
-    `<h1>${who} wants access to your Primer documents.</h1>
-<p class="warn">Approving sends this access to <strong>${where}</strong>.${opts.verified ? '' : ' Primer has not checked who runs it.'}</p>
-${loopback ? '<p class="warn">This app returns to a program on your own computer (localhost). Only approve if you started this sign-in from an app on this computer.</p>\n' : ''}<p>Signed in as <strong>${esc(opts.account.displayName)}</strong> (${esc(opts.account.email)}).</p>
-<p class="note">If you weren&rsquo;t expecting this prompt, or don&rsquo;t recognise that address, click <strong>Deny</strong>.</p>
+    `${consentHeader(opts)}
 <form method="POST" action="/oauth/consent">
 <input type="hidden" name="csrf" value="${esc(opts.csrf)}">
 <fieldset><legend>Allow it to</legend>

@@ -340,3 +340,99 @@ describe('POST /oauth/consent', () => {
     expect(code.scopes).toContain('documents:delete');
   });
 });
+
+describe('two approvals for an unverified client', () => {
+  const LOOPBACK = 'http://127.0.0.1:51234/callback';
+  const loopbackClient = () =>
+    createClient({ clientName: 'Agent', redirectUris: ['http://127.0.0.1/callback'], grantTypes: ['authorization_code', 'refresh_token'] });
+
+  async function stepOne(clientId: string, sid: string): Promise<{ html: string; csrf: string }> {
+    const res = await makeApp().request(authorizeUrl(clientId, { redirect_uri: LOOPBACK }), { headers: { cookie: `primer_sid=${sid}` } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    return { html, csrf: /name="csrf" value="([^"]+)"/.exec(html)![1] };
+  }
+
+  function confirm(sid: string, fields: [string, string][]) {
+    return makeApp().request('/oauth/consent/confirm', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `primer_sid=${sid}` },
+      body: new URLSearchParams(fields).toString(),
+    });
+  }
+
+  const grantCount = async () =>
+    ((await db.execute(sql`SELECT COUNT(*)::int AS n FROM oauth_consents`)) as unknown as { n: number }[])[0].n;
+
+  it('step 1 shows the client, its host, the warning and the account, with an unticked box and no permissions', async () => {
+    const { userId, sid } = await seedUserAndSession();
+    const client = await loopbackClient();
+    const { html } = await stepOne(client.clientId, sid);
+    expect(html).toContain('unverified');
+    expect(html).toContain('127.0.0.1:51234');
+    expect(html).toContain('returns to a program on your own computer (localhost)');
+    expect(html).toContain(userId);
+    expect(html).toMatch(/<input type="checkbox" name="started_here" value="on" id="started_here">/);
+    expect(html).toMatch(/id="continue" disabled/);
+    expect(html).not.toContain('name="scope"');
+  });
+
+  it('step 2 is refused without step 1', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await loopbackClient();
+    const { csrf } = await stepOne(client.clientId, sid);
+    const res = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read']]);
+    expect(res.status).toBe(400);
+    expect(res.headers.get('location')).toBeNull();
+    expect(await grantCount()).toBe(0);
+  });
+
+  it('step 1 is refused without the checkbox, and step 2 stays closed', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await loopbackClient();
+    const { csrf } = await stepOne(client.clientId, sid);
+    const res = await confirm(sid, [['csrf', csrf]]);
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain('name="scope"');
+    const after = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read']]);
+    expect(after.status).toBe(400);
+    expect(await grantCount()).toBe(0);
+  });
+
+  it('both steps in order issue a code; the confirmation is single-use', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await loopbackClient();
+    const { csrf } = await stepOne(client.clientId, sid);
+    const page = await confirm(sid, [['csrf', csrf], ['started_here', 'on']]);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('name="scope"');
+    expect(html).toContain('127.0.0.1:51234');
+    expect((await confirm(sid, [['csrf', csrf], ['started_here', 'on']])).status).toBe(400);
+    const res = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read']]);
+    expect(res.status).toBe(302);
+    const loc = new URL(res.headers.get('location')!);
+    expect(loc.origin + loc.pathname).toBe(LOOPBACK);
+    expect(loc.searchParams.get('code')).toBeTruthy();
+  });
+
+  it('step 1 is bound to the session that opened it', async () => {
+    const { sid } = await seedUserAndSession();
+    const other = await seedUserAndSession();
+    const client = await loopbackClient();
+    const { csrf } = await stepOne(client.clientId, sid);
+    expect((await confirm(other.sid, [['csrf', csrf], ['started_here', 'on']])).status).toBe(400);
+  });
+
+  it('the verified claude.ai client keeps a single page', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await claudeClient();
+    const res = await makeApp().request(authorizeUrl(client.clientId), { headers: { cookie: `primer_sid=${sid}` } });
+    const html = await res.text();
+    expect(html).toContain('name="scope"');
+    expect(html).not.toContain('started_here');
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
+    const done = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read']]);
+    expect(done.status).toBe(302);
+  });
+});
