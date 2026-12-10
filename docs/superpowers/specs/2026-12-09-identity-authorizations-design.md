@@ -183,26 +183,40 @@ A session edits and deletes its principal's comments. An authorization edits and
 - Every client signs in with the OAuth authorization code flow and PKCE (S256): the claude.ai connector, other MCP
   clients, self-hosted agent platforms and the stdio MCP server. There is no device grant and no other sign-in flow.
 - Callbacks are limited to the existing allow-list: the claude.ai connector's callback
-  (`https://claude.ai/api/mcp/auth_callback`), plus a loopback `http` callback (`127.0.0.1` or `localhost`) on any port
-  (RFC 8252), with no fragment and no userinfo. The registration endpoint (RFC 7591) accepts only these, and is
-  rate-limited. `/authorize` matches the callback exactly, a loopback one on any port. Clients are public and PKCE is
-  required.
+  (`https://claude.ai/api/mcp/auth_callback`), a loopback `http` callback (`127.0.0.1` or `localhost`) on any port
+  (RFC 8252), and a hosted agent platform's instance callbacks (below), with no fragment and no userinfo. The
+  registration endpoint (RFC 7591) accepts only these, and is rate-limited. `/authorize` matches the callback exactly,
+  a loopback one on any port. Clients are public and PKCE is required.
+- A reserved domain, set in config. A deployment may name one hosted agent platform: its domain (for example
+  `agents.example.com`), its display name and its one callback path (`OAUTH_PLATFORM_DOMAIN`, `OAUTH_PLATFORM_NAME`,
+  `OAUTH_PLATFORM_CALLBACK_PATH`). They are deployment config, not code; all unset turns this off, and setting only
+  some refuses to start. A callback is accepted when it is `https`, its path is exactly the callback path, and its host
+  is exactly one DNS label under that domain (`<label>.agents.example.com`, compared without case): not the bare
+  domain, not two labels deep, and with no port, query, fragment or userinfo.
+- A matching client is a known client. A client whose only registered callback is such an instance callback is shown
+  under the configured name, never the name it registered, with the instance's host and the single scopes page, like
+  the claude.ai connector. A client that also registered any other callback is unverified (D3).
+- Instance hosts only. The reserved domain holds the platform's instances and nothing else: anything one label under it
+  is trusted under the platform's name. Anything else, such as apps an agent builds, lives outside that domain.
+- Nothing else changes. The entries in code (the claude.ai connector) stay, and loopback stays for programs on the
+  person's own machine.
 - Dynamic client registration is deprecated in the MCP authorization specification as of 2026-07-28. Primer keeps it
   only in this allow-listed form. Client ID metadata documents (CIMD) are the planned path: claude.ai prefers them, and
   they let Primer retire registration before the specification removes it (no earlier than 2027-07-28).
 - Why: it is the flow the MCP authorization specification describes. One flow means one consent page, one set of
   safeguards and one code path; a fixed allow-list keeps every callback either a known client or the person's own
-  computer.
-- Self-hosted agent platforms sign in through a loopback callback, like any native app; no instance registers its own
-  callback.
+  computer. Loopback does not work for an agent platform running on a server: the redirect lands on the person's own
+  machine and the only way through is to paste the URL back. A hosted platform instead registers its own `https`
+  callback under the reserved domain and signs in with two clicks, nothing pasted.
+- Self-hosted agent platforms outside the reserved domain sign in through a loopback callback, like any native app.
 - The stdio MCP server is a fixed public client (`primer-mcp`, registered with a loopback callback). It listens on
   `127.0.0.1` on a free port, opens the browser, and receives the code there.
 - A client with no browser at hand (a CLI on a remote machine or in an SSH session) uses a scoped key from settings
   (D5).
 - Risks and safeguards:
   - Loopback impersonation: anyone can register a loopback client under any name. The consent page marks every client
-    unverified, except the claude.ai connector (its known callback, registered alone), which is shown under its known
-    name. It shows first and prominently where approving sends the access (the callback host), and for a loopback
+    unverified, except a known client (the claude.ai connector, or a hosted platform instance, on its known callback
+    registered alone), which is shown under its known name. It shows first and prominently where approving sends the access (the callback host), and for a loopback
     callback warns that the access returns to a program on this computer, to approve only if the person started the
     sign-in there. Before any permission is offered, the person must confirm they started the sign-in themselves (D3).
     A malformed request shows an error on Primer rather than redirecting to the callback. The page cannot be framed.
@@ -288,8 +302,11 @@ D1 to D13, D15 and D16, including the stdio MCP server's sign-in.
   `?namespace=primer`. A read that names no namespace returns no `primer` rows.
 - Each record event is readable from the event alone, and a commenter cannot read the collaborator list or external
   recipients from the events API.
-- Registration accepts an `https` or loopback callback and refuses any other. The consent page marks an unverified
-  client and shows its callback host, and an unverified client never skips it.
+- Registration accepts the claude.ai connector's callback, a loopback callback, and, when a hosted platform is
+  configured, an `https` callback on its callback path one label under its domain; it refuses any other. A client
+  whose only callback is such an instance callback gets the single scopes page under the configured name and the
+  instance's host. The consent page marks an unverified client and shows its callback host, and an unverified client
+  never skips it.
 - The stdio MCP server signs in over a loopback redirect.
 - A session extended by use gets its cookie again with a fresh `Max-Age`.
 - With a 64-character agent label, the principal's name is fully visible, and `authorDisplayName` matches today.
