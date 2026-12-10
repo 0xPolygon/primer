@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS "oauth_consent_requests" (
 	"requested" text[] NOT NULL,
 	"resource_path" text DEFAULT '/mcp' NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
+	"confirmed_at" timestamp with time zone,
 	"consumed_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "oauth_consent_requests_csrf_hash_unique" UNIQUE("csrf_hash")
