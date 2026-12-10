@@ -371,7 +371,8 @@ export function registerThreadRoutes(
         mentions: cleanedMentions,
         via: user.via,
       });
-      const quote = anchor.type === 'text-range' ? anchor.selectorText : (anchor.innerText ?? null);
+      const text = anchor.type === 'text-range' ? anchor.selectorText : anchor.innerText;
+      const quote = typeof text === 'string' ? text : null;
       record({
         documentId: ctx.docId,
         versionId,
