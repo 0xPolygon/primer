@@ -1,5 +1,5 @@
 {
-  "id": "2a1bf538-2a56-4038-a939-54e6c109b820",
+  "id": "18807215-0c2d-47bf-a4ba-e732e3e7997e",
   "prevId": "c49f9d03-5324-466e-b3ee-73c149f15e37",
   "version": "7",
   "dialect": "postgresql",
@@ -2373,6 +2373,12 @@
         },
         "slack_user_id": {
           "name": "slack_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provisioned_as": {
+          "name": "provisioned_as",
           "type": "text",
           "primaryKey": false,
           "notNull": false

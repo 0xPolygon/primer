@@ -1,10 +1,14 @@
 # Identity as authorizations: design
 
-Status: rev 5. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+Status: rev 6. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+
+Rev 6: creating a thread, replying and resolving are record events, and a write that changes nothing records nothing
+(D7); `/oauth/revoke` ends a login's access tokens with it (D4); `provision` names only principals it created (D12);
+statements that contradicted each other are reconciled.
 
 Rev 5: callbacks stay on the existing allow-list (the claude.ai connector, plus loopback); client registration is kept
-only in that form, and client ID metadata documents are the planned path (D13); an unverified client's consent takes
-two approvals (D3).
+only in that form, and client ID metadata documents are the planned path (D13); an unverified client (every client
+except a known one: the claude.ai connector, or a hosted platform instance per D13) takes two approvals (D3).
 
 Rev 4: one way in: every client signs in with the authorization code flow and PKCE, clients register themselves, and
 the device grant and the old device login are removed (D13).
@@ -25,7 +29,8 @@ records which authorization made it.
 ## Principles
 
 1. Principals are people and service accounts, and every principal can sign in through the deployment's identity
-   provider. No principal exists that cannot sign in.
+   provider. The one exception is the seeded `service-claude` row, until D11's migration removes it; after that no
+   principal exists that cannot sign in.
 2. Each deployment trusts one OIDC issuer. There is no proxy sign-in.
 3. Delegation is an authorization, not an identity. Every new authorization's scopes were chosen by a person in a
    session.
@@ -61,21 +66,21 @@ A stored scope list that is empty or contains nothing recognised is refused, nev
 - The person names the grant; the field is pre-filled from the client name.
 - The consent transaction is single-use, bound to the session, and fixes the client, redirect URI, PKCE challenge,
   resource and the scopes offered.
-- An unverified client (every client except the claude.ai connector on its own callback, so every loopback client and
-  the stdio MCP server) takes two separate approvals. Step 1 shows the client name marked unverified, the callback
+- An unverified client (every client except a known one: the claude.ai connector on its own callback, or a hosted
+  platform instance per D13; so every loopback client and the stdio MCP server) takes two separate approvals. Step 1 shows the client name marked unverified, the callback
   host, the loopback warning and the signed-in account, with an unticked "I started this sign-in myself" box; Continue
   stays disabled until it is ticked, and the server refuses a continue without it. Step 2 is the scopes page with
   Allow. The step-1 confirmation is recorded on the consent transaction, and step 2 is refused for a transaction
-  without it. The verified claude.ai connector keeps the single scopes page.
-- A grant's scopes never change in place: approving a different set replaces the grant. Settings can narrow a grant or
-  revoke it; widening goes through consent again.
+  without it. A known client keeps the single scopes page.
+- Consent never changes a grant in place: approving a different set replaces the grant. The one change in place is
+  narrowing in Settings; nothing widens a grant except consent. Settings can also revoke it.
 - A refresh never widens a grant.
 
 ### D4. Authorizations are records
 - Keys and grants are listed together in settings with their label, scopes, key prefix, created, last used and expiry.
   Each can be renamed or revoked.
 - Revoking a grant revokes all of its tokens and closes its streams.
-- `/oauth/revoke` revokes the one login (its refresh family), not the whole grant. Revoking a whole grant is a settings
+- `/oauth/revoke` revokes the one login (its refresh family and the access tokens issued to it), not the whole grant. Revoking a whole grant is a settings
   action. Replaying a rotated refresh token revokes the whole grant.
 
 ### D5. Every new credential is chosen
@@ -100,8 +105,11 @@ provider (SCIM), not by expiring every grant.
 Access ends on revoke, on the inactivity limits above, or when the principal leaves the identity provider (D14).
 
 ### D7. The write record lives in events
-- Every change to who can see or do something emits an event carrying the record. Other writes whose record no returned
-  column carries emit one too. Each is written in the same transaction as the change.
+- Every change to who can see or do something emits an event carrying the record, and so does every other write to a
+  document, its versions, threads or comments. A client's own events need none: their rows carry `via` themselves.
+  Each record is written in the same transaction as the change.
+- A record is written only when the change happened: reopening an open thread, resolving a resolved one, setting the
+  note a version already has, or a second concurrent delete of the same thing records nothing.
 - The record is `via`: `{ kind: 'session' | 'api_key' | 'oauth_grant' | 'system', authId, label, agent }`. `label` is
   the authorization's label copied at write time, so history reads correctly after a rename or revoke.
 - The events API returns `via`. Comments and threads also return `via` (author, resolver), because readers use it.
@@ -129,15 +137,19 @@ Access ends on revoke, on the inactivity limits above, or when the principal lea
 | `external-share-revoked` | an external share is revoked | `shareId` |
 | `external-recipient-added` | a recipient is added | `shareId`, `recipientId`, `email` |
 | `external-recipient-removed` | a recipient is removed | `shareId`, `recipientId`, `email` |
-| `thread-reopened` | a resolved thread is reopened | `threadId` |
+| `thread-created` | a thread is opened | `threadId`, `commentId` (its first comment), `anchor` (the anchor type), `quote` (the anchored text, or null) |
+| `comment-created` | a reply is added | `threadId`, `commentId` |
+| `thread-resolved` | an open thread is resolved | `threadId` |
+| `thread-reopened` | a resolved thread is reopened (or a reply reopens it) | `threadId` |
 | `comment-edited` | a comment is edited | `threadId`, `commentId` |
 | `comment-deleted` | a comment is deleted | `threadId`, `commentId` |
 | `comment-restored` | a deleted comment is restored | `threadId`, `commentId` |
 
-- A coverage test enumerates every non-GET route and every MCP write tool, and exempts nothing a token can call. Writes
-  that are personal to the caller have no document record, and are listed by name with that reason: a bearer revoking
-  itself, and the caller's own folders (create, rename, delete, and filing a document in one or taking it out).
-  Folders are personal: no one else sees them, and filing never changes who can see or do anything with the document.
+- A coverage test enumerates every non-GET route and every MCP tool, and reads each write back from the events API
+  (`?namespace=primer`), never from the row. It exempts MCP tools that only read by name, and nothing else a token can
+  call. Writes that are personal to the caller have no document record, and are listed by name with that reason: a
+  bearer revoking itself, and the caller's own folders (create, rename, delete, and filing a document in one or taking
+  it out). Folders are personal: no one else sees them, and filing never changes who can see or do anything with the document.
 
 ### D8. Comment editing
 A session edits and deletes its principal's comments. An authorization edits and deletes only the comments it wrote.
@@ -167,14 +179,18 @@ A session edits and deletes its principal's comments. An authorization edits and
   4. The assistant switches to the new key.
   5. `service-claude`'s tokens retire and the row is removed.
 - The existing service tokens keep working until step 4, so the assistant never stops working. The admin service-token
-  routes stay until step 5.
+  routes stay until step 5. Like `provision`, they refuse full access in every form (`full`, all five bundles, or fine
+  scopes adding up to it).
 
 ### D12. `provision`
 - `provision` is for installs that start with nobody at a browser. It is built into the released image as an entry
   point, like the purge job, so the same command runs in the image, in a bundled install and locally.
 - It ensures that a principal (identity-provider issuer and subject) and a scoped key (given its hash, label, scopes
   and expiry) exist. It is safe to repeat.
-- It refuses to name an existing person's id, and refuses full access for a service principal.
+- It names only principals it created itself: the row records the form (person or service) it was created in, and a
+  repeat must name it in that form with the same email and name. Any other existing id is refused, even when the email
+  and name match: a person who signed in, a principal from before `provision`, the seeded service account.
+- It refuses full access for a service principal in every form (`full`, or all five bundles).
 - It has `list` and `revoke`.
 - The runbook says who runs it and with what access.
 - A container test runs it inside the built image.
@@ -236,10 +252,11 @@ leaves these rows out, so a client that read events before this change sees the 
 `primer` itself before the namespace was reserved, still readable by name); a reader asks for them by name
 (`?namespace=primer` or `primer/*`).
 
-## Cutover: existing credentials keep what they had
+## Cutover: existing credentials keep working
 
-Existing credentials keep working, with exactly the access they had before. The migration writes each one's scopes
-explicitly, so nothing is left unscoped afterwards.
+Existing credentials keep working. Keys people created keep exactly the access they had; connectors and old
+device-login keys get the default bundle, which leaves out `delete` and `share_external` (declared difference 4). The
+migration writes each one's scopes explicitly, so nothing is left unscoped afterwards.
 
 | Existing credential | Before | After |
 |---|---|---|
@@ -253,8 +270,10 @@ Connectors and old device-login keys get the bundle a person approving today get
 the same access whenever it connected. Keys people created keep exactly what they had. The mapping has no end date:
 each credential lives by D6.
 
-`documents:create_org` (in `share`) lets a key create org-visible documents, as create-capable keys did before, without
-the right to widen an existing document later. The migration adds it once, to keys holding `documents:write`.
+`documents:create_org` (in `share`) lets a key create a document as org-visible when the request asks for `org` (D10),
+without the right to widen an existing document later. Before, a create-capable key made every document org-visible;
+now its documents start private, and the migration adds `documents:create_org` once, to keys holding
+`documents:write`, so they can still ask for `org` (declared difference 3).
 
 Declared differences for existing credentials:
 1. Managing keys and grants becomes session-only (D2). Self-revocation stays.
@@ -274,18 +293,23 @@ The first deploy stops every old replica, migrates, then starts the new version.
 by side, so the migration adds no compatibility paths for them.
 
 ## In this change
-D1 to D13, D15 and D16, including the stdio MCP server's sign-in.
+D1 to D10, D12, D13, D15 and D16, including the stdio MCP server's sign-in, and D11's first stage: a service account
+signs in and creates its own key. Migrating `service-claude` (D11 steps 1 to 5) is staged: its tokens and the admin
+service-token routes stay until then.
 
 ## Separate changes, each landing with its consumer
 - Identity-provider deactivation by SCIM (D14): the next change, before any hosted rollout.
 - Revocation across replicas and a shared rate limiter: with the multi-replica change, where streams first fan out
   across processes.
 - Workload Authorization Grants for service accounts: #199.
+- Retiring `service-claude` and its admin routes (D11 steps 3 to 5): after the assistant has switched to its own key.
 
 ## Checks
 - A request without scopes cannot create a key. A token whose stored scopes are empty or unrecognised is refused.
 - After two changes to one document through two authorizations, both are recoverable from the events API with
   `?namespace=primer`. A read that names no namespace returns no `primer` rows.
+- Creating a thread, replying and resolving are each recoverable from the events API, and a resolve's record outlives
+  a reopen. A write that changes nothing records nothing.
 - Each record event is readable from the event alone, and a commenter cannot read the collaborator list or external
   recipients from the events API.
 - Registration accepts an `https` or loopback callback and refuses any other. The consent page marks an unverified
@@ -294,7 +318,7 @@ D1 to D13, D15 and D16, including the stdio MCP server's sign-in.
 - A session extended by use gets its cookie again with a fresh `Max-Age`.
 - With a 64-character agent label, the principal's name is fully visible, and `authorDisplayName` matches today.
 - The connector's consent page shows `share_external` and `delete`, unticked.
-- `provision` runs inside the built image and refuses an existing person's id.
+- `provision` runs inside the built image and refuses an id it did not create.
 - A client write to `primer/*` is refused.
 - Every existing credential type authenticates after the migration, with the scopes in the cutover table.
 - No principal exists that cannot sign in, once D11's migration is complete.

@@ -100,10 +100,15 @@ describe('provision in the release image', () => {
     expect(provision('list', '--principal', 'image-sub-1').out[0].revokedAt).not.toBeNull();
   });
 
-  it('refuses an existing person and full access for a service principal', () => {
+  it('refuses an account it did not create, a changed email, and full access for a service principal', () => {
+    const seeded = { service: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude' };
+    const existing = ensure({ principal: seeded, key: key(['read']) });
+    expect(existing.ok).toBe(false);
+    expect(existing.out.error).toMatch(/existing account/);
+
     const other = ensure({ principal: { ...person, email: 'other@polygon.technology' }, key: key(['read']) });
     expect(other.ok).toBe(false);
-    expect(other.out.error).toMatch(/existing person/);
+    expect(other.out.error).toMatch(/another email or name/);
 
     const full = ensure({ principal: { service: 'image-bot', email: 'bot@polygon.technology', name: 'Bot' }, key: key('full') });
     expect(full.ok).toBe(false);

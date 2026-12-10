@@ -91,15 +91,37 @@ describe('provision', () => {
     await expect(provision({ principal, key: keySpec(t) })).rejects.toThrow(/revoked/);
   });
 
-  it('refuses an existing person, a full-access service key, and never rewrites an email or name', async () => {
-    await db.insert(users).values({ id: 'person-1', email: 'p@polygon.technology', displayName: 'Pat' });
+  it('names only principals it created, in the form it created them, and never rewrites an email or name', async () => {
+    // A person who signed in, and the seeded service row: refused even when email and name match.
+    await db.insert(users).values([
+      { id: 'person-1', email: 'p@polygon.technology', displayName: 'Pat' },
+      { id: 'service-claude', email: 'claude-service@polygon.technology', displayName: 'Claude' },
+    ]);
     const t = generateToken();
-    await expect(
-      provision({ principal: { issuer: ISSUER, subject: 'person-1', email: 'x@polygon.technology', name: 'X' }, key: keySpec(t) }),
-    ).rejects.toThrow(/existing person/);
-    const [pat] = await db.select().from(users).where(eq(users.id, 'person-1'));
-    expect([pat!.email, pat!.displayName]).toEqual(['p@polygon.technology', 'Pat']);
+    for (const p of [
+      { issuer: ISSUER, subject: 'person-1', email: 'p@polygon.technology', name: 'Pat' },
+      { service: 'person-1', email: 'p@polygon.technology', name: 'Pat' },
+      { issuer: ISSUER, subject: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude' },
+      { service: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude' },
+    ]) {
+      await expect(provision({ principal: p, key: keySpec(t) })).rejects.toThrow(/existing account/);
+    }
+    expect(await db.select().from(apiTokens)).toEqual([]);
 
+    // One it created: repeatable in the same form only, with the same email and name.
+    const svc = { service: 'svc-bot', email: 'bot@polygon.technology', name: 'Bot' };
+    await expect(provision({ principal: svc })).resolves.toMatchObject({ changed: true });
+    await expect(provision({ principal: svc })).resolves.toMatchObject({ changed: false });
+    await expect(
+      provision({ principal: { issuer: ISSUER, subject: 'svc-bot', email: svc.email, name: svc.name } }),
+    ).rejects.toThrow(/existing account/);
+    await expect(provision({ principal: { ...svc, name: 'Other' } })).rejects.toThrow(/another email or name/);
+    const [bot] = await db.select().from(users).where(eq(users.id, 'svc-bot'));
+    expect([bot!.email, bot!.displayName]).toEqual(['bot@polygon.technology', 'Bot']);
+  });
+
+  it('refuses full access for a service principal in every form', async () => {
+    const t = generateToken();
     const svc = { service: 'svc-bot', email: 'bot@polygon.technology', name: 'Bot' };
     await expect(provision({ principal: svc, key: { ...keySpec(t), scopes: 'full' } })).rejects.toThrow(/full access/);
     await expect(
@@ -120,17 +142,15 @@ describe('provision', () => {
     await expect(revokeKey(uuidv7())).rejects.toThrow(/no key/);
   });
 
-  it('maps (issuer, sub) to an existing principal that keeps its documents', async () => {
+  it('refuses a principal that predates it; that principal signs in and keeps its documents', async () => {
     await db.insert(users).values({ id: 'proxy:u_abc', email: 'old@polygon.technology', displayName: 'Old' });
     const docId = uuidv7();
     await db.insert(documents).values({ id: docId, title: 'Mine', uploaderId: 'proxy:u_abc', visibility: 'org' });
     await db.insert(versions).values({ id: uuidv7(), documentId: docId, versionNumber: 1, storageKey: 'k', sizeBytes: 1 });
 
-    const res = await provision({
-      principal: { issuer: ISSUER, subject: 'proxy:u_abc', email: 'old@polygon.technology', name: 'Old' },
-    });
-    expect(res.principalId).toBe('proxy:u_abc');
-    expect(await db.select().from(users).where(eq(users.id, 'proxy:u_abc'))).toHaveLength(1);
+    await expect(
+      provision({ principal: { issuer: ISSUER, subject: 'proxy:u_abc', email: 'old@polygon.technology', name: 'Old' } }),
+    ).rejects.toThrow(/existing account/);
 
     await withApp(
       async (app) => {

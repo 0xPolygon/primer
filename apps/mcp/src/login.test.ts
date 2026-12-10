@@ -123,8 +123,9 @@ describe('refresh', () => {
     const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
       expect(init?.signal).toBeInstanceOf(AbortSignal);
       spent.push(new URLSearchParams(String(init?.body)).get('refresh_token')!);
-      // While this refresh is in flight its lock looks a minute old.
-      const old = new Date(Date.now() - 59_000);
+      // While this refresh is in flight its lock looks 20 s old: past the old
+      // 10 s staleness, which let a second process break it.
+      const old = new Date(Date.now() - 20_000);
       await fsp.utimes(`${storePath}.lock`, old, old);
       await new Promise((r) => setTimeout(r, 300));
       return jsonResponse({ access_token: 'new', refresh_token: 'rt-2', expires_in: 3600 });

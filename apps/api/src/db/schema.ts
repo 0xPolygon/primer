@@ -29,6 +29,9 @@ export const users = pgTable('users', {
   // its API tokens. Its id starts with `service-`, which no Okta sub does, so
   // it can never sign in interactively. See routes/serviceAccounts.ts.
   isServiceAccount: boolean('is_service_account').notNull().default(false),
+  // Set when `provision` created the row: 'person' or 'service', the form it
+  // was named in. Provision accepts an existing id only when it made the row.
+  provisionedAs: text('provisioned_as'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
