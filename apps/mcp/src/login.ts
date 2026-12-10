@@ -259,30 +259,39 @@ async function refreshAccessToken(
   entry: TokenStoreEntry,
   fetchImpl: typeof fetch,
 ): Promise<Partial<TokenStoreEntry>> {
-  const res = await postForm(
-    fetchImpl,
-    `${baseUrl}/oauth/token`,
-    { grant_type: 'refresh_token', refresh_token: entry.refreshToken ?? '', client_id: entry.clientId ?? '' },
-    AbortSignal.timeout(REFRESH_TIMEOUT_MS),
-  );
-  if (res.status === 400) {
-    throw new PrimerApiError('not_authenticated', 'Session expired — run `primer_login` again.', 400);
+  const signal = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
+  try {
+    const res = await postForm(
+      fetchImpl,
+      `${baseUrl}/oauth/token`,
+      { grant_type: 'refresh_token', refresh_token: entry.refreshToken ?? '', client_id: entry.clientId ?? '' },
+      signal,
+    );
+    if (res.status === 400) {
+      throw new PrimerApiError('not_authenticated', 'Session expired — run `primer_login` again.', 400);
+    }
+    if (!res.ok) return failFrom(res);
+    const p = (await parseJsonBody(res)) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    } | null;
+    if (!p || typeof p.access_token !== 'string') {
+      throw new PrimerApiError('bad_request', 'empty or invalid refresh response', res.status);
+    }
+    return {
+      token: p.access_token,
+      prefix: p.access_token.slice(0, 12),
+      refreshToken: p.refresh_token ?? entry.refreshToken,
+      accessExpiresAt: expiryFrom(p.expires_in),
+    };
+  } catch (err) {
+    // No answer in time: the server may have rotated the token anyway, and
+    // sending it again would end the whole grant. Drop it; the next call that
+    // needs a token asks for a sign-in.
+    if (signal.aborted) return { refreshToken: undefined };
+    throw err;
   }
-  if (!res.ok) return failFrom(res);
-  const p = (await parseJsonBody(res)) as {
-    access_token?: string;
-    refresh_token?: string;
-    expires_in?: number;
-  } | null;
-  if (!p || typeof p.access_token !== 'string') {
-    throw new PrimerApiError('bad_request', 'empty or invalid refresh response', res.status);
-  }
-  return {
-    token: p.access_token,
-    prefix: p.access_token.slice(0, 12),
-    refreshToken: p.refresh_token ?? entry.refreshToken,
-    accessExpiresAt: expiryFrom(p.expires_in),
-  };
 }
 
 /**

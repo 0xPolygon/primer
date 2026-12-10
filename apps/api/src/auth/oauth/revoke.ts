@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { recheckAccess } from '../revocation.ts';
 import { ACCESS_TOKEN_PREFIX, REFRESH_TOKEN_PREFIX, hashHex } from './tokens.ts';
+import { lockGrant } from './token.ts';
 
 /** RFC 7009. Revokes only the presented token's login: a refresh token takes
  *  its rotation family with it, and the access tokens issued to that family.
@@ -17,9 +18,12 @@ export function registerOAuthRevocationRoute(app: Hono): void {
     if (token.startsWith(REFRESH_TOKEN_PREFIX)) {
       revoked = await db.transaction(async (tx) => {
         const [presented] = (await tx.execute(
-          sql`SELECT family_id FROM oauth_refresh_tokens WHERE token_hash = ${tokenHash}`,
-        )) as unknown as { family_id: string }[];
+          sql`SELECT family_id, grant_id FROM oauth_refresh_tokens WHERE token_hash = ${tokenHash}`,
+        )) as unknown as { family_id: string; grant_id: string | null }[];
         if (!presented) return [];
+        // Under the grant lock a rotation in flight has committed, so its new
+        // refresh and access tokens are in the family when we revoke it.
+        if (presented.grant_id) await lockGrant(tx, presented.grant_id);
         await tx.execute(sql`
           UPDATE oauth_refresh_tokens SET revoked_at = now()
           WHERE family_id = ${presented.family_id} AND revoked_at IS NULL

@@ -138,4 +138,29 @@ describe('refresh', () => {
     // One refresh token spent once: the second refresher used the first's result.
     expect(spent).toEqual(['rt-1']);
   });
+
+  it('a refresh with no answer in time drops the refresh token instead of sending it again', async () => {
+    const storePath = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'primer-rf-')), 'tokens.json');
+    await saveToken(
+      {
+        baseUrl: BASE, token: 'old', prefix: 'old', kind: 'oauth', refreshToken: 'rt-1', clientId: 'cid',
+        accessExpiresAt: new Date(Date.now() + 5_000).toISOString(),
+      },
+      { path: storePath },
+    );
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+    try {
+      const mockFetch = vi.fn(async () => {
+        throw new DOMException('timed out', 'TimeoutError');
+      });
+      const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
+      expect(await resolveFreshToken(opts)).toBe('old');
+      expect((await loadToken(BASE, { path: storePath }))?.refreshToken).toBeUndefined();
+      // The next call does not try the spent token again.
+      await resolveFreshToken(opts);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
 });
