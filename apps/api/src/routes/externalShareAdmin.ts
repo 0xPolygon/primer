@@ -161,8 +161,12 @@ export function registerExternalShareAdminRoutes(
     if (!share) return c.json({ error: 'not_found' }, 404);
 
     await transactionWithRecord(user, async (tx, record) => {
-      await tx.update(externalShares).set({ revokedAt: new Date() }).where(eq(externalShares.id, share.id));
-      record({ documentId: docId, type: 'external-share-revoked', payload: { shareId: share.id } });
+      const revoked = await tx
+        .update(externalShares)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(externalShares.id, share.id), isNull(externalShares.revokedAt)))
+        .returning({ id: externalShares.id });
+      if (revoked.length > 0) record({ documentId: docId, type: 'external-share-revoked', payload: { shareId: share.id } });
     });
     await deleteSessionsForShare(share.id);
     logger.info({ docId, shareId: share.id }, 'external share revoked');

@@ -109,4 +109,32 @@ describe('refresh', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect((await loadToken(BASE, { path: storePath }))?.refreshToken).toBe('rt-2');
   });
+
+  it('a refresh in flight keeps the lock however long it has held it, and has a timeout', async () => {
+    const storePath = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'primer-rf-')), 'tokens.json');
+    await saveToken(
+      {
+        baseUrl: BASE, token: 'old', prefix: 'old', kind: 'oauth', refreshToken: 'rt-1', clientId: 'cid',
+        accessExpiresAt: new Date(Date.now() + 5_000).toISOString(),
+      },
+      { path: storePath },
+    );
+    const spent: string[] = [];
+    const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      spent.push(new URLSearchParams(String(init?.body)).get('refresh_token')!);
+      // While this refresh is in flight its lock looks a minute old.
+      const old = new Date(Date.now() - 59_000);
+      await fsp.utimes(`${storePath}.lock`, old, old);
+      await new Promise((r) => setTimeout(r, 300));
+      return jsonResponse({ access_token: 'new', refresh_token: 'rt-2', expires_in: 3600 });
+    });
+    const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
+    const first = resolveFreshToken(opts);
+    await new Promise((r) => setTimeout(r, 50));
+    const second = resolveFreshToken(opts);
+    expect(await Promise.all([first, second])).toEqual(['new', 'new']);
+    // One refresh token spent once: the second refresher used the first's result.
+    expect(spent).toEqual(['rt-1']);
+  });
 });
