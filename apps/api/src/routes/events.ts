@@ -40,6 +40,8 @@ import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { bodyLimit } from 'hono/body-limit';
 import type { AppVariables } from '../app.ts';
+import type { UserResolver } from '../auth/resolver.ts';
+import { credentialHashOf, stillResolves, watchAccess, type OpenedWith } from '../auth/revocation.ts';
 import {
   type EventRowDTO,
   type EventsListResponse,
@@ -75,7 +77,12 @@ import {
 // rejected before it is fully read.
 const MAX_EVENTS_BODY_BYTES = MAX_EVENTS_PER_BATCH * (MAX_EVENT_PAYLOAD_BYTES + 4 * 1024);
 
-export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export interface EventRoutesDeps {
+  /** Re-resolves an open stream's credentials on a recheck (auth/revocation.ts). */
+  resolver: UserResolver;
+}
+
+export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps: EventRoutesDeps): void {
   // ── Write: atomic batch ────────────────────────────────────────────
   // Body is uniformly { events: [event…] } — a single send is a batch of
   // one. Each event carries its own namespace/type/payload/audience
@@ -123,7 +130,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): voi
       );
     }
 
-    const rows = await insertEventBatch(documentId, user.id, validated.events);
+    const rows = await insertEventBatch(documentId, user, validated.events);
     // After commit — the rows are visible, so a listener that re-reads sees
     // at least what it is being pushed (at-least-once, duplicates legal).
     publishDocEvents(documentId, rows);
@@ -136,7 +143,9 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): voi
   // consumer state deliberately spans versions); optional ?versionId= is a
   // provenance lens over rows that DECLARED that version. ?namespace=
   // matches exactly or, with a trailing /*, the namespace and every
-  // sub-namespace beneath it; ?type= is exact. Filters are bandwidth
+  // sub-namespace beneath it; ?type= is exact. Without ?namespace= the
+  // read leaves out Primer's own `primer` rows; ask for them by name
+  // (?namespace=primer or primer/*). Filters are bandwidth
   // hygiene, never a security boundary — audience governs who may read.
   // Returns a bounded page of ascending-id rows + an opaque nextPageToken;
   // follow it to exhaustion (page overlaps are harmless — dedupe by id).
@@ -239,6 +248,17 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): voi
     const connectIdentity = g.identity;
     const filters = filterParsed.filters;
     const keepaliveMs = Number(process.env.EVENTS_SSE_KEEPALIVE_MS ?? 25_000);
+    // The credential the stream was opened with: every recheck re-resolves it,
+    // so a revoked key, grant or session closes the stream.
+    const headers = c.req.raw.headers;
+    const authMethod = c.get('authMethod') ?? 'cookie';
+    const opened: OpenedWith = {
+      userId: user.id,
+      authMethod,
+      credentialHash: authMethod === 'bearer' ? credentialHashOf(headers.get('authorization')) : undefined,
+    };
+    const authorization = c.get('authorization');
+    const grantId = authorization?.kind === 'oauth_grant' ? (authorization.id ?? undefined) : undefined;
 
     return streamSSE(c, async (stream) => {
       let closed = false;
@@ -259,6 +279,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): voi
 
       let keepalive: ReturnType<typeof setInterval> | undefined;
       let unsubscribe: () => void = () => {};
+      let unwatch: () => void = () => {};
 
       // Ends this connection from the server side: stop the keepalive, drop
       // the subscription, release the hold below, and close the response so
@@ -270,6 +291,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): voi
         closed = true;
         clearInterval(keepalive);
         unsubscribe();
+        unwatch();
         releaseHold();
         try {
           await stream.close();
@@ -293,6 +315,10 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): voi
       const recheck = async (): Promise<EventReadIdentity | null> => {
         let fresh: Awaited<ReturnType<typeof gate>>;
         try {
+          if (!(await stillResolves(deps.resolver, headers, opened, 'documents:read'))) {
+            await shutdown();
+            return null;
+          }
           fresh = await gate(documentId, user.id);
         } catch {
           await shutdown();
@@ -389,10 +415,15 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>): voi
         void tick();
       }, keepaliveMs);
 
+      unwatch = watchAccess({ userId: user.id, documentId, credentialHash: opened.credentialHash, grantId }, () => {
+        void recheck();
+      });
+
       stream.onAbort(() => {
         closed = true;
         clearInterval(keepalive);
         unsubscribe();
+        unwatch();
         releaseHold();
       });
 

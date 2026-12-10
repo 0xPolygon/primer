@@ -14,12 +14,14 @@ import {
 import { registerOAuthTokenRoute } from './token.ts';
 import { createClient, type OAuthClientRow } from './clients.ts';
 import { hashHex } from './tokens.ts';
+import { createGrant, narrowGrant } from './grants.ts';
+import { expandConsent } from '@polygonlabs/primer-api-types';
 
 const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 
 function makeApp(): Hono {
   const app = new Hono();
-  registerOAuthTokenRoute(app);
+  registerOAuthTokenRoute(app, { issuer: 'http://localhost:5173' });
   return app;
 }
 
@@ -49,6 +51,8 @@ async function seedAuthCode(
   overrides: { challenge: string; redirectUri?: string; expiresAt?: Date },
 ): Promise<{ code: string }> {
   const code = randomBytes(32).toString('base64url');
+  const scopes = expandConsent('primer')!;
+  const grant = await createGrant({ userId, clientId, label: 'Claude', scopes, resourcePath: '/mcp' });
   await db.insert(oauthAuthorizationCodes).values({
     id: uuidv7(),
     codeHash: hashHex(code),
@@ -57,7 +61,8 @@ async function seedAuthCode(
     redirectUri: overrides.redirectUri ?? REDIRECT_URI,
     codeChallenge: overrides.challenge,
     codeChallengeMethod: 'S256',
-    scopes: ['primer'],
+    scopes,
+    grantId: grant.id,
     expiresAt: overrides.expiresAt ?? new Date(Date.now() + 5 * 60 * 1000),
   });
   return { code };
@@ -96,7 +101,7 @@ describe('POST /oauth/token — grant_type=authorization_code', () => {
     expect(typeof json.access_token).toBe('string');
     expect(typeof json.refresh_token).toBe('string');
     expect(json.expires_in).toBe(3600);
-    expect(json.scope).toBe('primer');
+    expect(json.scope).toBe('read write share');
 
     const consumed = (await db.execute(sql`
       SELECT consumed_at FROM oauth_authorization_codes WHERE code_hash = ${hashHex(code)}
@@ -235,6 +240,21 @@ describe('POST /oauth/token — grant_type=refresh_token', () => {
     const json = await res.json();
     return { client, userId, refresh: json.refresh_token };
   }
+
+  it('reports the fine scopes a narrowed grant kept on a refresh', async () => {
+    const { client, userId, refresh } = await issueInitialTokens();
+    const [{ id }] = (await db.execute(
+      sql`SELECT id FROM oauth_consents WHERE user_id = ${userId} AND client_id = ${client.clientId}`,
+    )) as unknown as { id: string }[];
+    expect(await narrowGrant(userId, id, ['documents:read'])).toBe('ok');
+    const res = await makeApp().request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refresh, client_id: client.clientId }).toString(),
+    });
+    expect(res.status).toBe(200);
+    expect((await res.json()).scope).toBe('documents:read');
+  });
 
   it('rotates the refresh token on successful refresh', async () => {
     const { client, refresh } = await issueInitialTokens();

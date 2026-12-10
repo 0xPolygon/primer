@@ -21,6 +21,7 @@ function comment(over: Partial<CommentDTO> = {}): CommentDTO {
     updatedAt: null,
     deletedAt: null,
     mentions: [],
+    via: null,
     ...over,
   };
 }
@@ -33,6 +34,7 @@ function thread(over: Partial<ThreadDTO> = {}): ThreadDTO {
     resolvedAt: null,
     resolvedBy: null,
     resolvedByDisplayName: null,
+    resolvedVia: null,
     createdAt: '2026-11-17T10:00:00.000Z',
     comments: [comment()],
     ...over,

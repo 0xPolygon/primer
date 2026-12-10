@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { v7 as uuidv7 } from 'uuid';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import {
   documents,
@@ -11,16 +11,16 @@ import {
   sessions,
   users,
   apiTokens,
-  deviceAuthorizations,
 } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import {
   purgeExpiredDocuments,
   purgeExpiredSessions,
-  purgeStaleDeviceAuthorizations,
   purgeRevokedTokens,
+  purgeExpiredAuthState,
 } from './purge.ts';
-import { generateDeviceCode, generateToken } from '../auth/tokens.ts';
+import { seedSession } from '../auth/oauth/testlib.ts';
+import { generateToken } from '../auth/tokens.ts';
 
 async function seedExpiredDoc(daysOld: number, storage: FilesystemStorage) {
   const documentId = uuidv7();
@@ -180,64 +180,8 @@ describe('purgeExpiredSessions', () => {
   });
 });
 
-describe('purgeStaleDeviceAuthorizations', () => {
-  it('deletes rows whose expires_at is more than 1 day in the past, leaves recent rows', async () => {
-    const tag = Math.random().toString(36).slice(2, 8);
-    const staleId = uuidv7();
-    const freshId = uuidv7();
-    const staleDeviceCode = generateDeviceCode();
-    const freshDeviceCode = generateDeviceCode();
-    const staleUserCode = `S${tag.slice(0, 3).toUpperCase()}-AAAA`;
-    const freshUserCode = `F${tag.slice(0, 3).toUpperCase()}-BBBB`;
-
-    await db.insert(deviceAuthorizations).values([
-      {
-        id: staleId,
-        deviceCodeHash: staleDeviceCode.deviceCodeHash,
-        userCode: staleUserCode,
-        status: 'pending',
-        intervalSeconds: 5,
-        // 2 days ago — outside the 1-day grace window.
-        expiresAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
-      },
-      {
-        id: freshId,
-        deviceCodeHash: freshDeviceCode.deviceCodeHash,
-        userCode: freshUserCode,
-        status: 'pending',
-        intervalSeconds: 5,
-        // Expired 1 hour ago — still within the grace window, should remain.
-        expiresAt: new Date(Date.now() - 60 * 60 * 1000),
-      },
-    ]);
-
-    const report = await purgeStaleDeviceAuthorizations();
-    expect(report.deletedCount).toBeGreaterThanOrEqual(1);
-
-    const staleRows = await db
-      .select()
-      .from(deviceAuthorizations)
-      .where(eq(deviceAuthorizations.id, staleId));
-    expect(staleRows).toHaveLength(0);
-
-    const freshRows = await db
-      .select()
-      .from(deviceAuthorizations)
-      .where(eq(deviceAuthorizations.id, freshId));
-    expect(freshRows).toHaveLength(1);
-
-    // Cleanup.
-    await db.delete(deviceAuthorizations).where(eq(deviceAuthorizations.id, freshId));
-  });
-
-  it('returns deletedCount: 0 when nothing is past the grace window', async () => {
-    const report = await purgeStaleDeviceAuthorizations();
-    expect(report.deletedCount).toBeGreaterThanOrEqual(0);
-  });
-});
-
 describe('purgeRevokedTokens', () => {
-  it('deletes tokens revoked >30 days ago; keeps recently revoked and never-revoked tokens', async () => {
+  it('deletes expired tokens revoked >30 days ago; keeps recently revoked, unexpired revoked and live tokens', async () => {
     const userId = `purge-tok-${Math.random().toString(36).slice(2, 8)}`;
     await db.insert(users).values({
       id: userId,
@@ -248,9 +192,13 @@ describe('purgeRevokedTokens', () => {
     const oldRevokedId = uuidv7();
     const recentRevokedId = uuidv7();
     const liveId = uuidv7();
+    const tombstoneId = uuidv7();
+    const tombstoneTok = generateToken();
     const oldTok = generateToken();
     const recentTok = generateToken();
     const liveTok = generateToken();
+    const expiredId = uuidv7();
+    const expiredTok = generateToken();
 
     await db.insert(apiTokens).values([
       {
@@ -260,6 +208,16 @@ describe('purgeRevokedTokens', () => {
         tokenHash: oldTok.tokenHash,
         tokenPrefix: oldTok.tokenPrefix,
         revokedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+        expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      },
+      {
+        // A revoked key that never expires stays as the tombstone `provision` checks.
+        id: tombstoneId,
+        userId,
+        name: 'old-revoked-no-expiry',
+        tokenHash: tombstoneTok.tokenHash,
+        tokenPrefix: tombstoneTok.tokenPrefix,
+        revokedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
       },
       {
         id: recentRevokedId,
@@ -268,6 +226,14 @@ describe('purgeRevokedTokens', () => {
         tokenHash: recentTok.tokenHash,
         tokenPrefix: recentTok.tokenPrefix,
         revokedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      },
+      {
+        id: expiredId,
+        userId,
+        name: 'long-expired',
+        tokenHash: expiredTok.tokenHash,
+        tokenPrefix: expiredTok.tokenPrefix,
+        expiresAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
       },
       {
         id: liveId,
@@ -291,6 +257,9 @@ describe('purgeRevokedTokens', () => {
     const liveRows = await db.select().from(apiTokens).where(eq(apiTokens.id, liveId));
     expect(liveRows).toHaveLength(1);
 
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.id, tombstoneId))).toHaveLength(1);
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.id, expiredId))).toHaveLength(0);
+
     // Cleanup. The users row cascades to api_tokens.
     await db.delete(users).where(eq(users.id, userId));
   });
@@ -298,5 +267,26 @@ describe('purgeRevokedTokens', () => {
   it('returns deletedCount: 0 when no tokens are past the grace window', async () => {
     const report = await purgeRevokedTokens();
     expect(report.deletedCount).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('purgeExpiredAuthState', () => {
+  it('deletes expired consent requests, keeps live ones', async () => {
+    const { userId, sid } = await seedSession();
+    await db.execute(sql`
+      INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types)
+      VALUES (${uuidv7()}, 'purge-client', 'Purge', '[]'::jsonb, '[]'::jsonb)
+      ON CONFLICT (client_id) DO NOTHING`);
+    for (const [csrf, offset] of [['old', '-1 minute'], ['live', '10 minutes']] as const) {
+      await db.execute(sql`
+        INSERT INTO oauth_consent_requests (id, csrf_hash, session_id, user_id, client_id, requested, expires_at)
+        VALUES (${uuidv7()}, ${csrf}, ${sid}, ${userId}, 'purge-client', ARRAY['read']::text[],
+                now() + ${offset}::interval)`);
+    }
+    const report = await purgeExpiredAuthState();
+
+    expect(report.deletedCount).toBe(1);
+    const requests = (await db.execute(sql`SELECT csrf_hash FROM oauth_consent_requests`)) as unknown as { csrf_hash: string }[];
+    expect(requests.map((r) => r.csrf_hash)).toEqual(['live']);
   });
 });

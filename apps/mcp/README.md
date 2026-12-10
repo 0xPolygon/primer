@@ -1,8 +1,8 @@
 # @polygonlabs/primer-mcp
 
 Stdio MCP server for Primer — exposes Primer documents, versions, and
-comments as tools, and bundles a device-authorization login flow for both
-in-agent and CLI use. Used by Claude Code (and any other MCP-compatible
+comments as tools, and bundles a browser sign-in (OAuth authorization code
+with PKCE over a loopback redirect) for both in-agent and CLI use. Used by Claude Code (and any other MCP-compatible
 client) via stdio.
 
 ## Install in Claude Code
@@ -15,17 +15,17 @@ client) via stdio.
 /reload-plugins
 ```
 
-The plugin bakes the prod `PRIMER_API_URL` into the MCP server registration, so there's nothing else to configure — open a Claude Code session and say "publish this to Primer" to trigger the device-login + create-document flow.
+The plugin bakes the prod `PRIMER_API_URL` into the MCP server registration, so there's nothing else to configure — open a Claude Code session and say "publish this to Primer" to trigger the sign-in + create-document flow.
 
 **Manual install** (skip the plugin, register the MCP yourself):
 
 ```
 claude mcp add primer \
   --env PRIMER_API_URL=https://primer.polygon.tools \
-  -- npx -y @polygonlabs/primer-mcp@1.0.0
+  -- npx -y @polygonlabs/primer-mcp@1.4.0
 ```
 
-Pin the version so the local install doesn't drift on each `npx` run.
+Pin the version so the local install doesn't drift on each `npx` run. Versions before 1.4.0 sign in with the device login, which Primer no longer offers.
 
 **Local dev** (point at a locally-running API):
 
@@ -37,34 +37,24 @@ claude mcp add primer \
 
 ## Logging in
 
-Primer uses the OAuth 2.0 device authorization flow. Two entry points,
-sharing one token store.
+Primer uses the OAuth 2.0 authorization code flow with PKCE, the same way
+every client signs in. This process listens on `127.0.0.1` on a free port,
+opens your browser on Primer's consent page, and receives the code there
+(RFC 8252). The browser must run on the same machine. On a machine without
+one (a server, an SSH session), create a scoped key in Primer Settings and
+set `PRIMER_API_TOKEN` instead.
 
 ### In-agent (preferred)
 
-The Primer skill calls `primer_login`, which returns a `deviceCode`,
-`userCode`, and `verificationUri`. The skill prints them to you in this
-exact shape (see the [design spec, Section 5][spec]):
-
-```
-Open this URL in your browser:
-  https://primer.example.com/device
-
-Then type this code on the page:
-  WXYZ-1234
-```
-
-You open the URL, **type the code from your terminal into the page**
-(the page does not pre-fill it from the URL — this is an intentional
-phishing mitigation, see [design spec, Section 6][spec]), and approve.
-The skill then long-polls `primer_login_status` until the server
-returns `approved`; the token is written to your local store, never
-shown to the agent or printed in the terminal.
+`primer_login` opens your browser and returns the `authorizationUrl`, which
+the agent shows you in case the browser did not open. Review the consent
+page (the client is listed as unverified, and the access goes to an app on
+this computer), confirm that you started the sign-in yourself, then pick the
+access to grant and approve. `primer_login_status`
+waits for the redirect and answers `approved`; the token is written to your
+local store, never shown to the agent or printed in the terminal.
 
 ### CLI
-
-If you want to log in without an agent in the loop (e.g. before a
-scripted session), run the same flow from the shell:
 
 ```
 node apps/mcp/dist/index.js login
@@ -72,14 +62,9 @@ node apps/mcp/dist/index.js login
 primer-mcp login
 ```
 
-The CLI prints the same `verificationUri` + `userCode` pair, polls
-quietly (with a `Still waiting...` heartbeat every ~15s during long
-waits), and exits `0` once you approve. On `denied` or `expired` it
-exits `1` with a short message.
-
-The CLI never auto-opens a browser and never echoes the bare token.
-
-[spec]: ../../docs/superpowers/specs/2026-06-05-primer-api-mcp-agent-design.md
+The CLI opens the browser (and prints the URL), waits up to ten minutes for
+you to approve, and exits `0`. On `denied` or `expired` it exits `1` with a
+short message. It never echoes the bare token.
 
 ## Environment variables
 
@@ -113,8 +98,8 @@ and removes the local entry. Idempotent.
 
 | Tool | Purpose |
 |---|---|
-| `primer_login` | Start a device-authorization login. Returns `deviceCode`, `userCode`, `verificationUri`, `expiresIn`, `interval`. |
-| `primer_login_status` | Long-poll the device flow. Returns `{ status: 'approved' \| 'pending' \| 'denied' \| 'expired' }`. On `approved` the token is written to the store; the agent never sees it. |
+| `primer_login` | Start a sign-in: opens the browser and returns `authorizationUrl` and `expiresIn`. |
+| `primer_login_status` | Wait up to 90 s for the sign-in. Returns `{ status: 'approved' \| 'pending' \| 'denied' \| 'expired' }`. On `approved` the token is written to the store; the agent never sees it. |
 | `primer_logout` | Revoke + clear the stored token for the current `PRIMER_API_URL`. |
 | `primer_whoami` | Return the authenticated Primer user (`id`, `email`, `displayName`). |
 | `primer_create_document` | Create a new document with an initial version. |
@@ -187,7 +172,7 @@ node --check apps/mcp/dist/index.js
 PRIMER_API_URL= node apps/mcp/dist/index.js   # should exit 1 with "PRIMER_API_URL is required."
 ```
 
-To exercise the full device flow, point the CLI at a running API:
+To exercise the full sign-in, point the CLI at a running API that signs people in through the identity provider (`AUTH_MODE=okta`; in mock mode there is no browser sign-in, so use a key from Settings in `PRIMER_API_TOKEN`):
 
 ```
 PRIMER_API_URL=http://localhost:3000 node apps/mcp/dist/index.js login

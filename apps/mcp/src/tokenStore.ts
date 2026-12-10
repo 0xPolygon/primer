@@ -3,10 +3,16 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 export interface TokenStoreEntry {
-  tokenId: string;
+  /** PAT id; absent for OAuth entries. */
+  tokenId?: string;
   token: string;
   prefix: string;
   savedAt: string;
+  /** Entries written before OAuth have no kind and are PATs. */
+  kind?: 'pat' | 'oauth';
+  refreshToken?: string;
+  accessExpiresAt?: string;
+  clientId?: string;
 }
 
 export type TokenStoreFile = Record<string, TokenStoreEntry>;
@@ -48,45 +54,49 @@ async function readStoreFile(filePath: string): Promise<TokenStoreFile> {
   }
 }
 
-/**
- * Persists a token entry under `normalizeBaseUrl(baseUrl)`.
- * Atomic via temp file + rename. File mode 0600, dir mode 0700.
- */
-export async function saveToken(
-  opts: { baseUrl: string; tokenId: string; token: string; prefix: string },
-  options?: { path?: string },
-): Promise<void> {
-  const filePath = options?.path ?? defaultStorePath();
-  const key = normalizeBaseUrl(opts.baseUrl);
-  const dir = path.dirname(filePath);
-
-  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-
-  const current = await readStoreFile(filePath);
-  current[key] = {
-    tokenId: opts.tokenId,
-    token: opts.token,
-    prefix: opts.prefix,
-    savedAt: new Date().toISOString(),
-  };
-
+async function writeStoreFile(filePath: string, data: object): Promise<void> {
+  await fsp.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.tmp`;
-  const payload = JSON.stringify(current, null, 2);
-
   try {
     const fh = await fsp.open(tmpPath, 'w', 0o600);
     try {
-      await fh.writeFile(payload);
+      await fh.writeFile(JSON.stringify(data, null, 2));
       await fh.sync();
     } finally {
       await fh.close();
     }
     await fsp.rename(tmpPath, filePath);
   } catch (err) {
-    // Best-effort cleanup of the temp file so we don't leave debris behind.
     await fsp.unlink(tmpPath).catch(() => {});
     throw err;
   }
+}
+
+/**
+ * Persists a token entry under `normalizeBaseUrl(baseUrl)`.
+ * Atomic via temp file + rename. File mode 0600, dir mode 0700.
+ */
+export async function saveToken(
+  opts: {
+    baseUrl: string;
+    tokenId?: string;
+    token: string;
+    prefix: string;
+    kind?: 'pat' | 'oauth';
+    refreshToken?: string;
+    accessExpiresAt?: string;
+    clientId?: string;
+  },
+  options?: { path?: string },
+): Promise<void> {
+  const filePath = options?.path ?? defaultStorePath();
+  const key = normalizeBaseUrl(opts.baseUrl);
+
+  const { baseUrl: _baseUrl, ...rest } = opts;
+  const current = await readStoreFile(filePath);
+  current[key] = { ...rest, kind: opts.kind ?? 'pat', savedAt: new Date().toISOString() };
+
+  await writeStoreFile(filePath, current);
 }
 
 /**
@@ -131,24 +141,7 @@ export async function clearToken(
   if (!(key in current)) return;
   delete current[key];
 
-  const dir = path.dirname(filePath);
-  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-  const tmpPath = `${filePath}.tmp`;
-  const payload = JSON.stringify(current, null, 2);
-
-  try {
-    const fh = await fsp.open(tmpPath, 'w', 0o600);
-    try {
-      await fh.writeFile(payload);
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-    await fsp.rename(tmpPath, filePath);
-  } catch (err) {
-    await fsp.unlink(tmpPath).catch(() => {});
-    throw err;
-  }
+  await writeStoreFile(filePath, current);
 }
 
 /**
@@ -165,4 +158,56 @@ export async function resolveToken(opts: {
   if (envToken && envToken.length > 0) return envToken;
   const entry = await loadToken(opts.baseUrl, { path: opts.path });
   return entry?.token;
+}
+
+// ───────────────────────────── Refresh lock ─────────────────────────────
+
+const LOCK_STALE_MS = 10_000;
+const LOCK_RETRY_MS = 50;
+
+async function withLock<T>(lockPath: string, fn: () => Promise<T>): Promise<T> {
+  await fsp.mkdir(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+  for (;;) {
+    try {
+      await (await fsp.open(lockPath, 'wx', 0o600)).close();
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      const st = await fsp.stat(lockPath).catch(() => null);
+      if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+        await fsp.unlink(lockPath).catch(() => {});
+      } else {
+        await new Promise((r) => setTimeout(r, LOCK_RETRY_MS));
+      }
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await fsp.unlink(lockPath).catch(() => {});
+  }
+}
+
+/**
+ * Refreshes the entry under `<store>.lock`. The entry is re-read once the lock
+ * is held, so a caller that waited sees the winner's tokens and `stale`
+ * returns false: one refresh serves every concurrent caller. A refresh token
+ * rotates on use, so two racing refreshes would revoke the grant.
+ */
+export async function refreshStoredToken(
+  baseUrl: string,
+  stale: (entry: TokenStoreEntry) => boolean,
+  refresh: (entry: TokenStoreEntry) => Promise<Partial<TokenStoreEntry>>,
+  options?: { path?: string },
+): Promise<TokenStoreEntry | null> {
+  const filePath = options?.path ?? defaultStorePath();
+  return withLock(`${filePath}.lock`, async () => {
+    const current = await loadToken(baseUrl, options);
+    if (!current || !stale(current)) return current;
+    const next = { ...current, ...(await refresh(current)), savedAt: new Date().toISOString() };
+    const file = await readStoreFile(filePath);
+    file[normalizeBaseUrl(baseUrl)] = next;
+    await writeStoreFile(filePath, file);
+    return next;
+  });
 }

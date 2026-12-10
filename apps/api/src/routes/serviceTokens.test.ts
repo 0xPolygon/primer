@@ -134,6 +134,7 @@ describe('POST /api/service-tokens', () => {
       expect(res.status).toBe(201);
       const body = (await res.json()) as CreateTokenResponse;
       expect(body.token.startsWith('primer_pat_')).toBe(true);
+      // No expiry asked for: never, as on master (the 90-day default is for keys people create).
       expect(body.summary.expiresAt).toBeNull();
       plaintext = body.token;
 
@@ -180,7 +181,7 @@ describe('GET /api/service-tokens', () => {
       await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'personal' }),
+        body: JSON.stringify({ name: 'personal', scopes: ['read'] }),
       });
       // A service token.
       await app.request('/api/service-tokens', {
@@ -242,7 +243,7 @@ describe('DELETE /api/service-tokens/:id', () => {
       const created = await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'personal' }),
+        body: JSON.stringify({ name: 'personal', scopes: ['read'] }),
       });
       const body = (await created.json()) as CreateTokenResponse;
       const res = await app.request(`/api/service-tokens/${body.summary.id}`, {

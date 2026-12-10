@@ -42,8 +42,10 @@ under MIT or Apache-2.0, and you can run your own instance.
   organization. A published version can also be shared with people outside the
   organization, who sign in with a code sent to their email.
 - **Agent access.** A remote MCP endpoint (`/mcp`, OAuth 2.1), a stdio MCP
-  server published to npm, and a REST API with scoped personal and service
-  tokens.
+  server published to npm, and a REST API. Everything acting for you is a
+  named, scoped, revocable authorization (an OAuth grant or an API key), listed
+  at `/settings/tokens`, and what it writes is attributed to it ("Alice via
+  an agent platform").
 - **Document events.** Interactive documents can submit structured events
   (for example, a form answer), which the owner's tooling reads back over the
   API or a live stream. See [the events loop guide](docs/development/events-loop.md).
@@ -109,10 +111,22 @@ Vite) are two processes, and Vite forwards `/api`, `/auth` and `/companion`
 to the API. Point API clients and MCP clients at port 3000. In production, one
 process serves both.
 
-To reach the API from other tools such as curl or an MCP client, create a
-token at <http://localhost:5173/settings/tokens> and send it as
-`Authorization: Bearer <token>`. Requests with a token don't need the
+To reach the API from other tools such as curl or an MCP client, create an API
+key at <http://localhost:5173/settings/tokens> and send it as
+`Authorization: Bearer <token>`. Requests with a key don't need the
 `x-primer-csrf` header.
+
+A key holds the scope bundles you tick: `read`, `write` (including folders),
+`share` (collaborators and making documents visible to the organization),
+`share_external` and `delete`. The "Full access" switch ticks all of them. New
+keys expire after 90 days unless you pick another expiry, or none. OAuth
+clients (the remote MCP connector, the CLI's device login) get the same five
+bundles on a consent page (`read`, `write` and `share` ticked) and show up in
+the same list, where you can rename, narrow or revoke them. Documents created through an authorization are private
+unless the request sends `visibility: "org"` (and the authorization holds
+`share`). A bearer caller may name the agent acting through it with a
+`Primer-Agent: <id>; label="Researcher"` header, which is recorded and shown
+with the write but never used for access.
 
 ### Useful scripts
 
@@ -190,7 +204,9 @@ To run it, you need:
   against Okta; other OIDC providers aren't tested.
 - `NODE_ENV=production`, set in the image, which rejects `AUTH_MODE=mock`.
 
-Optionally, set `ADMIN_EMAILS` to let admins create service tokens, and the
+Optionally, set `ADMIN_EMAILS` to let admins create service tokens (see
+[provisioning](docs/operations/provision.md) to create principals and keys from
+a file), and the
 Mailgun variables to send notification emails. `/api/health` and `/api/ready` are the
 liveness and readiness checks.
 

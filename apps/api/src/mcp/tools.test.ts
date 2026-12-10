@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { sessionUser } from '../test/harness.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,8 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { documents, documentCollaborators, users, versions, threads, comments } from '../db/schema.ts';
 import { buildMcpToolHandlers, type ToolDeps } from './tools.ts';
+import { keyProvenance } from '../lib/provenance.ts';
+import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { v7 as uuidv7 } from 'uuid';
 
 async function seedUser(id: string): Promise<void> {
@@ -62,7 +65,7 @@ describe('primer_whoami', () => {
     await seedUser('tools-1');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
-      const res = await handlers.primer_whoami({}, { id: 'tools-1', email: 'tools-1@x.test', displayName: 'tools-1' });
+      const res = await handlers.primer_whoami({}, sessionUser({ id: 'tools-1', email: 'tools-1@x.test', displayName: 'tools-1' }));
       expect(res.isError).toBeFalsy();
       const parsed = JSON.parse(res.content[0].text);
       expect(parsed.id).toBe('tools-1');
@@ -76,7 +79,7 @@ describe('primer_resolve_url', () => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_resolve_url(
         { url: 'https://primer.example.com/d/abc-123/v/2' },
-        { id: 'tools-x', email: 'x@x.test', displayName: 'x' },
+        sessionUser({ id: 'tools-x', email: 'x@x.test', displayName: 'x' }),
       );
       const parsed = JSON.parse(res.content[0].text);
       expect(parsed.documentId).toBe('abc-123');
@@ -89,7 +92,7 @@ describe('primer_resolve_url', () => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_resolve_url(
         { url: 'https://example.com/foo' },
-        { id: 'tools-x', email: 'x@x.test', displayName: 'x' },
+        sessionUser({ id: 'tools-x', email: 'x@x.test', displayName: 'x' }),
       );
       expect(res.isError).toBe(true);
       expect(JSON.parse(res.content[0].text).code).toBe('bad_request');
@@ -102,7 +105,7 @@ describe('primer_create_document → primer_get_document (URL mode)', () => {
     await seedUser('tools-owner');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
-      const user = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+      const user = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
 
       const created = await handlers.primer_create_document(
         {
@@ -137,12 +140,12 @@ describe('primer_get_document — open access path', () => {
       const handlers = buildMcpToolHandlers(deps);
       const created = await handlers.primer_create_document(
         { title: 'Private', content: '<p>hi</p>', format: 'html' },
-        { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' },
+        sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' }),
       );
       const { documentId } = JSON.parse(created.content[0].text);
       const res = await handlers.primer_get_document(
         { documentId },
-        { id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' },
+        sessionUser({ id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' }),
       );
       // Open access: other user can read
       expect(res.isError).toBeFalsy();
@@ -154,7 +157,7 @@ describe('primer_get_document — open access path', () => {
 });
 
 describe('primer_get_version_content', () => {
-  const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+  const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
 
   it('returns HTML content when given a versionId', async () => {
     await seedUser('tools-owner');
@@ -328,7 +331,7 @@ describe('MCP tools respect visibility + collab', () => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_get_document(
         { documentId: docId },
-        { id: 'tools-stranger', email: 'x', displayName: 'x' },
+        sessionUser({ id: 'tools-stranger', email: 'x', displayName: 'x' }),
       );
       expect(res.isError).toBe(true);
       expect(JSON.parse(res.content[0].text).code).toBe('not_found');
@@ -348,7 +351,7 @@ describe('MCP tools respect visibility + collab', () => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_get_document(
         { documentId: docId },
-        { id: 'tools-commenter', email: 'x', displayName: 'x' },
+        sessionUser({ id: 'tools-commenter', email: 'x', displayName: 'x' }),
       );
       expect(res.isError).toBeFalsy();
     });
@@ -366,7 +369,7 @@ describe('MCP tools respect visibility + collab', () => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_add_version(
         { documentId: docId, content: '<html><body>x</body></html>', format: 'html' },
-        { id: 'tools-editor', email: 'x', displayName: 'x' },
+        sessionUser({ id: 'tools-editor', email: 'x', displayName: 'x' }),
       );
       expect(res.isError).toBeFalsy();
     });
@@ -384,7 +387,7 @@ describe('MCP tools respect visibility + collab', () => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_add_version(
         { documentId: docId, content: '<html><body>x</body></html>', format: 'html' },
-        { id: 'tools-commenter', email: 'x', displayName: 'x' },
+        sessionUser({ id: 'tools-commenter', email: 'x', displayName: 'x' }),
       );
       expect(res.isError).toBe(true);
       expect(JSON.parse(res.content[0].text).code).toBe('forbidden');
@@ -406,7 +409,7 @@ describe('MCP tools: responder role', () => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_get_document(
         { documentId: docId },
-        { id: 'tools-responder', email: 'x', displayName: 'x' },
+        sessionUser({ id: 'tools-responder', email: 'x', displayName: 'x' }),
       );
       expect(res.isError).toBeFalsy();
     });
@@ -424,7 +427,7 @@ describe('MCP tools: responder role', () => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_add_version(
         { documentId: docId, content: '<html><body>x</body></html>', format: 'html' },
-        { id: 'tools-responder', email: 'x', displayName: 'x' },
+        sessionUser({ id: 'tools-responder', email: 'x', displayName: 'x' }),
       );
       expect(res.isError).toBe(true);
       expect(JSON.parse(res.content[0].text).code).toBe('forbidden');
@@ -433,7 +436,7 @@ describe('MCP tools: responder role', () => {
 });
 
 describe('primer_list_documents', () => {
-  const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+  const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
 
   it('lists documents newest-first and excludes soft-deleted', async () => {
     await seedUser('tools-owner');
@@ -502,7 +505,7 @@ describe('primer_list_documents', () => {
   it("scope 'all' is the caller's accessed library: own uploads + org docs they've opened, not everyone's", async () => {
     await seedUser('tools-owner');
     await seedUser('tools-other');
-    const owner2 = { id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' };
+    const owner2 = sessionUser({ id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' });
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       const mine = await handlers.primer_create_document({ title: 'Mine', content: '<p>a</p>', format: 'html' }, owner);
@@ -532,7 +535,7 @@ describe('primer_list_documents', () => {
   it("defaults to scope 'all' when scope is omitted", async () => {
     await seedUser('tools-owner');
     await seedUser('tools-other');
-    const owner2 = { id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' };
+    const owner2 = sessionUser({ id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' });
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       await handlers.primer_create_document({ title: 'Mine', content: '<p>a</p>', format: 'html' }, owner);
@@ -553,7 +556,7 @@ describe('primer_list_documents', () => {
 });
 
 describe('primer_find_document', () => {
-  const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+  const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
 
   it('matches on title and description, case-insensitively', async () => {
     await seedUser('tools-owner');
@@ -606,7 +609,7 @@ describe('primer_find_document', () => {
   it("scope 'mine' restricts search to the caller's own documents", async () => {
     await seedUser('tools-owner');
     await seedUser('tools-other');
-    const owner2 = { id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' };
+    const owner2 = sessionUser({ id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' });
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       await handlers.primer_create_document({ title: 'Roadmap mine', content: '<p>a</p>', format: 'html' }, owner);
@@ -627,7 +630,7 @@ describe('primer_find_document', () => {
 });
 
 describe('primer_get_document_comments', () => {
-  const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+  const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
 
   it('returns comments grouped across all versions', async () => {
     await seedUser('tools-owner');
@@ -699,7 +702,7 @@ describe('primer_get_document_comments', () => {
 });
 
 describe('primer_get_all_comments', () => {
-  const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+  const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
 
   it('lists comments across all documents newest-first and paginates', async () => {
     await seedUser('tools-owner');
@@ -767,7 +770,7 @@ describe('primer_get_all_comments', () => {
   it("scope 'mine' returns only comments authored by the caller", async () => {
     await seedUser('tools-owner');
     await seedUser('tools-other');
-    const owner2 = { id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' };
+    const owner2 = sessionUser({ id: 'tools-other', email: 'tools-other@x.test', displayName: 'tools-other' });
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       // A single shared doc with comments from two different authors.
@@ -794,8 +797,8 @@ describe('primer_get_all_comments', () => {
 });
 
 describe('post-#37 tools respect visibility (canRead filter)', () => {
-  const stranger = { id: 'tools-stranger', email: 'tools-stranger@x.test', displayName: 'tools-stranger' };
-  const commenter = { id: 'tools-commenter', email: 'tools-commenter@x.test', displayName: 'tools-commenter' };
+  const stranger = sessionUser({ id: 'tools-stranger', email: 'tools-stranger@x.test', displayName: 'tools-stranger' });
+  const commenter = sessionUser({ id: 'tools-commenter', email: 'tools-commenter@x.test', displayName: 'tools-commenter' });
 
   it('primer_list_documents hides a private doc from a stranger; shows it to a commenter collab', async () => {
     await seedUser('tools-owner');
@@ -803,7 +806,7 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
     await seedUser('tools-commenter');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
-      const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+      const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
       const created = await handlers.primer_create_document({ title: 'Private Only', content: '<p>a</p>', format: 'html' }, owner);
       const { documentId } = JSON.parse(created.content[0].text);
       await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
@@ -825,7 +828,7 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
     await seedUser('tools-commenter');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
-      const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+      const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
       const created = await handlers.primer_create_document({ title: 'Secret Roadmap', content: '<p>x</p>', format: 'html' }, owner);
       const { documentId } = JSON.parse(created.content[0].text);
       await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
@@ -846,7 +849,7 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
     await seedUser('tools-stranger');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
-      const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+      const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
       const created = await handlers.primer_create_document({ title: 'X', content: '<p>a</p>', format: 'html' }, owner);
       const { documentId } = JSON.parse(created.content[0].text);
       await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
@@ -862,7 +865,7 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
     await seedUser('tools-stranger');
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
-      const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+      const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
       // Public + private doc, each with one comment.
       const pub = JSON.parse((await handlers.primer_create_document({ title: 'Public', content: '<p>p</p>', format: 'html' }, owner)).content[0].text);
       const priv = JSON.parse((await handlers.primer_create_document({ title: 'Private', content: '<p>s</p>', format: 'html' }, owner)).content[0].text);
@@ -884,13 +887,27 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
 });
 
 describe('primer_send_events / primer_get_events (issue #78)', () => {
-  const asUserArg = (id: string) => ({ id, email: `${id}@x.test`, displayName: id });
+  const asUserArg = (id: string) => sessionUser({ id, email: `${id}@x.test`, displayName: id });
   const validEvent = {
     namespace: 'padd',
     type: 'reconciliation',
     payload: { itemId: 'q1', state: 'resolved' },
     audience: 'artifact',
   };
+
+  it('refuses a write in the `primer` namespace (D16)', async () => {
+    await seedUser('tools-ev-reserved');
+    const { docId } = await seedDocOwnedBy('tools-ev-reserved');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const sent = await handlers.primer_send_events(
+        { documentId: docId, events: [{ ...validEvent, namespace: 'primer/lifecycle' }] },
+        asUserArg('tools-ev-reserved'),
+      );
+      expect(sent.isError).toBe(true);
+      expect(JSON.parse(sent.content[0].text).code).toBe('bad_request');
+    });
+  });
 
   it('writes an atomic batch and reads it back, audience-aware', async () => {
     await seedUser('tools-ev-owner');
@@ -1038,6 +1055,35 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
         asUserArg('tools-ev-owner3'),
       );
       expect((JSON.parse(rest.content[0].text) as { nextPageToken: string | null }).nextPageToken).toBeNull();
+    });
+  });
+});
+
+describe('primer_create_document visibility', () => {
+  it('needs documents:publish or documents:create_org to create an org document through an authorization', async () => {
+    await seedUser('tools-key');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const asKey = () => ({
+        id: 'tools-key',
+        email: 'tools-key@x.test',
+        displayName: 'tools-key',
+        via: keyProvenance('tools-key', { id: uuidv7(), name: 'padd' }),
+      });
+      const args = { title: 'T', content: '<p>x</p>', format: 'html', visibility: 'org' };
+
+      const writeOnly: ApiTokenScope[] = ['documents:write'];
+      const refused = await handlers.primer_create_document(args, asKey(), writeOnly);
+      expect(refused.isError).toBe(true);
+      expect(JSON.parse(refused.content[0].text).code).toBe('insufficient_scope');
+
+      for (const extra of ['documents:publish', 'documents:create_org'] as const) {
+        const scopes: ApiTokenScope[] = ['documents:write', extra];
+        const created = await handlers.primer_create_document(args, asKey(), scopes);
+        const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
+        const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
+        expect(row.visibility, extra).toBe('org');
+      }
     });
   });
 });

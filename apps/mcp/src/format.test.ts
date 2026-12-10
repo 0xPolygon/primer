@@ -21,6 +21,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -33,6 +34,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
             {
               id: 'c2',
@@ -44,6 +46,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -54,6 +57,7 @@ describe('formatComments', () => {
           resolvedAt: '2026-06-05T11:00:00.000Z',
           resolvedBy: 'u3',
           resolvedByDisplayName: 'Carol',
+          resolvedVia: null,
           createdAt: '2026-06-05T10:30:00.000Z',
           comments: [
             {
@@ -66,6 +70,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -96,6 +101,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -108,6 +114,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: '2026-06-05T10:10:00.000Z',
               mentions: [],
+              via: null,
             },
             {
               id: 'c2',
@@ -119,6 +126,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -133,6 +141,39 @@ describe('formatComments', () => {
     expect(out).not.toMatch(/\*\*Alice\*\* —/);
     // The live comment still renders normally.
     expect(out).toContain('**Bob** — Still here.');
+  });
+
+  it('shows the principal first, then the escaped grant and agent labels', () => {
+    const out = formatComments({
+      asOf: '2026-06-05T12:00:00.000Z',
+      threads: [
+        {
+          id: 't1',
+          versionId: 'v1',
+          anchor: { ...baseAnchor, selectorText: 'snippet' },
+          resolvedAt: null,
+          resolvedBy: null,
+          resolvedByDisplayName: null,
+          resolvedVia: null,
+          createdAt: '2026-06-05T10:00:00.000Z',
+          comments: [
+            {
+              id: 'c1',
+              threadId: 't1',
+              authorId: 'u1',
+              authorDisplayName: 'Ada_L',
+              body: 'hi',
+              createdAt: '2026-06-05T10:00:00.000Z',
+              updatedAt: null,
+              deletedAt: null,
+              mentions: [],
+              via: { kind: 'oauth_grant', authId: 'g1', label: 'Agent*Hub', agent: { id: 'r', label: 'R`[x](y)<b>\\' } },
+            },
+          ],
+        },
+      ],
+    });
+    expect(out).toContain('**Ada\\_L** (via Agent\\*Hub, agent R\\`\\[x\\](y)\\<b\\>\\\\) — hi');
   });
 
   it('handles the empty case with a clear message', () => {
@@ -156,6 +197,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -168,6 +210,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },
@@ -195,6 +238,7 @@ describe('formatComments', () => {
           resolvedAt: null,
           resolvedBy: null,
           resolvedByDisplayName: null,
+          resolvedVia: null,
           createdAt: '2026-06-05T10:00:00.000Z',
           comments: [
             {
@@ -207,6 +251,7 @@ describe('formatComments', () => {
               updatedAt: null,
               deletedAt: null,
               mentions: [],
+              via: null,
             },
           ],
         },

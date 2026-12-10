@@ -12,7 +12,11 @@ import {
   primaryKey,
   index,
 } from 'drizzle-orm/pg-core';
-import type { AnchorData } from '@polygonlabs/primer-api-types';
+import type { AnchorData, Provenance } from '@polygonlabs/primer-api-types';
+
+// Write provenance (lib/provenance.ts), on the rows readers get it from;
+// every other change records it in a `primer` event. NULL = written before it was recorded.
+const via = (name: string) => jsonb(name).$type<Provenance>();
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(),                                       // Okta sub (Phase 2) or "mock-user-1" (Phase 1)
@@ -61,6 +65,7 @@ export const threads = pgTable('threads', {
   anchor: jsonb('anchor').$type<AnchorData>().notNull(),
   resolvedAt: timestamp('resolved_at', { withTimezone: true }),
   resolvedBy: text('resolved_by').references(() => users.id),
+  resolvedVia: via('resolved_via'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -77,6 +82,7 @@ export const comments = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    via: via('via'),
   },
   (t) => ({
     byThreadAlive: index('comments_thread_id_alive_idx')
@@ -118,6 +124,7 @@ export const events = pgTable(
     payload: jsonb('payload').notNull(),
     // Display-only; carries no ordering guarantee (it can collide).
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    via: via('via'),
   },
   (t) => ({
     // Serves every list/stream read: WHERE document_id = ? AND id > ?
@@ -192,7 +199,7 @@ export const apiTokens = pgTable(
     name: text('name').notNull(),                  // e.g. "device: my-laptop" or a manual label
     tokenHash: text('token_hash').notNull(),       // sha-256 hex of the full secret
     tokenPrefix: text('token_prefix').notNull(),   // first 8 chars of the random part, for display
-    scopes: text('scopes').array(),                // ApiTokenScope[]; null = unrestricted (see auth/scopes.ts)
+    scopes: text('scopes').array(),                // ApiTokenScope[]; empty or unrecognised = refused (auth/scopes.ts)
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),   // nullable = no expiry
@@ -201,28 +208,6 @@ export const apiTokens = pgTable(
   (t) => ({
     byHash: uniqueIndex('api_tokens_token_hash_unique').on(t.tokenHash),
     byUser: index('api_tokens_user_id_idx').on(t.userId),
-  }),
-);
-
-export const deviceAuthorizations = pgTable(
-  'device_authorizations',
-  {
-    id: uuid('id').primaryKey(),
-    deviceCodeHash: text('device_code_hash').notNull(),  // sha-256 of the device_code secret
-    userCode: text('user_code').notNull(),               // human-typable, e.g. "WDJB-MZHT"
-    status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'denied' | 'consumed'
-    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }), // set on approval
-    clientLabel: text('client_label'),                   // optional hint from the CLI (hostname); displayed as untrusted
-    requesterIp: text('requester_ip'),                   // captured at /api/device/authorize; nullable when unknown
-    intervalSeconds: integer('interval_seconds').notNull().default(5),
-    lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => ({
-    byDeviceHash: uniqueIndex('device_auth_device_code_hash_unique').on(t.deviceCodeHash),
-    byUserCode: uniqueIndex('device_auth_user_code_unique').on(t.userCode),
-    byExpiry: index('device_auth_expires_at_idx').on(t.expiresAt),
   }),
 );
 
@@ -242,13 +227,19 @@ export const oauthClients = pgTable(
   }),
 );
 
-export const oauthConsents = pgTable(
+// An OAuth grant: one per (user, client). Codes and tokens point at it;
+// deleting it revokes them all (auth/oauth/grants.ts).
+// The SQL name predates grants.
+export const oauthGrants = pgTable(
   'oauth_consents',
   {
     id: uuid('id').primaryKey(),
     userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     clientId: text('client_id').notNull().references(() => oauthClients.clientId, { onDelete: 'cascade' }),
-    scopes: jsonb('scopes').$type<string[]>().notNull(),
+    scopes: jsonb('scopes').$type<string[]>().notNull(),           // fine scopes (the grant's ceiling)
+    label: text('label').notNull().default(''),                    // '' = show the client name
+    resourcePath: text('resource_path').notNull().default('/mcp'), // '/' or '/mcp'
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -268,6 +259,8 @@ export const oauthAuthorizationCodes = pgTable(
     codeChallenge: text('code_challenge').notNull(),
     codeChallengeMethod: text('code_challenge_method').notNull(),          // 'S256'
     scopes: jsonb('scopes').$type<string[]>().notNull(),
+    grantId: uuid('grant_id').references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    resourcePath: text('resource_path'),                                   // null = '/mcp'
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     consumedAt: timestamp('consumed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -286,6 +279,8 @@ export const oauthAccessTokens = pgTable(
     userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     clientId: text('client_id').notNull().references(() => oauthClients.clientId, { onDelete: 'cascade' }),
     scopes: jsonb('scopes').$type<string[]>().notNull(),
+    grantId: uuid('grant_id').references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    resourcePath: text('resource_path'),                                   // null = '/mcp'
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -304,6 +299,8 @@ export const oauthRefreshTokens = pgTable(
     userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     clientId: text('client_id').notNull().references(() => oauthClients.clientId, { onDelete: 'cascade' }),
     scopes: jsonb('scopes').$type<string[]>().notNull(),
+    grantId: uuid('grant_id').references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    resourcePath: text('resource_path'),                                   // null = '/mcp'
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     rotatedAt: timestamp('rotated_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
@@ -314,6 +311,26 @@ export const oauthRefreshTokens = pgTable(
     byFamily: index('oauth_refresh_tokens_family_idx').on(t.familyId),
   }),
 );
+
+// A pending consent: single-use, bound to the browser
+// session that saw the page, and fixing client, requested scopes and resource.
+export const oauthConsentRequests = pgTable('oauth_consent_requests', {
+  id: uuid('id').primaryKey(),
+  csrfHash: text('csrf_hash').notNull().unique(),
+  sessionId: text('session_id').notNull().references(() => sessions.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  clientId: text('client_id').notNull().references(() => oauthClients.clientId, { onDelete: 'cascade' }),
+  redirectUri: text('redirect_uri'),
+  codeChallenge: text('code_challenge'),
+  state: text('state'),
+  requested: text('requested').array().notNull(),
+  resourcePath: text('resource_path').notNull().default('/mcp'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  // An unverified client's step 1: the person confirmed they started the sign-in.
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const folders = pgTable(
   'folders',

@@ -1,9 +1,9 @@
 import type { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { AppVariables, AppDeps } from '../app.ts';
 import { logger } from '../logger.ts';
-import type { CommentBodyRequest, CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
+import type { CommentBodyRequest, CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
 import { threads, comments, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
@@ -14,7 +14,10 @@ import {
   canRead,
   canComment,
   loadCollaboratorRole,
+  mayEditComment,
 } from '../lib/permissions.ts';
+import { viaDTO } from '../lib/provenance.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 async function loadDocContextForThread(
   threadId: string,
@@ -75,6 +78,7 @@ interface ThreadRow {
   resolvedAt: Date | null;
   resolvedBy: string | null;
   resolvedByDisplayName: string | null;
+  resolvedVia: Provenance | null;
   createdAt: Date;
 }
 
@@ -88,6 +92,7 @@ interface CommentRow {
   createdAt: Date;
   updatedAt: Date | null;
   deletedAt: Date | null;
+  via: Provenance | null;
 }
 
 function commentToDTO(row: CommentRow): CommentDTO {
@@ -102,6 +107,7 @@ function commentToDTO(row: CommentRow): CommentDTO {
     updatedAt: row.updatedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     mentions: row.mentions,
+    via: viaDTO(row.via),
   };
 }
 
@@ -119,6 +125,7 @@ async function loadCommentDTO(commentId: string): Promise<CommentDTO | null> {
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
       deletedAt: comments.deletedAt,
+      via: comments.via,
     })
     .from(comments)
     .innerJoin(users, eq(users.id, comments.authorId))
@@ -135,6 +142,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       resolvedAt: threads.resolvedAt,
       resolvedBy: threads.resolvedBy,
       resolvedByDisplayName: users.displayName,
+      resolvedVia: threads.resolvedVia,
       createdAt: threads.createdAt,
     })
     .from(threads)
@@ -153,6 +161,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
       deletedAt: comments.deletedAt,
+      via: comments.via,
     })
     .from(comments)
     .innerJoin(users, eq(users.id, comments.authorId))
@@ -166,6 +175,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
     resolvedByDisplayName: row.resolvedByDisplayName,
+    resolvedVia: viaDTO(row.resolvedVia),
     createdAt: row.createdAt.toISOString(),
     comments: commentRows.map(commentToDTO),
   };
@@ -248,19 +258,22 @@ export function registerCommentRoutes(
       .map((r) => r.author_id)
       .filter((id) => id !== user.id && !mentionSet.has(id));
 
-    await db.transaction(async (tx) => {
+    await transactionWithRecord(user, async (tx, record) => {
       await tx.insert(comments).values({
         id: commentId,
         threadId,
         authorId: user.id,
         body: validation.body,
         mentions: cleanedMentions,
+        via: user.via,
       });
-      // Auto-reopen if resolved (no-op when not resolved).
-      await tx
+      // A reply reopens a resolved thread, and that is recorded like a reopen.
+      const reopened = await tx
         .update(threads)
-        .set({ resolvedAt: null, resolvedBy: null })
-        .where(eq(threads.id, threadId));
+        .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
+        .where(and(eq(threads.id, threadId), isNotNull(threads.resolvedAt)))
+        .returning({ id: threads.id });
+      if (reopened.length > 0) record({ documentId: threadCtx.doc_id, type: 'thread-reopened', payload: { threadId } });
     });
 
     void deps.notifier
@@ -320,7 +333,7 @@ export function registerCommentRoutes(
 
     const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
     if (!existing) return c.json({ error: 'not_found' }, 404);
-    if (existing.authorId !== user.id) return c.json({ error: 'forbidden' }, 403);
+    if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
     if (existing.deletedAt !== null) return c.json({ error: 'conflict' }, 409);
 
     // Diff mentions: only newly-added ones trigger a notification.
@@ -328,10 +341,13 @@ export function registerCommentRoutes(
     const newlyAdded = cleanedMentions.filter((id) => !previous.has(id));
 
     const updatedAt = new Date();
-    await db
-      .update(comments)
-      .set({ body: validation.body, mentions: cleanedMentions, updatedAt })
-      .where(eq(comments.id, commentId));
+    await transactionWithRecord(user, async (tx, record) => {
+      await tx
+        .update(comments)
+        .set({ body: validation.body, mentions: cleanedMentions, updatedAt })
+        .where(eq(comments.id, commentId));
+      record({ documentId: ctx.docId, type: 'comment-edited', payload: { threadId: existing.threadId, commentId } });
+    });
 
     if (newlyAdded.length > 0) {
       const [editCtx] = (await db.execute(sql`
@@ -381,9 +397,12 @@ export function registerCommentRoutes(
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
     const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
     if (!existing) return c.json({ error: 'not_found' }, 404);
-    if (existing.authorId !== user.id) return c.json({ error: 'forbidden' }, 403);
+    if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
     if (existing.deletedAt === null) {
-      await db.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, commentId));
+      await transactionWithRecord(user, async (tx, record) => {
+        await tx.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, commentId));
+        record({ documentId: ctx.docId, type: 'comment-deleted', payload: { threadId: existing.threadId, commentId } });
+      });
     }
     const dto = await loadCommentDTO(commentId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
@@ -411,7 +430,7 @@ export function registerCommentRoutes(
 
     const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
     if (!existing) return c.json({ error: 'not_found' }, 404);
-    if (existing.authorId !== user.id) return c.json({ error: 'forbidden' }, 403);
+    if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
 
     if (existing.deletedAt !== null) {
       const elapsedMs = Date.now() - existing.deletedAt.getTime();
@@ -426,7 +445,10 @@ export function registerCommentRoutes(
           409,
         );
       }
-      await db.update(comments).set({ deletedAt: null }).where(eq(comments.id, commentId));
+      await transactionWithRecord(user, async (tx, record) => {
+        await tx.update(comments).set({ deletedAt: null }).where(eq(comments.id, commentId));
+        record({ documentId: ctx.docId, type: 'comment-restored', payload: { threadId: existing.threadId, commentId } });
+      });
       logger.info({ commentId, userId: user.id }, 'comment delete undone');
     }
 

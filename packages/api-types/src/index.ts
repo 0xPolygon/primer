@@ -8,6 +8,12 @@
  * parent-side companion protocol module).
  */
 
+import type { ApiTokenScope, ConsentScope } from './scopes.js';
+import type { ProvenanceDTO } from './provenance.js';
+
+export * from './scopes.js';
+export * from './provenance.js';
+
 // ───────────────────── Anchor shapes (wire contract) ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts. These are stored in
 // threads.anchor and returned by the threads endpoints, so they live here
@@ -176,6 +182,7 @@ export interface CommentDTO {
   updatedAt: string | null;
   deletedAt: string | null;
   mentions: string[];
+  via: ProvenanceDTO | null;
 }
 
 /** How long after deleting a comment its author may still undo the delete.
@@ -190,6 +197,7 @@ export interface ThreadDTO {
   resolvedAt: string | null;
   resolvedBy: string | null;
   resolvedByDisplayName: string | null;
+  resolvedVia: ProvenanceDTO | null;
   createdAt: string;
   comments: CommentDTO[];
 }
@@ -327,81 +335,11 @@ export interface AdminStatsResponse {
   operational: AdminOperationalBlock;
 }
 
-export interface DeviceAuthorizeResponse {
-  deviceCode: string;
-  userCode: string;
-  verificationUri: string;
-  verificationUriComplete: string;
-  expiresIn: number;
-  interval: number;
-}
-
-export interface DeviceTokenSuccess {
-  token: string;
-  tokenPrefix: string;
-  tokenId: string;
-  expiresAt: string | null;
-}
-
-export interface DeviceTokenPending {
-  error: 'authorization_pending' | 'slow_down' | 'expired_token' | 'access_denied' | 'invalid_grant';
-}
-
-export interface DevicePendingResponse {
-  clientLabel: string | null;
-  requesterIp: string | null;
-  createdAt: string;
-  expiresAt: string;
-}
-
-export interface DeviceApproveResponse {
-  clientLabel: string | null;
-  requesterIp: string | null;
-  createdAt: string;
-}
-
-/**
- * Permissions an API token can be limited to. A token minted with `scopes`
- * may call only the routes and MCP tools those scopes grant; everything else
- * answers 403 `insufficient_scope`. A scope only narrows what the user's
- * role on a document already allows; it never grants access the role doesn't
- * have. Some operations have no scope at all and are never reachable with a
- * scoped token: deleting or restoring documents, making a document
- * org-visible, external sharing, folders, and token management.
- */
-export const API_TOKEN_SCOPES = [
-  'documents:read',
-  'documents:write',
-  'comments:write',
-  'events:write',
-  'collaborators:manage',
-  'users:read',
-] as const;
-
-export type ApiTokenScope = (typeof API_TOKEN_SCOPES)[number];
-
-export const API_TOKEN_SCOPE_DESCRIPTIONS: Record<ApiTokenScope, string> = {
-  'documents:read': 'Read documents, versions, content, comments, and events',
-  'documents:write':
-    'Create documents, upload versions, edit titles, descriptions, and version notes, and make documents private, where your role on the document allows it',
-  'comments:write': 'Create, edit, resolve, and delete comments where your role on the document allows it',
-  'events:write':
-    'Write structured document events where your role on the document allows it (the owner, an editor or a responder)',
-  'collaborators:manage':
-    'Change who can access documents you own: list, add, change, and remove collaborators',
-  'users:read': 'Look up and search users',
-};
-
-export function isApiTokenScope(value: unknown): value is ApiTokenScope {
-  return typeof value === 'string' && (API_TOKEN_SCOPES as readonly string[]).includes(value);
-}
-
 export interface ApiTokenSummary {
   id: string;
   name: string;
   tokenPrefix: string;
-  /** null = unrestricted (every route an API token may call). */
-  scopes: ApiTokenScope[] | null;
+  scopes: ApiTokenScope[];
   createdAt: string;
   lastUsedAt: string | null;
   expiresAt: string | null;
@@ -414,8 +352,39 @@ export interface ApiTokensListResponse {
 
 export interface CreateTokenRequest {
   name: string;
-  /** Omit for an unrestricted token. Must be non-empty when present. */
-  scopes?: ApiTokenScope[];
+  /** Required. Consent bundles or fine scopes; personal keys may also send
+   *  'full' for every scope. */
+  scopes: (ApiTokenScope | ConsentScope)[] | 'full';
+  /** ISO time; absent = 90 days from now; null = never expires. */
+  expiresAt?: string | null;
+}
+
+/** One credential acting for the signed-in person: an API key or an OAuth
+ *  grant. GET /api/authorizations lists both. */
+export interface AuthorizationSummary {
+  kind: 'api_key' | 'oauth_grant';
+  id: string;
+  label: string;
+  scopes: ApiTokenScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  /** OAuth grants: the registered client's (unverified) name. */
+  clientName?: string;
+  /** API keys: the key's visible prefix (shown as `primer_pat_<prefix>…`). */
+  tokenPrefix?: string;
+}
+
+export interface AuthorizationsListResponse {
+  authorizations: AuthorizationSummary[];
+}
+
+/** PATCH /api/authorizations/:kind/:id (session only). `scopes` narrows an
+ *  OAuth grant: bundles or fine scopes, a non-empty subset of what it holds;
+ *  widening goes through consent again. */
+export interface UpdateAuthorizationRequest {
+  label?: string;
+  scopes?: (ApiTokenScope | ConsentScope)[];
 }
 
 /**
@@ -584,6 +553,50 @@ export const MAX_EVENT_PAYLOAD_BYTES = 256 * 1024;
 /** Maximum events per POST batch (the batch cap is Primer's to own). */
 export const MAX_EVENTS_PER_BATCH = 100;
 
+/** Primer's own events live in this namespace. Only the server writes there
+ *  (or beneath it); a client write is refused. */
+export const PRIMER_EVENT_NAMESPACE = 'primer';
+
+/** A person as a record names them: as they were when the change was made. */
+export interface RecordPerson {
+  id: string;
+  email: string;
+  name: string;
+}
+
+/** The changes Primer records as events in `primer` (spec D7). Each row's
+ *  `authorId` is the principal and `via` says which authorization made the
+ *  change. They carry audience `author`: the acting principal and the
+ *  document owner read them. Payloads carry the facts themselves, so a record
+ *  reads correctly after the rows it names change; comment records carry ids,
+ *  never bodies. */
+export interface PrimerEventPayloads {
+  'document-created': { title: string; visibility: 'org' | 'private' };
+  'document-updated': {
+    title?: { from: string; to: string };
+    description?: { from: string | null; to: string | null };
+  };
+  'visibility-changed': { from: 'org' | 'private'; to: 'org' | 'private' };
+  'document-deleted': { title: string };
+  'document-restored': { title: string };
+  'version-added': { versionNumber: number };
+  'version-note-updated': { versionNumber: number; note: string | null };
+  'collaborator-added': { person: RecordPerson; role: CollaboratorRole };
+  'collaborator-role-changed': { person: RecordPerson; from: CollaboratorRole; to: CollaboratorRole };
+  'collaborator-removed': { person: RecordPerson; role: CollaboratorRole };
+  'external-share-created': { shareId: string };
+  'external-share-revoked': { shareId: string };
+  'external-share-published': { shareId: string; versionNumber: number };
+  'external-recipient-added': { shareId: string; recipientId: string; email: string };
+  'external-recipient-removed': { shareId: string; recipientId: string; email: string };
+  'thread-reopened': { threadId: string };
+  'comment-edited': { threadId: string; commentId: string };
+  'comment-deleted': { threadId: string; commentId: string };
+  'comment-restored': { threadId: string; commentId: string };
+}
+
+export type PrimerEventType = keyof PrimerEventPayloads;
+
 /** One event as submitted by a writer (each event in a batch carries its own
  *  namespace/type/payload/audience; `versionId` is optional write-time
  *  provenance — the version that was the entry point when the row was
@@ -613,6 +626,7 @@ export interface EventRowDTO {
   type: string;
   payload: unknown;
   createdAt: string; // ISO
+  via: ProvenanceDTO | null;
 }
 
 /** POST /api/documents/:id/events — the body is uniformly a batch (a single

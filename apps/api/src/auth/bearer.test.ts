@@ -13,6 +13,12 @@ import {
   type UserResolver,
 } from './resolver.ts';
 import { createSession } from './session.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../app.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
 
 interface Captured {
   user: string | null;
@@ -84,6 +90,7 @@ describe('makeBearerResolver', () => {
       name: 'test token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
     });
 
     const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
@@ -100,6 +107,7 @@ describe('makeBearerResolver', () => {
       name: 'revoked token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
       revokedAt: new Date(),
     });
 
@@ -117,6 +125,7 @@ describe('makeBearerResolver', () => {
       name: 'expired token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
       expiresAt: new Date(Date.now() - 60_000),
     });
 
@@ -134,6 +143,7 @@ describe('makeBearerResolver', () => {
       name: 'future-expiry token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
       expiresAt: new Date(Date.now() + 60 * 60_000),
     });
 
@@ -152,6 +162,7 @@ describe('makeBearerResolver', () => {
       name: 'touch-me token',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
     });
 
     const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
@@ -230,6 +241,35 @@ describe('composeResolvers', () => {
     expect(got.authMethod).toBe('cookie');
   });
 
+  it('invalid bearer never falls back to the session', async () => {
+    const userId = await seedUser();
+    const { token, tokenHash, tokenPrefix } = generateToken();
+    await db.insert(apiTokens).values({
+      id: randomUUID(),
+      userId,
+      name: 'revoked',
+      tokenHash,
+      tokenPrefix,
+      scopes: ['documents:read'],
+      revokedAt: new Date(),
+    });
+    const { id: sid } = await createSession({ userId, userAgent: null });
+    const root = await mkdtemp(join(tmpdir(), 'primer-bearer-'));
+    try {
+      const app = createApp({
+        storage: new FilesystemStorage(root),
+        notifier: new NoopNotifier(),
+        userResolver: composeResolvers(makeBearerResolver(), makeOktaResolver({ cookieName: 'primer_sid' })),
+      });
+      const cookie = `primer_sid=${sid}`;
+      expect((await app.request('/api/me', { headers: { cookie } })).status).toBe(200);
+      const res = await app.request('/api/me', { headers: { cookie, authorization: `Bearer ${token}` } });
+      expect(res.status).toBe(401);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('bearer wins over a valid cookie when the bearer is valid (composeResolvers order)', async () => {
     // Bearer-issuing user.
     const bearerUserId = `b-${Math.random().toString(36).slice(2, 8)}`;
@@ -245,6 +285,7 @@ describe('composeResolvers', () => {
       name: 'compose-bearer-wins',
       tokenHash,
       tokenPrefix,
+      scopes: ['documents:read'],
     });
 
     // Cookie-issuing user (different identity, never used).

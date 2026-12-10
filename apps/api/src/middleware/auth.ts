@@ -1,17 +1,17 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
 
 export const PUBLIC_PATHS = new Set([
   '/api/health',
   '/api/ready',
   '/auth/login',
   '/auth/callback',
-  '/api/device/authorize',
-  '/api/device/token',
   '/oauth/register',
   '/oauth/authorize',
   '/oauth/consent',
+  '/oauth/consent/confirm',
   '/oauth/token',
   '/oauth/revoke',
 ]);
@@ -82,8 +82,14 @@ export function authMiddleware(
 
     const user = await resolver(c);
     if (user) {
-      c.set('user', user);
-      return next();
+      if (user.via) c.set('user', { ...user, via: user.via });
+      else if (c.get('authMethod') === 'bearer') throw new Error('bearer resolver returned no provenance');
+      else c.set('user', { ...user, via: sessionProvenance(user.id) });
+      await next();
+      // After the handler, so it reaches every response, however it was built.
+      const cookie = c.get('setCookie');
+      if (cookie) c.header('set-cookie', cookie, { append: true });
+      return;
     }
 
     if (isApiPath(path) || path.startsWith('/auth/') || path === '/mcp') {
@@ -102,7 +108,6 @@ export function authMiddleware(
       }
       return c.json({ error: 'unauthenticated' }, 401);
     }
-    const returnTo = encodeURIComponent(path);
-    return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
+    return c.redirect(`/auth/login?return_to=${encodeURIComponent(path)}`, 302);
   };
 }

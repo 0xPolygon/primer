@@ -4,10 +4,20 @@ import { db } from '../db/client.ts';
 import { apiTokens } from '../db/schema.ts';
 import { generateToken } from '../auth/tokens.ts';
 import type { ApiTokenScope, ApiTokenSummary, CreateTokenResponse } from '@polygonlabs/primer-api-types';
-import { parseRequestedScopes, parseStoredScopes } from '../auth/scopes.ts';
+import {
+  canonicalScopes,
+  expandBundles,
+  FULL_ACCESS,
+  isApiTokenScope,
+  isConsentScope,
+} from '@polygonlabs/primer-api-types';
+import { parseStoredScopes } from '../auth/scopes.ts';
+import { recheckAccess } from '../auth/revocation.ts';
 
 export const MAX_ACTIVE_TOKENS_PER_USER = 25;
 export const MAX_TOKEN_NAME_LENGTH = 100;
+/** A new key's expiry when the request names none (D5). */
+export const DEFAULT_KEY_TTL_DAYS = 90;
 
 export interface TokenRow {
   id: string;
@@ -70,36 +80,74 @@ export function parseTokenName(raw: unknown): string | null {
   return name;
 }
 
+export type ParsedCreateToken =
+  | { ok: true; name: string; scopes: ApiTokenScope[]; expiresAt: Date | null }
+  | { ok: false; error: 'invalid_name' | 'invalid_scopes' | 'scopes_required' | 'invalid_expiry' };
+
 /**
- * Validates a create-token request body ({ name, scopes? }). Returns the
- * error code to answer 400 with, or the parsed values.
+ * Validates a create-token request body ({ name, scopes, expiresAt? }).
+ * Scopes are required: bundle or fine names, or 'full' where `allowFull`.
+ * `expiresAt` absent = 90 days from now (never where `defaultExpiry` is false:
+ * admin service tokens keep master's behaviour); null = never; a string must
+ * be a future ISO time.
  */
 export function parseCreateTokenBody(
   raw: unknown,
-): { ok: true; name: string; scopes: ApiTokenScope[] | null } | { ok: false; error: 'invalid_name' | 'invalid_scopes' } {
-  const body = (raw ?? null) as { name?: unknown; scopes?: unknown } | null;
+  opts: { allowFull: boolean; defaultExpiry: boolean },
+): ParsedCreateToken {
+  const body = (raw ?? null) as { name?: unknown; scopes?: unknown; expiresAt?: unknown } | null;
   const name = parseTokenName(body?.name);
   if (name === null) return { ok: false, error: 'invalid_name' };
-  const scopes = parseRequestedScopes(body?.scopes);
-  if (!scopes.ok) return { ok: false, error: 'invalid_scopes' };
-  return { ok: true, name, scopes: scopes.scopes };
+
+  const rawScopes = body?.scopes;
+  let scopes: ApiTokenScope[];
+  if (rawScopes === undefined) {
+    return { ok: false, error: 'scopes_required' };
+  } else if (rawScopes === 'full') {
+    if (!opts.allowFull) return { ok: false, error: 'invalid_scopes' };
+    scopes = [...FULL_ACCESS];
+  } else if (Array.isArray(rawScopes) && rawScopes.length > 0) {
+    if (!rawScopes.every((s) => isApiTokenScope(s) || isConsentScope(s))) {
+      return { ok: false, error: 'invalid_scopes' };
+    }
+    scopes = canonicalScopes([
+      ...rawScopes.filter(isApiTokenScope),
+      ...expandBundles(rawScopes.filter(isConsentScope)),
+    ]);
+  } else {
+    return { ok: false, error: 'invalid_scopes' };
+  }
+
+  let expiresAt: Date | null;
+  const rawExpiry = body?.expiresAt;
+  if (rawExpiry === undefined) {
+    expiresAt = opts.defaultExpiry ? new Date(Date.now() + DEFAULT_KEY_TTL_DAYS * 86_400_000) : null;
+  } else if (rawExpiry === null) {
+    expiresAt = null;
+  } else if (typeof rawExpiry === 'string' && !Number.isNaN(Date.parse(rawExpiry)) && Date.parse(rawExpiry) > Date.now()) {
+    expiresAt = new Date(rawExpiry);
+  } else {
+    return { ok: false, error: 'invalid_expiry' };
+  }
+  return { ok: true, name, scopes, expiresAt };
 }
 
 /**
- * Mints a never-expiring API token for `userId`, limited to `scopes`
- * (null = unrestricted). Returns 'token_limit' when
+ * Mints an API token for `userId`, limited to `scopes`, expiring at
+ * `expiresAt` (null = never). Returns 'token_limit' when
  * the user is at the active-token cap. The plaintext token in the result is
  * shown to the caller exactly once and never stored.
  */
 export async function mintTokenForUser(
   userId: string,
   name: string,
-  scopes: ApiTokenScope[] | null,
+  scopes: ApiTokenScope[],
+  expiresAt: Date | null,
 ): Promise<CreateTokenResponse | 'token_limit'> {
   const countRows = (await db.execute(sql`
     SELECT count(*)::int AS count
     FROM api_tokens
-    WHERE user_id = ${userId} AND revoked_at IS NULL
+    WHERE user_id = ${userId} AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
   `)) as unknown as { count: number }[];
   if ((countRows[0]?.count ?? 0) >= MAX_ACTIVE_TOKENS_PER_USER) {
     return 'token_limit';
@@ -116,7 +164,7 @@ export async function mintTokenForUser(
     tokenPrefix: minted.tokenPrefix,
     scopes,
     createdAt,
-    expiresAt: null, // never expires; revoke-only lifecycle
+    expiresAt,
   });
 
   // CRITICAL: do NOT log the token plaintext, token hash, or response body.
@@ -129,7 +177,7 @@ export async function mintTokenForUser(
       scopes,
       createdAt,
       lastUsedAt: null,
-      expiresAt: null,
+      expiresAt,
       revokedAt: null,
     }),
   };
@@ -142,10 +190,10 @@ export async function mintTokenForUser(
  */
 export async function revokeTokenForUser(userId: string, id: string): Promise<boolean> {
   const rows = (await db.execute(sql`
-    SELECT id FROM api_tokens
+    SELECT id, token_hash AS "tokenHash" FROM api_tokens
     WHERE id = ${id} AND user_id = ${userId}
     LIMIT 1
-  `)) as unknown as { id: string }[];
+  `)) as unknown as { id: string; tokenHash: string }[];
   if (rows.length === 0) return false;
 
   await db.execute(sql`
@@ -153,5 +201,6 @@ export async function revokeTokenForUser(userId: string, id: string): Promise<bo
     SET revoked_at = now()
     WHERE id = ${id} AND user_id = ${userId} AND revoked_at IS NULL
   `);
+  await recheckAccess({ credentialHash: rows[0].tokenHash });
   return true;
 }

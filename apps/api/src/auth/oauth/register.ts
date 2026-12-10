@@ -1,7 +1,11 @@
 import type { Hono } from 'hono';
+import { sanitizeLabel } from '../../lib/actors.ts';
 import { createClient, isRedirectUriAllowed } from './clients.ts';
 
 const ALLOWED_GRANT_TYPES = new Set(['authorization_code', 'refresh_token']);
+const MAX_REDIRECT_URIS = 10;
+
+/** Client registration (RFC 7591) for allow-listed callbacks: public clients, auth code + PKCE only. */
 
 export function registerOAuthRegistrationRoute(app: Hono): void {
   app.post('/oauth/register', async (c) => {
@@ -13,7 +17,7 @@ export function registerOAuthRegistrationRoute(app: Hono): void {
       return c.json({ error: 'invalid_client_metadata', error_description: 'body must be JSON' }, 400);
     }
 
-    const clientName = typeof body.client_name === 'string' ? body.client_name.trim() : '';
+    const clientName = typeof body.client_name === 'string' ? sanitizeLabel(body.client_name) : '';
     const redirectUris = Array.isArray(body.redirect_uris)
       ? body.redirect_uris.filter((s): s is string => typeof s === 'string')
       : [];
@@ -21,8 +25,8 @@ export function registerOAuthRegistrationRoute(app: Hono): void {
       ? body.grant_types.filter((s): s is string => typeof s === 'string')
       : ['authorization_code', 'refresh_token'];
 
-    if (clientName.length === 0 || redirectUris.length === 0) {
-      return c.json({ error: 'invalid_client_metadata', error_description: 'client_name and redirect_uris required' }, 400);
+    if (clientName.length === 0 || redirectUris.length === 0 || redirectUris.length > MAX_REDIRECT_URIS) {
+      return c.json({ error: 'invalid_client_metadata', error_description: `client_name and 1 to ${MAX_REDIRECT_URIS} redirect_uris required` }, 400);
     }
     for (const uri of redirectUris) {
       if (!isRedirectUriAllowed(uri)) {

@@ -6,19 +6,28 @@ import { documents, versions } from '../db/schema.ts';
 import { validateUpload } from '../upload/validate.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
-import { db } from '../db/client.ts';
 import { logger } from '../logger.ts';
+import { resolveCreateVisibility } from '../lib/permissions.ts';
+import { insufficientScope, tokenScopes } from '../auth/scopes.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 export function registerUploadRoute(
   app: Hono<{ Variables: AppVariables }>,
   deps: AppDeps
 ): void {
   app.post('/api/upload', async (c) => {
+    const user = c.get('user');
     const form = await c.req.parseBody();
     const file = form['file'];
     const title = typeof form['title'] === 'string' ? form['title'] : '';
     const description =
       typeof form['description'] === 'string' ? form['description'] : undefined;
+    const requested = form['visibility'];
+    if (requested !== undefined && requested !== 'org' && requested !== 'private') {
+      return c.json({ error: 'invalid_body', message: "visibility must be 'org' or 'private'" }, 400);
+    }
+    const visibility = resolveCreateVisibility(user, tokenScopes(c), requested);
+    if (typeof visibility !== 'string') return insufficientScope(c, visibility.missing);
 
     let bytes: Uint8Array | undefined;
     let filename = '';
@@ -83,12 +92,13 @@ export function registerUploadRoute(
     await deps.storage.put(storageKey, transformedBytes);
 
     try {
-      await db.transaction(async (tx) => {
+      await transactionWithRecord(user, async (tx, record) => {
         await tx.insert(documents).values({
           id: documentId,
           title: validated.title,
           description: validated.description,
-          uploaderId: c.get('user').id,
+          uploaderId: user.id,
+          visibility,
         });
         await tx.insert(versions).values({
           id: versionId,
@@ -98,6 +108,7 @@ export function registerUploadRoute(
           sizeBytes: transformedBytes.byteLength,
           versionNote: null,
         });
+        record({ documentId, versionId, type: 'document-created', payload: { title: validated.title, visibility } });
       });
     } catch (err) {
       logger.warn({ err, storageKey }, 'db insert failed; attempting compensating delete');
