@@ -1,6 +1,9 @@
 # Identity as authorizations: design
 
-Status: rev 4. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+Status: rev 5. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+
+Rev 5: callbacks stay on the existing allow-list (the claude.ai connector, plus loopback); client registration is kept
+only in that form, and client ID metadata documents are the planned path (D13).
 
 Rev 4: one way in: every client signs in with the authorization code flow and PKCE, clients register themselves, and
 the device grant and the old device login are removed (D13).
@@ -170,28 +173,32 @@ A session edits and deletes its principal's comments. An authorization edits and
 - A container test runs it inside the built image.
 
 ### D13. One way in
-- Every client signs in with the OAuth authorization code flow and PKCE (S256): the claude.ai connector, other remote
-  MCP clients, self-hosted agent platforms and the stdio MCP server. There is no device grant and no other sign-in
-  flow.
-- Clients register themselves (RFC 7591) at the endpoint the authorization-server metadata advertises. Registration is
-  open and rate-limited. A callback is any `https` URL, or a loopback `http` URL (`127.0.0.1`, `[::1]`, `localhost`) on
-  any port (RFC 8252), with no fragment and no userinfo. `/authorize` matches the callback exactly, a loopback one on
-  any port. Clients are public and PKCE is required. Client ID metadata documents (CIMD) can come later, for clients
-  that are publicly reachable.
-- Why: it is the flow the MCP authorization specification describes, and the one remote MCP servers such as Linear,
-  Notion, Atlassian and Sentry run. One flow means one consent page, one set of safeguards and one code path. A
-  self-hosted platform, including one on a private network or tailnet, registers its own `https` callback: the
-  person's browser must reach it, Primer never does.
+- Every client signs in with the OAuth authorization code flow and PKCE (S256): the claude.ai connector, other MCP
+  clients, self-hosted agent platforms and the stdio MCP server. There is no device grant and no other sign-in flow.
+- Callbacks are limited to the existing allow-list: the claude.ai connector's callback
+  (`https://claude.ai/api/mcp/auth_callback`), plus a loopback `http` callback (`127.0.0.1` or `localhost`) on any port
+  (RFC 8252), with no fragment and no userinfo. The registration endpoint (RFC 7591) accepts only these, and is
+  rate-limited. `/authorize` matches the callback exactly, a loopback one on any port. Clients are public and PKCE is
+  required.
+- Dynamic client registration is deprecated in the MCP authorization specification as of 2026-07-28. Primer keeps it
+  only in this allow-listed form. Client ID metadata documents (CIMD) are the planned path: claude.ai prefers them, and
+  they let Primer retire registration before the specification removes it (no earlier than 2027-07-28).
+- Why: it is the flow the MCP authorization specification describes. One flow means one consent page, one set of
+  safeguards and one code path; a fixed allow-list keeps every callback either a known client or the person's own
+  computer.
+- Self-hosted agent platforms sign in through a loopback callback, like any native app; no instance registers its own
+  callback.
 - The stdio MCP server is a fixed public client (`primer-mcp`, registered with a loopback callback). It listens on
   `127.0.0.1` on a free port, opens the browser, and receives the code there.
 - A client with no browser at hand (a CLI on a remote machine or in an SSH session) uses a scoped key from settings
   (D5).
 - Risks and safeguards:
-  - Client impersonation: anyone can register any name. The consent page marks every client unverified, except the
-    claude.ai connector (its known callback, registered alone), which is shown under its known name.
-  - Consent phishing: anyone can send a person a link to the consent page for a client they registered. The page shows
-    first and prominently where approving sends the access (the callback host), then the signed-in account and the
-    scopes. A malformed request shows an error on Primer rather than redirecting to the callback.
+  - Loopback impersonation: anyone can register a loopback client under any name. The consent page marks every client
+    unverified, except the claude.ai connector (its known callback, registered alone), which is shown under its known
+    name. It shows first and prominently where approving sends the access (the callback host), and for a loopback
+    callback warns that the access returns to a program on this computer, to approve only if the person started the
+    sign-in there. A malformed request shows an error on Primer rather than redirecting to the callback. The page
+    cannot be framed.
   - Silent consent reuse: an existing grant that covers the request skips the page only for a verified client, for the
     same client and its registered callback. An unverified client gets the page every time.
   - Code theft: the code goes only to the registered callback, and only the holder of the PKCE verifier redeems it.

@@ -15,6 +15,7 @@ import { sanitizeLabel } from '../../lib/actors.ts';
 import { hasPrimerBearer } from '../bearer.ts';
 import { parseCookie } from '../cookies.ts';
 import { lookupSession } from '../session.ts';
+import { isLoopback } from './clients.ts';
 import type { ResourcePath } from './grants.ts';
 import { hashHex } from './tokens.ts';
 
@@ -151,7 +152,8 @@ const TICKED_BY_DEFAULT: readonly ConsentScope[] = DEFAULT_CONSENT;
  *  for: read, write and share ticked, share_external and delete not, plus a
  *  Full access switch. Anyone can register a client under any name, so the
  *  name is marked unverified unless it is a known client, and the callback
- *  host, where the access goes, is shown first. */
+ *  host, where the access goes, is shown first, with a warning when it is
+ *  this computer. */
 export function renderConsent(
   c: Context,
   opts: {
@@ -164,7 +166,7 @@ export function renderConsent(
 ) {
   const name = sanitizeLabel(opts.clientName);
   const host = new URL(opts.redirectUri).host;
-  const loopback = /^(127\.0\.0\.1|\[::1\]|localhost)(:|$)/.test(host);
+  const loopback = isLoopback(opts.redirectUri);
   const boxes = CONSENT_SCOPES
     .map(
       (b) =>
@@ -183,7 +185,7 @@ export function renderConsent(
     'Authorize access to Primer',
     `<h1>${who} wants access to your Primer documents.</h1>
 <p class="warn">Approving sends this access to <strong>${where}</strong>.${opts.verified ? '' : ' Primer has not checked who runs it.'}</p>
-<p>Signed in as <strong>${esc(opts.account.displayName)}</strong> (${esc(opts.account.email)}).</p>
+${loopback ? '<p class="warn">This app returns to a program on your own computer (localhost). Only approve if you started this sign-in from an app on this computer.</p>\n' : ''}<p>Signed in as <strong>${esc(opts.account.displayName)}</strong> (${esc(opts.account.email)}).</p>
 <p class="note">If you weren&rsquo;t expecting this prompt, or don&rsquo;t recognise that address, click <strong>Deny</strong>.</p>
 <form method="POST" action="/oauth/consent">
 <input type="hidden" name="csrf" value="${esc(opts.csrf)}">
