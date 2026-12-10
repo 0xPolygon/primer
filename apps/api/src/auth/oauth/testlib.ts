@@ -1,4 +1,4 @@
-import { expect } from 'vitest';
+import { afterEach, beforeEach, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -72,3 +72,25 @@ export async function consent(app: App, page: Response, sid: string, action: str
   });
 }
 
+export const PLATFORM_ENV = {
+  OAUTH_PLATFORM_DOMAIN: 'agents.example.com',
+  OAUTH_PLATFORM_NAME: 'Example Agents',
+  OAUTH_PLATFORM_CALLBACK_PATH: '/primer/callback',
+};
+
+/** Sets the hosted platform variables for the tests in this block. */
+export function withHostedPlatform(): void {
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const [k, v] of Object.entries(PLATFORM_ENV)) {
+      saved[k] = process.env[k];
+      process.env[k] = v;
+    }
+  });
+  afterEach(() => {
+    for (const k of Object.keys(PLATFORM_ENV)) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+}

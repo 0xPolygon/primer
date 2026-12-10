@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
 import { registerOAuthRegistrationRoute } from './register.ts';
+import { withHostedPlatform } from './testlib.ts';
 
 async function makeApp(): Promise<Hono> {
   const app = new Hono();
@@ -45,6 +46,23 @@ describe('POST /oauth/register', () => {
     const res = await register('https://agents.example.com/cb');
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe('invalid_redirect_uri');
+  });
+
+  describe('with a hosted platform configured', () => {
+    withHostedPlatform();
+
+    it('accepts an instance callback and refuses one mixed with another host', async () => {
+      const app = await makeApp();
+      const register = (uris: string[]) => app.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Agent', redirect_uris: uris }),
+      });
+      const instance = 'https://alice.agents.example.com/primer/callback';
+      expect((await register([instance])).status).toBe(201);
+      expect((await register(['https://agents.example.com/primer/callback'])).status).toBe(400);
+      expect((await register([instance, 'https://evil.example.com/primer/callback'])).status).toBe(400);
+    });
   });
 
   it('rejects a non-loopback http redirect_uri', async () => {
