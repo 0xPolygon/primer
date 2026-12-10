@@ -3,7 +3,8 @@
 Status: rev 5. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
 
 Rev 5: callbacks stay on the existing allow-list (the claude.ai connector, plus loopback); client registration is kept
-only in that form, and client ID metadata documents are the planned path (D13).
+only in that form, and client ID metadata documents are the planned path (D13); an unverified client's consent takes
+two approvals (D3).
 
 Rev 4: one way in: every client signs in with the authorization code flow and PKCE, clients register themselves, and
 the device grant and the old device login are removed (D13).
@@ -60,6 +61,12 @@ A stored scope list that is empty or contains nothing recognised is refused, nev
 - The person names the grant; the field is pre-filled from the client name.
 - The consent transaction is single-use, bound to the session, and fixes the client, redirect URI, PKCE challenge,
   resource and the scopes offered.
+- An unverified client (every client except the claude.ai connector on its own callback, so every loopback client and
+  the stdio MCP server) takes two separate approvals. Step 1 shows the client name marked unverified, the callback
+  host, the loopback warning and the signed-in account, with an unticked "I started this sign-in myself" box; Continue
+  stays disabled until it is ticked, and the server refuses a continue without it. Step 2 is the scopes page with
+  Allow. The step-1 confirmation is recorded on the consent transaction, and step 2 is refused for a transaction
+  without it. The verified claude.ai connector keeps the single scopes page.
 - A grant's scopes never change in place: approving a different set replaces the grant. Settings can narrow a grant or
   revoke it; widening goes through consent again.
 - A refresh never widens a grant.
@@ -197,8 +204,8 @@ A session edits and deletes its principal's comments. An authorization edits and
     unverified, except the claude.ai connector (its known callback, registered alone), which is shown under its known
     name. It shows first and prominently where approving sends the access (the callback host), and for a loopback
     callback warns that the access returns to a program on this computer, to approve only if the person started the
-    sign-in there. A malformed request shows an error on Primer rather than redirecting to the callback. The page
-    cannot be framed.
+    sign-in there. Before any permission is offered, the person must confirm they started the sign-in themselves (D3).
+    A malformed request shows an error on Primer rather than redirecting to the callback. The page cannot be framed.
   - Silent consent reuse: an existing grant that covers the request skips the page only for a verified client, for the
     same client and its registered callback. An unverified client gets the page every time.
   - Code theft: the code goes only to the registered callback, and only the holder of the PKCE verifier redeems it.
