@@ -1,7 +1,17 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
-import { isLoopback, isRedirectUriAllowed, redirectMatches, verifiedName, getClient, createClient } from './clients.ts';
+import {
+  isLoopback,
+  isRedirectUriAllowed,
+  redirectMatches,
+  verifiedName,
+  getClient,
+  createClient,
+  hostedPlatform,
+  isPlatformCallback,
+} from './clients.ts';
+import { PLATFORM_ENV, withHostedPlatform } from './testlib.ts';
 
 beforeEach(async () => {
   await db.delete(oauthClients);
@@ -61,6 +71,82 @@ describe('verifiedName', () => {
     expect(verifiedName({ redirectUris: [CLAUDE] }, CLAUDE)).toBe('Claude');
     expect(verifiedName({ redirectUris: [CLAUDE, 'https://evil.example.com/cb'] }, CLAUDE)).toBeNull();
     expect(verifiedName({ redirectUris: ['https://evil.example.com/cb'] }, 'https://evil.example.com/cb')).toBeNull();
+  });
+});
+
+describe('hostedPlatform', () => {
+  it('is off when nothing is set, and refuses a half-set or malformed config', () => {
+    expect(hostedPlatform({})).toBeNull();
+    expect(hostedPlatform(PLATFORM_ENV)).toEqual({
+      domain: 'agents.example.com',
+      name: 'Example Agents',
+      callbackPath: '/primer/callback',
+    });
+    expect(hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_DOMAIN: 'Agents.Example.COM' })?.domain).toBe('agents.example.com');
+    expect(() => hostedPlatform({ OAUTH_PLATFORM_DOMAIN: 'agents.example.com' })).toThrow();
+    expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_NAME: '' })).toThrow();
+    expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_DOMAIN: 'com' })).toThrow();
+    expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_DOMAIN: 'https://agents.example.com' })).toThrow();
+    expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_CALLBACK_PATH: 'primer/callback' })).toThrow();
+    expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_CALLBACK_PATH: '/cb?x=1' })).toThrow();
+    expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_CALLBACK_PATH: '/primer/../callback' })).toThrow();
+  });
+});
+
+describe('hosted platform callbacks', () => {
+  const ok = 'https://alice.agents.example.com/primer/callback';
+  const refused = [
+    'https://agents.example.com/primer/callback',
+    'https://a.b.agents.example.com/primer/callback',
+    'https://alice.agents.example.com/other',
+    'https://alice.agents.example.com/primer/callback/',
+    'https://alice.agents.example.com/primer/callback?x=1',
+    'https://alice.agents.example.com/primer/callback#',
+    'http://alice.agents.example.com/primer/callback',
+    'https://alice.agents.example.com:8443/primer/callback',
+    'https://alice.agents.example.com:443/primer/callback',
+    'https://u@alice.agents.example.com/primer/callback',
+    'https://-alice.agents.example.com/primer/callback',
+    'https://alice.agents.example.com.evil.com/primer/callback',
+    'https://aliceagents.example.com/primer/callback',
+  ];
+
+  describe('with the feature off', () => {
+    withHostedPlatform(false);
+
+    it('are refused', () => {
+      expect(isRedirectUriAllowed(ok)).toBe(false);
+      expect(verifiedName({ redirectUris: [ok] }, ok)).toBeNull();
+    });
+  });
+
+  describe('with a platform configured', () => {
+    withHostedPlatform();
+
+    it('accept one DNS label under the domain on the exact path, the host in any case', () => {
+      for (const uri of [ok, 'https://a-1.agents.example.com/primer/callback', 'https://Alice.Agents.Example.com/primer/callback']) {
+        expect({ uri, ok: isRedirectUriAllowed(uri) }).toEqual({ uri, ok: true });
+      }
+    });
+
+    it('refuse the bare domain, two labels, another path, http, a port, userinfo, query and fragment', () => {
+      for (const uri of refused) {
+        expect({ uri, ok: isRedirectUriAllowed(uri) || isPlatformCallback(uri) }).toEqual({ uri, ok: false });
+      }
+    });
+
+    it('name a client by the configured name only when that callback is its sole one', () => {
+      expect(verifiedName({ redirectUris: [ok] }, ok)).toBe('Example Agents');
+      const other = 'https://bob.agents.example.com/primer/callback';
+      expect(verifiedName({ redirectUris: [ok, other] }, ok)).toBeNull();
+      expect(verifiedName({ redirectUris: [ok, 'http://127.0.0.1/cb'] }, ok)).toBeNull();
+      expect(verifiedName({ redirectUris: ['http://127.0.0.1/cb'] }, 'http://127.0.0.1/cb')).toBeNull();
+    });
+
+    it('match exactly at /authorize', () => {
+      expect(redirectMatches([ok], ok)).toBe(true);
+      expect(redirectMatches([ok], 'https://bob.agents.example.com/primer/callback')).toBe(false);
+    });
   });
 });
 

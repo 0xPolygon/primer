@@ -33,6 +33,7 @@ import { registerFolderRoutes } from './routes/folders.ts';
 import { registerDocumentFolderRoutes } from './routes/documentFolder.ts';
 import { registerLibraryRoute } from './routes/library.ts';
 import { registerOAuthRoutes } from './auth/oauth/routes.ts';
+import { hostedPlatform } from './auth/oauth/clients.ts';
 import { registerMcpRoute } from './mcp/routes.ts';
 import { registerHealthRoutes, type DatabaseCheck } from './routes/health.ts';
 import type { Storage } from './storage/types.ts';
@@ -86,6 +87,9 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
     process.env.AUTH_BASE_URL ??
     ''
   ).replace(/\/$/, '');
+
+  // A half-set hosted platform config fails here, at start-up.
+  hostedPlatform();
 
   const resolver = deps.userResolver ?? mockResolver;
   app.use('*', authMiddleware(resolver, issuer.length > 0 ? { issuer } : undefined));

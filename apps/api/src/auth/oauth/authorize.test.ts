@@ -12,6 +12,7 @@ import {
 } from '../../db/schema.ts';
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
 import { createClient } from './clients.ts';
+import { withHostedPlatform } from './testlib.ts';
 import { csrfMiddleware } from '../csrf.ts';
 import { expandBundles } from '@polygonlabs/primer-api-types';
 
@@ -434,5 +435,70 @@ describe('two approvals for an unverified client', () => {
     const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
     const done = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read']]);
     expect(done.status).toBe(302);
+  });
+});
+
+describe('a hosted platform instance is a known client', () => {
+  withHostedPlatform();
+  const INSTANCE = 'https://alice.agents.example.com/primer/callback';
+  const instanceClient = (uris = [INSTANCE]) =>
+    createClient({ clientName: 'Totally Legit App', redirectUris: uris, grantTypes: ['authorization_code', 'refresh_token'] });
+  const open = (clientId: string, sid: string) =>
+    makeApp().request(authorizeUrl(clientId, { redirect_uri: INSTANCE }), { headers: { cookie: `primer_sid=${sid}` } });
+
+  it('gets the single scopes page under the configured name and its host, and approving needs no step 1', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await instanceClient();
+    const res = await open(client.clientId, sid);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('<strong>Example Agents</strong> wants access');
+    expect(html).toContain('alice.agents.example.com');
+    expect(html).not.toContain('Totally Legit App');
+    expect(html).not.toContain('unverified');
+    expect(html).not.toContain('started_here');
+    expect(html).toContain('name="scope"');
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
+    const done = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read']]);
+    expect(done.status).toBe(302);
+    const loc = new URL(done.headers.get('location')!);
+    expect(loc.origin + loc.pathname).toBe(INSTANCE);
+    expect(loc.searchParams.get('code')).toBeTruthy();
+  });
+
+  it('skips the page when a grant already covers the request', async () => {
+    const { userId, sid } = await seedUserAndSession();
+    const client = await instanceClient();
+    await db.insert(oauthGrants).values({
+      id: uuidv7(),
+      userId,
+      clientId: client.clientId,
+      scopes: expandBundles(['read', 'write', 'share']),
+    });
+    const res = await open(client.clientId, sid);
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get('location')!).searchParams.get('code')).toBeTruthy();
+  });
+
+  it('is unverified when it registered a second instance host', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await instanceClient([INSTANCE, 'https://bob.agents.example.com/primer/callback']);
+    const html = await (await open(client.clientId, sid)).text();
+    expect(html).toContain('started_here');
+    expect(html).toContain('Totally Legit App');
+    expect(html).toContain('unverified');
+    expect(html).not.toContain('Example Agents');
+  });
+
+  describe('once the platform is no longer configured', () => {
+    withHostedPlatform(false);
+
+    it('its registered callback gets no new code', async () => {
+      const { sid } = await seedUserAndSession();
+      const client = await instanceClient();
+      const res = await open(client.clientId, sid);
+      expect(res.status).toBe(400);
+      expect(res.headers.get('location')).toBeNull();
+    });
   });
 });
