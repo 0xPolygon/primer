@@ -89,6 +89,7 @@ describe('hostedPlatform', () => {
     expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_DOMAIN: 'https://agents.example.com' })).toThrow();
     expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_CALLBACK_PATH: 'primer/callback' })).toThrow();
     expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_CALLBACK_PATH: '/cb?x=1' })).toThrow();
+    expect(() => hostedPlatform({ ...PLATFORM_ENV, OAUTH_PLATFORM_CALLBACK_PATH: '/primer/../callback' })).toThrow();
   });
 });
 
@@ -110,9 +111,13 @@ describe('hosted platform callbacks', () => {
     'https://aliceagents.example.com/primer/callback',
   ];
 
-  it('are refused while the feature is off', () => {
-    expect(isRedirectUriAllowed(ok)).toBe(false);
-    expect(verifiedName({ redirectUris: [ok] }, ok)).toBeNull();
+  describe('with the feature off', () => {
+    withHostedPlatform(false);
+
+    it('are refused', () => {
+      expect(isRedirectUriAllowed(ok)).toBe(false);
+      expect(verifiedName({ redirectUris: [ok] }, ok)).toBeNull();
+    });
   });
 
   describe('with a platform configured', () => {

@@ -489,4 +489,16 @@ describe('a hosted platform instance is a known client', () => {
     expect(html).toContain('unverified');
     expect(html).not.toContain('Example Agents');
   });
+
+  describe('once the platform is no longer configured', () => {
+    withHostedPlatform(false);
+
+    it('its registered callback gets no new code', async () => {
+      const { sid } = await seedUserAndSession();
+      const client = await instanceClient();
+      const res = await open(client.clientId, sid);
+      expect(res.status).toBe(400);
+      expect(res.headers.get('location')).toBeNull();
+    });
+  });
 });
