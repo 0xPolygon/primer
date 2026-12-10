@@ -23,7 +23,10 @@ export const MCP_CLI_CLIENT_ID = 'primer-mcp';
 const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(?=[/?]|$)/;
 
 /** A callback that returns to a program on the person's own computer. */
-export const isLoopback = (uri: string) => LOOPBACK.test(uri);
+export function isLoopback(uri: string): boolean {
+  const u = URL.parse(uri);
+  return u?.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+}
 
 /** A loopback URI without its port: RFC 8252 lets a native app pick any port. */
 const withoutLoopbackPort = (uri: string) => uri.replace(LOOPBACK, 'http://$1');
@@ -38,15 +41,15 @@ export function isRedirectUriAllowed(uri: string): boolean {
   }
   const authority = uri.split('//')[1]?.split(/[/?]/)[0] ?? '';
   if (uri.includes('#') || authority.includes('@') || parsed.username || parsed.password) return false;
-  return REDIRECT_URI_ALLOWLIST.includes(uri) || isLoopback(uri);
+  return REDIRECT_URI_ALLOWLIST.includes(uri) || LOOPBACK.test(uri);
 }
 
 /** Exact match against a registered URI; for loopback, any port. */
 export function redirectMatches(registered: readonly string[], requested: string): boolean {
   if (registered.includes(requested)) return true;
-  if (!isLoopback(requested) || !URL.canParse(requested)) return false;
+  if (!LOOPBACK.test(requested) || !URL.canParse(requested)) return false;
   const bare = withoutLoopbackPort(requested);
-  return registered.some((r) => isLoopback(r) && withoutLoopbackPort(r) === bare);
+  return registered.some((r) => LOOPBACK.test(r) && withoutLoopbackPort(r) === bare);
 }
 
 /**
