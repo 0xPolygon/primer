@@ -45,7 +45,7 @@ export function hostedPlatform(env: NodeJS.ProcessEnv = process.env): HostedPlat
     throw new Error('OAUTH_PLATFORM_DOMAIN must be a domain such as agents.example.com');
   }
   if (!name) throw new Error('OAUTH_PLATFORM_NAME must be set with OAUTH_PLATFORM_DOMAIN');
-  if (!/^\/[^?#\s\\]*$/.test(callbackPath)) {
+  if (!/^(?:\/[A-Za-z0-9_-]+)+$/.test(callbackPath)) {
     throw new Error('OAUTH_PLATFORM_CALLBACK_PATH must be a path such as /primer/callback');
   }
   return { domain, name, callbackPath };

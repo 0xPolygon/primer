@@ -10,7 +10,7 @@ Set all three, or none (none is the default: the feature is off). Setting only s
 | --- | --- | --- |
 | `OAUTH_PLATFORM_DOMAIN` | `agents.example.com` | The reserved domain. Every host exactly one label under it is one of the platform's instances. |
 | `OAUTH_PLATFORM_NAME` | `Example Agents` | The name the consent page shows for its instances. |
-| `OAUTH_PLATFORM_CALLBACK_PATH` | `/primer/callback` | The one callback path every instance uses. |
+| `OAUTH_PLATFORM_CALLBACK_PATH` | `/primer/callback` | The one callback path every instance uses: `/`-separated segments of letters, digits, `_` and `-`. |
 
 Reserve the domain for the platform's instances. Anything one label under it is shown under the platform's name, so nothing else (such as apps an agent builds) may live there.
 
@@ -21,7 +21,7 @@ A callback is accepted, at registration and at `/oauth/authorize`, only when it 
 - `<label>` is one DNS label (letters, digits and `-`, not starting or ending with `-`); the host is compared without case.
 - Refused: the bare domain, two labels deep, any other path (a trailing `/` included), `http`, any port (an explicit `:443` too), a query, a fragment or userinfo.
 
-`/oauth/authorize` matches the registered callback exactly, as for every other https client.
+`/oauth/authorize` matches the registered callback exactly, as for every other https client, and checks it against the configuration in force: after the domain or path changes, or the variables are removed, callbacks registered under the old setting get no new codes.
 
 ## How an instance signs in
 

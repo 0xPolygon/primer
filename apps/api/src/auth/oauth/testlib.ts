@@ -78,13 +78,14 @@ export const PLATFORM_ENV = {
   OAUTH_PLATFORM_CALLBACK_PATH: '/primer/callback',
 };
 
-/** Sets the hosted platform variables for the tests in this block. */
-export function withHostedPlatform(): void {
+/** Sets the hosted platform variables for the tests in this block (`on`), or clears them. */
+export function withHostedPlatform(on = true): void {
   const saved: Record<string, string | undefined> = {};
   beforeEach(() => {
     for (const [k, v] of Object.entries(PLATFORM_ENV)) {
       saved[k] = process.env[k];
-      process.env[k] = v;
+      if (on) process.env[k] = v;
+      else delete process.env[k];
     }
   });
   afterEach(() => {
