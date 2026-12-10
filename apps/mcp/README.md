@@ -49,7 +49,8 @@ set `PRIMER_API_TOKEN` instead.
 `primer_login` opens your browser and returns the `authorizationUrl`, which
 the agent shows you in case the browser did not open. Review the consent
 page (the client is listed as unverified, and the access goes to an app on
-this computer), pick the access to grant, and approve. `primer_login_status`
+this computer), confirm that you started the sign-in yourself, then pick the
+access to grant and approve. `primer_login_status`
 waits for the redirect and answers `approved`; the token is written to your
 local store, never shown to the agent or printed in the terminal.
 

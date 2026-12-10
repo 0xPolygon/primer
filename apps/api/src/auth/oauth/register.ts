@@ -5,7 +5,7 @@ import { createClient, isRedirectUriAllowed } from './clients.ts';
 const ALLOWED_GRANT_TYPES = new Set(['authorization_code', 'refresh_token']);
 const MAX_REDIRECT_URIS = 10;
 
-/** Open dynamic client registration (RFC 7591): public clients, auth code + PKCE only. */
+/** Client registration (RFC 7591) for allow-listed callbacks: public clients, auth code + PKCE only. */
 
 export function registerOAuthRegistrationRoute(app: Hono): void {
   app.post('/oauth/register', async (c) => {

@@ -423,6 +423,8 @@ export const oauthConsentRequests = pgTable('oauth_consent_requests', {
   requested: text('requested').array().notNull(),
   resourcePath: text('resource_path').notNull().default('/mcp'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  // An unverified client's step 1: the person confirmed they started the sign-in.
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
   consumedAt: timestamp('consumed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
