@@ -274,35 +274,30 @@ describe('POST /oauth/token — grant_type=refresh_token', () => {
     expect(json.refresh_token).not.toBe(refresh);
   });
 
-  it('revokes the whole family on reuse of a rotated refresh token', async () => {
-    const { client, refresh } = await issueInitialTokens();
+  it('revokes the whole grant on reuse of a rotated refresh token', async () => {
+    const { client, userId, refresh } = await issueInitialTokens();
+    const refreshWith = (token: string) =>
+      makeApp().request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: token, client_id: client.clientId }).toString(),
+      });
+    const count = async (table: 'oauth_consents' | 'oauth_access_tokens' | 'oauth_refresh_tokens') =>
+      ((await db.execute(sql`SELECT COUNT(*)::int AS n FROM ${sql.identifier(table)} WHERE user_id = ${userId}`)) as unknown as { n: number }[])[0].n;
     // First refresh — rotates the presented token.
-    await makeApp().request('/oauth/token', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: refresh,
-        client_id: client.clientId,
-      }).toString(),
-    });
+    const first = await refreshWith(refresh);
+    expect(first.status).toBe(200);
+    const rotated = (await first.json()).refresh_token as string;
+    expect([await count('oauth_consents'), await count('oauth_access_tokens'), await count('oauth_refresh_tokens')]).toEqual([1, 2, 2]);
+
     // Replay the original refresh — must trip reuse detection.
-    const replay = await makeApp().request('/oauth/token', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: refresh,
-        client_id: client.clientId,
-      }).toString(),
-    });
+    const replay = await refreshWith(refresh);
     expect(replay.status).toBe(400);
     expect((await replay.json()).error).toBe('invalid_grant');
 
-    const rows = (await db.execute(sql`
-      SELECT revoked_at FROM oauth_refresh_tokens
-    `)) as unknown as { revoked_at: Date | null }[];
-    expect(rows.every((r) => r.revoked_at !== null)).toBe(true);
+    // The grant and every token under it are gone, and the rotated token no longer works.
+    expect([await count('oauth_consents'), await count('oauth_access_tokens'), await count('oauth_refresh_tokens')]).toEqual([0, 0, 0]);
+    expect((await refreshWith(rotated)).status).toBe(400);
   });
 
   it('returns unsupported_grant_type for unknown grants', async () => {

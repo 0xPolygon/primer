@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { AppVariables, AppDeps } from '../app.ts';
 import { logger } from '../logger.ts';
 import type { CommentBodyRequest, CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
@@ -267,6 +267,7 @@ export function registerCommentRoutes(
         mentions: cleanedMentions,
         via: user.via,
       });
+      record({ documentId: threadCtx.doc_id, type: 'comment-created', payload: { threadId, commentId } });
       // A reply reopens a resolved thread, and that is recorded like a reopen.
       const reopened = await tx
         .update(threads)
@@ -400,8 +401,14 @@ export function registerCommentRoutes(
     if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
     if (existing.deletedAt === null) {
       await transactionWithRecord(user, async (tx, record) => {
-        await tx.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, commentId));
-        record({ documentId: ctx.docId, type: 'comment-deleted', payload: { threadId: existing.threadId, commentId } });
+        const deleted = await tx
+          .update(comments)
+          .set({ deletedAt: new Date() })
+          .where(and(eq(comments.id, commentId), isNull(comments.deletedAt)))
+          .returning({ id: comments.id });
+        if (deleted.length > 0) {
+          record({ documentId: ctx.docId, type: 'comment-deleted', payload: { threadId: existing.threadId, commentId } });
+        }
       });
     }
     const dto = await loadCommentDTO(commentId);
@@ -446,8 +453,14 @@ export function registerCommentRoutes(
         );
       }
       await transactionWithRecord(user, async (tx, record) => {
-        await tx.update(comments).set({ deletedAt: null }).where(eq(comments.id, commentId));
-        record({ documentId: ctx.docId, type: 'comment-restored', payload: { threadId: existing.threadId, commentId } });
+        const restored = await tx
+          .update(comments)
+          .set({ deletedAt: null })
+          .where(and(eq(comments.id, commentId), isNotNull(comments.deletedAt)))
+          .returning({ id: comments.id });
+        if (restored.length > 0) {
+          record({ documentId: ctx.docId, type: 'comment-restored', payload: { threadId: existing.threadId, commentId } });
+        }
       });
       logger.info({ commentId, userId: user.id }, 'comment delete undone');
     }

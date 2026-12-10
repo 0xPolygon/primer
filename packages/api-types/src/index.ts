@@ -569,7 +569,8 @@ export interface RecordPerson {
  *  change. They carry audience `author`: the acting principal and the
  *  document owner read them. Payloads carry the facts themselves, so a record
  *  reads correctly after the rows it names change; comment records carry ids,
- *  never bodies. */
+ *  never bodies. A record is written only when the change happened: a no-op
+ *  write (reopening an open thread, setting the same note) records nothing. */
 export interface PrimerEventPayloads {
   'document-created': { title: string; visibility: 'org' | 'private' };
   'document-updated': {
@@ -589,6 +590,16 @@ export interface PrimerEventPayloads {
   'external-share-published': { shareId: string; versionNumber: number };
   'external-recipient-added': { shareId: string; recipientId: string; email: string };
   'external-recipient-removed': { shareId: string; recipientId: string; email: string };
+  /** `quote` is the anchored document text the thread opens on, when the
+   *  anchor captured it; `commentId` names the opening comment. */
+  'thread-created': {
+    threadId: string;
+    commentId: string;
+    anchor: AnchorData['type'];
+    quote: string | null;
+  };
+  'comment-created': { threadId: string; commentId: string };
+  'thread-resolved': { threadId: string };
   'thread-reopened': { threadId: string };
   'comment-edited': { threadId: string; commentId: string };
   'comment-deleted': { threadId: string; commentId: string };

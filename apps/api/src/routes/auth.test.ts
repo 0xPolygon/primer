@@ -185,6 +185,20 @@ describe('POST /auth/logout', () => {
     });
   });
 
+  it('a session due to slide is cleared, not sent again', async () => {
+    await withAuthenticatedApp(async (app, { sid }) => {
+      await db.update(sessions).set({ expiresAt: new Date(Date.now() + 24 * 3600_000) }).where(eq(sessions.id, sid));
+      const res = await app.request('/auth/logout', {
+        method: 'POST',
+        headers: { cookie: `primer_sid=${sid}`, 'x-primer-csrf': '1' },
+      });
+      expect(res.status).toBe(204);
+      const cookies = res.headers.getSetCookie().filter((h) => h.startsWith('primer_sid='));
+      expect(cookies).toHaveLength(1);
+      expect(cookies[0]).toContain('Max-Age=0');
+    });
+  });
+
   it('401 if no session cookie present', async () => {
     await withAuthenticatedApp(async (app) => {
       const res = await app.request('/auth/logout', {

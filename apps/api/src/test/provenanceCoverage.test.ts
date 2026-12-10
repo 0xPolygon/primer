@@ -5,21 +5,20 @@ import {
   type EventRowDTO,
   type EventsListResponse,
   type PrimerEventType,
-  type ThreadsListResponse,
   type UploadResponse,
 } from '@polygonlabs/primer-api-types';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
 import { ROUTE_SCOPES } from '../auth/scopes.ts';
-import { TOOL_NAMES, TOOL_SCOPES } from '../mcp/tools.ts';
+import { TOOL_NAMES } from '../mcp/tools.ts';
 import { asUser, asUserJson } from './harness.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './credentials.ts';
 
 /**
  * D7: every write a token can make leaves a record of which authorization
- * made it, readable through the API: `via` on the comment, the thread's
- * resolution or the event it wrote, or else a `primer` event. COVERED drives
+ * made it, readable from the events API: the event it wrote, or else a
+ * `primer` record event. COVERED drives
  * each write route and MCP write tool through one API key and reads back the
  * `via` it left. Two lists hold the only token-callable writes with no
  * document record, each checked below: SELF, a bearer revoking its own
@@ -93,10 +92,6 @@ async function recorded(app: App, h: Record<string, string>, documentId: string,
   return [rows[rows.length - 1].via];
 }
 
-async function threadsOf(app: App, h: Record<string, string>, versionId: string): Promise<ThreadsListResponse> {
-  return (await (await ok(app.request(`/api/versions/${versionId}/threads`, { headers: h }))).json()) as ThreadsListResponse;
-}
-
 // Ordered: later steps use the state earlier ones leave.
 const COVERED: Record<string, Step> = {
   'POST /api/upload': async (app, h, s) => {
@@ -123,20 +118,24 @@ const COVERED: Record<string, Step> = {
   'POST /api/versions/:versionId/threads': async (app, h, s) => {
     const res = await json(app, h, 'POST', `/api/versions/${s.versionId}/threads`, { anchor: ANCHOR, body: 'opening' });
     s.threadId = ((await res.json()) as { id: string }).id;
-    return [(await threadsOf(app, h, s.versionId)).threads[0].comments[0].via];
+    return recorded(app, h, s.documentId, 'thread-created', s.versionId);
   },
   'POST /api/threads/:threadId/comments': async (app, h, s) => {
     const res = await json(app, h, 'POST', `/api/threads/${s.threadId}/comments`, { body: 'reply' });
     s.commentId = ((await res.json()) as { comment: { id: string } }).comment.id;
-    return [(await threadsOf(app, h, s.versionId)).threads[0].comments.find((c) => c.id === s.commentId)?.via];
+    return recorded(app, h, s.documentId, 'comment-created');
   },
   'POST /api/threads/:threadId/resolve': async (app, h, s) => {
     await json(app, h, 'POST', `/api/threads/${s.threadId}/resolve`);
-    return [(await threadsOf(app, h, s.versionId)).threads[0].resolvedVia];
+    return recorded(app, h, s.documentId, 'thread-resolved');
   },
+  // The resolve's record outlives the reopen that clears the row.
   'POST /api/threads/:threadId/reopen': async (app, h, s) => {
     await json(app, h, 'POST', `/api/threads/${s.threadId}/reopen`);
-    return recorded(app, h, s.documentId, 'thread-reopened');
+    return [
+      ...(await recorded(app, h, s.documentId, 'thread-reopened')),
+      ...(await recorded(app, h, s.documentId, 'thread-resolved')),
+    ];
   },
   'PATCH /api/comments/:commentId': async (app, h, s) => {
     await json(app, h, 'PATCH', `/api/comments/${s.commentId}`, { body: 'edited' });
@@ -234,9 +233,25 @@ const PERSONAL = [
   'PUT /api/documents/:docId/folder',
 ];
 
+/** MCP tools that only read, listed by name: a new tool is a write until it
+ *  is added here or to COVERED. */
+const READ_TOOLS: readonly string[] = [
+  'primer_whoami',
+  'primer_resolve_url',
+  'primer_get_document',
+  'primer_get_version_content',
+  'primer_list_versions',
+  'primer_get_comments',
+  'primer_list_documents',
+  'primer_find_document',
+  'primer_get_document_comments',
+  'primer_get_all_comments',
+  'primer_get_events',
+];
+
 function requiredWrites(): string[] {
   const routes = ROUTE_SCOPES.filter((r) => r.method !== 'GET' && r.path !== '/mcp').map((r) => `${r.method} ${r.path}`);
-  const tools = TOOL_NAMES.filter((t) => TOOL_SCOPES[t] !== null && TOOL_SCOPES[t] !== 'documents:read').map((t) => `tool:${t}`);
+  const tools = TOOL_NAMES.filter((t) => !READ_TOOLS.includes(t)).map((t) => `tool:${t}`);
   return [...routes, ...tools].sort();
 }
 
@@ -382,6 +397,40 @@ describe('write record coverage (D7)', () => {
       // commenter reads none of them.
       expect((await primerEvents(app, actor, d)).map((e) => e.type)).toEqual(['document-updated', 'version-note-updated']);
       expect(await primerEvents(app, asUser(COMMENTER), d)).toEqual([]);
+    });
+  });
+
+  it('thread writes record facts, never comment bodies, and a write that changes nothing records nothing', async () => {
+    await seedPeople();
+    await withCredentialApp(async (app) => {
+      const owner = asUserJson(OWNER);
+      const res = await ok(app.request('/api/upload', { method: 'POST', headers: noJson(owner), body: form('Doc') }));
+      const { documentId: d, versionId } = (await res.json()) as UploadResponse;
+      const created = await json(app, owner, 'POST', `/api/versions/${versionId}/threads`, { anchor: ANCHOR, body: 'secret opening' });
+      const { id: threadId, commentId } = (await created.json()) as { id: string; commentId: string };
+      const replied = await json(app, owner, 'POST', `/api/threads/${threadId}/comments`, { body: 'secret reply' });
+      const replyId = ((await replied.json()) as { comment: { id: string } }).comment.id;
+      for (let i = 0; i < 2; i++) await json(app, owner, 'POST', `/api/threads/${threadId}/resolve`);
+      for (let i = 0; i < 2; i++) await json(app, owner, 'POST', `/api/threads/${threadId}/reopen`);
+      for (let i = 0; i < 2; i++) await json(app, owner, 'PATCH', `/api/versions/${versionId}`, { versionNote: 'same' });
+      await Promise.all([1, 2].map(() => app.request(`/api/comments/${replyId}`, { method: 'DELETE', headers: owner })));
+      await Promise.all([1, 2].map(() => app.request(`/api/documents/${d}`, { method: 'DELETE', headers: owner })));
+      await json(app, owner, 'POST', `/api/documents/${d}/restore`);
+
+      const events = await primerEvents(app, owner, d);
+      expect(JSON.stringify(events)).not.toContain('secret');
+      expect(events.map((e) => [e.type, e.payload])).toEqual([
+        ['document-created', { title: 'Doc', visibility: 'org' }],
+        ['thread-created', { threadId, commentId, anchor: 'text-range', quote: 't' }],
+        ['comment-created', { threadId, commentId: replyId }],
+        ['thread-resolved', { threadId }],
+        ['thread-reopened', { threadId }],
+        ['version-note-updated', { versionNumber: 1, note: 'same' }],
+        ['comment-deleted', { threadId, commentId: replyId }],
+        ['document-deleted', { title: 'Doc' }],
+        ['document-restored', { title: 'Doc' }],
+      ]);
+      expect(events.find((e) => e.type === 'thread-created')?.versionId).toBe(versionId);
     });
   });
 });

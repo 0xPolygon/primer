@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { AppVariables } from '../app.ts';
 import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
 import { documents, versions } from '../db/schema.ts';
@@ -64,8 +64,12 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): v
     if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
 
     await transactionWithRecord(user, async (tx, record) => {
-      await tx.update(versions).set({ versionNote }).where(eq(versions.id, versionId));
-      record({ documentId: row.documentId, versionId, type: 'version-note-updated', payload: { versionNumber: row.versionNumber, note: versionNote } });
+      const changed = await tx
+        .update(versions)
+        .set({ versionNote })
+        .where(and(eq(versions.id, versionId), sql`${versions.versionNote} IS DISTINCT FROM ${versionNote}`))
+        .returning({ id: versions.id });
+      if (changed.length > 0) record({ documentId: row.documentId, versionId, type: 'version-note-updated', payload: { versionNumber: row.versionNumber, note: versionNote } });
     });
 
     const [updated] = await db

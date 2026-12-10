@@ -79,6 +79,12 @@ export const LEGACY_OAUTH_SCOPE = 'primer';
 /** Every fine scope (all five bundles): the "Full access" switch. */
 export const FULL_ACCESS: readonly ApiTokenScope[] = API_TOKEN_SCOPES;
 
+/** Whether `scopes` add up to full access, however they were named ('full',
+ *  all five bundles, or fine scopes). */
+export function isFullAccess(scopes: readonly string[]): boolean {
+  return FULL_ACCESS.every((s) => scopes.includes(s));
+}
+
 /** Fine scopes in canonical (API_TOKEN_SCOPES) order, deduplicated. */
 export function canonicalScopes(scopes: Iterable<ApiTokenScope>): ApiTokenScope[] {
   const set = new Set(scopes);

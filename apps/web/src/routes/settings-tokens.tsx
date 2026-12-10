@@ -283,7 +283,9 @@ function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: Create
     personal ? CONSENT_SCOPE_DESCRIPTIONS[o as ConsentScope] : API_TOKEN_SCOPE_DESCRIPTIONS[o as ApiTokenScope];
   const trimmed = name.trim();
   const nameValid = trimmed.length > 0 && trimmed.length <= MAX_NAME_LENGTH;
-  const scopesValid = full || selected.size > 0;
+  // A service token holds fewer than all the scopes (the server refuses all of them).
+  const allForService = !personal && selected.size === options.length;
+  const scopesValid = full || (selected.size > 0 && !allForService);
   const valid = nameValid && scopesValid;
 
   function toggle(scope: string) {
@@ -369,7 +371,9 @@ function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: Create
         <p className="text-xs text-red-600 dark:text-red-400">Name must be 1–{MAX_NAME_LENGTH} characters.</p>
       )}
       {nameValid && !scopesValid && (
-        <p className="text-xs text-neutral-600 dark:text-neutral-400">Select at least one permission.</p>
+        <p className="text-xs text-neutral-600 dark:text-neutral-400">
+          {allForService ? 'A service token cannot hold every permission: leave at least one out.' : 'Select at least one permission.'}
+        </p>
       )}
       {error && <p className="text-xs text-red-600 dark:text-red-400">Create failed — {error.message}</p>}
     </form>
