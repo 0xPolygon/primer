@@ -16,6 +16,7 @@ export interface GrantRow {
   userId: string;
   clientId: string;
   clientName: string;
+  clientRedirectUris: string[];
   /** As stored; '' = show the client name. See grantLabel. */
   label: string;
   scopes: ApiTokenScope[];
@@ -30,6 +31,7 @@ interface DbGrantRow {
   userId: string;
   clientId: string;
   clientName: string;
+  clientRedirectUris: string[];
   label: string;
   scopes: unknown;
   resourcePath: string | null;
@@ -46,6 +48,7 @@ function toGrant(r: DbGrantRow): GrantRow {
     userId: r.userId,
     clientId: r.clientId,
     clientName: r.clientName,
+    clientRedirectUris: r.clientRedirectUris,
     label: r.label,
     scopes: parseStoredScopes(r.scopes),
     resourcePath: r.resourcePath === '/' ? '/' : '/mcp',
@@ -62,6 +65,7 @@ export function grantLabel(g: Pick<GrantRow, 'label' | 'clientName'>): string {
 
 const SELECT_GRANT = sql`
   SELECT g.id, g.user_id AS "userId", g.client_id AS "clientId", c.client_name AS "clientName",
+         c.redirect_uris AS "clientRedirectUris",
          g.label, g.scopes, g.resource_path AS "resourcePath", g.created_at AS "createdAt",
          g.updated_at AS "updatedAt", g.last_used_at AS "lastUsedAt"
   FROM oauth_consents g
