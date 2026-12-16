@@ -59,6 +59,31 @@ describe('purgeExpiredDocuments', () => {
     }
   });
 
+  it('runs one purge when two instances tick at once', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'primer-purge-lock-'));
+    try {
+      const fs = new FilesystemStorage(root);
+      const { documentId } = await seedExpiredDoc(31, fs);
+      let deletes = 0;
+      const storage = {
+        delete: async (key: string) => {
+          deletes += 1;
+          // Hold the lock long enough that the other tick overlaps it.
+          await new Promise((r) => setTimeout(r, 100));
+          return fs.delete(key);
+        },
+      } as unknown as FilesystemStorage;
+
+      const reports = await Promise.all([purgeExpiredDocuments({ storage }), purgeExpiredDocuments({ storage })]);
+
+      expect(deletes).toBe(1);
+      expect(reports.flatMap((r) => r.purgedDocumentIds)).toEqual([documentId]);
+      expect(await db.select().from(documents).where(eq(documents.id, documentId))).toHaveLength(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('deletes an expired doc and its storage file', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-purge-one-'));
     try {

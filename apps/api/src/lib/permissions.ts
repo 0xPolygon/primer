@@ -112,3 +112,12 @@ export async function loadCollaboratorRoles(
   for (const r of rows) out.set(r.documentId, r.role as CollaboratorRole);
   return out;
 }
+
+/** The principal's role on a document: owner of what they uploaded, otherwise
+ *  their collaborator role, if any. */
+export async function loadEffectiveRole(
+  doc: { id: string; uploaderId: string; visibility: Visibility },
+  actor: { id: string },
+): Promise<EffectiveRole> {
+  return effectiveRole(doc, actor.id, await loadCollaboratorRole(doc.id, actor.id));
+}

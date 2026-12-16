@@ -1,15 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import postgres from 'postgres';
 import type { Context } from 'hono';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AuthUser } from '../app.ts';
 import type { UserResolver } from './resolver.ts';
+import { sql as pg } from '../db/client.ts';
 import { logger } from '../logger.ts';
 
 // Long-lived connections (event streams) authenticate once and then stay
 // open. Everything here keeps them honest: they can re-resolve their
 // credentials, and every handler that removes credentials or access rechecks
-// the affected ones in this process at once. Streams also re-resolve on each
-// keepalive tick.
+// the affected ones at once, on every replica (Postgres NOTIFY). Streams also
+// re-resolve on each keepalive tick, which bounds a missed notification.
 
 /** Who opened a connection, resolved from its request headers. */
 export type ResolvedAuth = {
@@ -93,18 +95,115 @@ function matches(key: AccessKey, match: AccessMatch): boolean {
   return key.credentialHash !== undefined && key.credentialHash === match.credentialHash;
 }
 
-/**
- * Called by every handler that removes credentials or access: matching open
- * connections recheck at once. Never throws: the change it follows has
- * already been made.
- */
-export async function recheckAccess(match: AccessMatch): Promise<void> {
+function isAccessMatch(v: unknown): v is AccessMatch {
+  if (!v || typeof v !== 'object') return false;
+  const o = v as Record<string, unknown>;
+  return ['documentId', 'userId', 'credentialHash', 'grantId'].some((k) => typeof o[k] === 'string' && o[k] !== '');
+}
+
+async function recheckLocal(match: AccessMatch): Promise<void> {
   for (const watcher of watchers) if (matches(watcher.key, match)) watcher.recheck();
   try {
     await Promise.all([...matchers].map((fn) => fn(match)));
   } catch (err) {
     logger.warn({ error: String(err) }, 'recheck after an access change failed');
   }
+}
+
+const CHANNEL = 'primer_access';
+/** Tags this replica's own notifications so its listener skips them. */
+const REPLICA = randomUUID();
+
+/**
+ * Called by every handler that removes credentials or access. Matching
+ * connections here recheck at once; other replicas hear it over NOTIFY.
+ * Never throws: the change it follows has already been made.
+ */
+export async function recheckAccess(match: AccessMatch): Promise<void> {
+  await recheckLocal(match);
+  try {
+    await pg`SELECT pg_notify(${CHANNEL}, ${JSON.stringify({ ...match, origin: REPLICA })})`;
+  } catch (err) {
+    // Other replicas still close it on their next keepalive re-resolve.
+    logger.warn({ error: String(err) }, 'access recheck notify failed');
+  }
+}
+
+/**
+ * LISTENs for rechecks from other replicas on its own connection, and
+ * reconnects with backoff (1 s, doubling to 30 s). After a reconnect every
+ * local connection rechecks, since notifications sent meanwhile are lost.
+ * Returns the stop function; `ready` resolves once the first LISTEN holds.
+ */
+export function startAccessListener(): (() => void) & { ready: Promise<void> } {
+  let stopped = false;
+  let client: postgres.Sql | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  let connectedOnce = false;
+  let markReady: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve;
+  });
+
+  const onNotify = (payload: string) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if ((parsed as { origin?: unknown })?.origin === REPLICA || !isAccessMatch(parsed)) return;
+    void recheckLocal(parsed);
+  };
+
+  const retry = (own: postgres.Sql) => {
+    if (stopped || client !== own) return;
+    client = null;
+    void own.end({ timeout: 0 }).catch(() => undefined);
+    timer = setTimeout(connect, delay);
+    delay = Math.min(delay * 2, 30_000);
+  };
+
+  const connect = async () => {
+    if (stopped) return;
+    const url = process.env.DATABASE_URL;
+    if (!url) return;
+    // `onnotify` is postgres.js's (untyped) hook for notifications on a
+    // connection we LISTEN on ourselves, so we own reconnects.
+    const options = {
+      max: 1,
+      max_lifetime: null,
+      onnotify: (channel: string, payload: string) => {
+        if (channel === CHANNEL) onNotify(payload);
+      },
+      onclose: () => retry(own),
+    } as postgres.Options<Record<string, never>>;
+    const own: postgres.Sql = postgres(url, options);
+    client = own;
+    try {
+      await own.unsafe(`LISTEN ${CHANNEL}`);
+    } catch (err) {
+      logger.warn({ error: String(err) }, 'access listener could not LISTEN; retrying');
+      retry(own);
+      return;
+    }
+    if (stopped) return;
+    delay = 1000;
+    if (connectedOnce) for (const w of watchers) w.recheck();
+    connectedOnce = true;
+    markReady();
+  };
+
+  void connect();
+  const stop = () => {
+    stopped = true;
+    clearTimeout(timer);
+    const own = client;
+    client = null;
+    if (own) void own.end({ timeout: 0 }).catch(() => undefined);
+  };
+  return Object.assign(stop, { ready });
 }
 
 /** What a connection was opened with: its user, how it authenticated and (for

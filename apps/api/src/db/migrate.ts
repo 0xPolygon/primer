@@ -2,6 +2,7 @@ import '../env.ts';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
+import { repairIdentitySchema } from './identityRepair.ts';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,5 +20,6 @@ const migrationClient = postgres(url, { max: 1 });
 const db = drizzle(migrationClient);
 
 await migrate(db, { migrationsFolder });
+await repairIdentitySchema(migrationClient, migrationsFolder);
 console.log('Migrations applied.');
 await migrationClient.end();

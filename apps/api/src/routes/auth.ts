@@ -1,11 +1,12 @@
 import type { Hono } from 'hono';
 import type { AppDeps, AppVariables } from '../app.ts';
 import { serializeCookie, parseCookie, sessionCookieOpts } from '../auth/cookies.ts';
-import { makeDisabledOktaAdapter, type OktaAdapter } from '../auth/okta.ts';
+import { makeDisabledOktaAdapter, type OidcAdapter } from '../auth/okta.ts';
 import { logger } from '../logger.ts';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { createSession, deleteSession } from '../auth/session.ts';
+import { recheckAccess } from '../auth/revocation.ts';
 
 const STATE_COOKIE_MAX_AGE_SEC = 10 * 60;            // 10 minutes
 const DEFAULT_SESSION_COOKIE = 'primer_sid';
@@ -40,10 +41,25 @@ function decodeState(raw: string): StateCookiePayload | null {
   }
 }
 
-function sanitizeReturnTo(input: string | undefined): string {
+// Only same-origin relative paths are accepted: a leading single `/`, no
+// backslashes or control characters (browsers treat `/\evil.com` like
+// `//evil.com`), and the parsed URL must stay on our origin.
+export function sanitizeReturnTo(input: string | undefined): string {
   if (!input) return '/';
   if (!input.startsWith('/') || input.startsWith('//')) return '/';
-  return input;
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f]/.test(input)) return '/';
+  try {
+    const base = 'http://primer.invalid';
+    const url = new URL(input, base);
+    if (url.origin !== base) return '/';
+    const out = `${url.pathname}${url.search}${url.hash}`;
+    // Normalization can turn `/.//evil.com` into a protocol-relative `//evil.com`.
+    if (out.startsWith('//') || out.startsWith('/\\')) return '/';
+    return out;
+  } catch {
+    return '/';
+  }
 }
 
 
@@ -51,7 +67,7 @@ export function registerAuthRoutes(
   app: Hono<{ Variables: AppVariables }>,
   deps: AppDeps
 ): void {
-  const adapter: OktaAdapter = deps.oktaAdapter ?? makeDisabledOktaAdapter();
+  const adapter: OidcAdapter = deps.oktaAdapter ?? makeDisabledOktaAdapter();
   const sessionCookieName = deps.authCookieName ?? DEFAULT_SESSION_COOKIE;
   const stateCookieName = deps.authStateCookieName ?? DEFAULT_STATE_COOKIE;
 
@@ -124,6 +140,9 @@ export function registerAuthRoutes(
     const sid = parseCookie(cookieHeader, sessionCookieName);
     if (sid) {
       await deleteSession(sid);
+      // The user's open connections re-resolve; this session's close.
+      const user = c.get('user');
+      if (user) await recheckAccess({ userId: user.id });
     }
     const clearCookie = serializeCookie(sessionCookieName, '', sessionCookieOpts(0));
     c.header('set-cookie', clearCookie);

@@ -1,6 +1,6 @@
-// The upgrade of a database that already holds credentials: master's last
-// migration (0014) with every kind of credential master minted, then every
-// later migration. Runs on a scratch database, so the shared test database is
+// The upgrade of a database that already holds data: master's last migration
+// (0014) with every kind of credential master minted and a document with a
+// thread across two versions, then the identity migration, then the rest. Runs on a scratch database, so the shared test database is
 // untouched; app-level checks copy the migrated rows into the test database.
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -69,6 +69,12 @@ const ids = {
   access: uuidv7(),
   refresh: uuidv7(),
   family: uuidv7(),
+  plan: uuidv7(),
+  v1: uuidv7(),
+  v2: uuidv7(),
+  thread: uuidv7(),
+  comment: uuidv7(),
+  reply: uuidv7(),
   docs: { 'mock-user-1': uuidv7(), 'padd-user': uuidv7(), 'service-claude': uuidv7(), 'oauth-user': uuidv7() } as Record<string, string>,
 };
 const CLIENT_ID = 'upgrade-client';
@@ -79,6 +85,20 @@ const serviceKey = generateToken();
 const readerKey = generateToken();
 const access = generateAccessToken();
 const refresh = generateRefreshToken();
+const anchor = { type: 'text-range', selectorText: 'launch', prefix: 'The ', suffix: ' date', containerPath: 'body' };
+
+/** A copy of the migrations folder that stops at `tag`. */
+function truncatedFolder(tag: string): string {
+  const folder = join(tmp, `drizzle-${tag}`);
+  cpSync(drizzleDir, folder, { recursive: true });
+  const journalPath = join(folder, 'meta/_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+  const stop = journal.entries.findIndex((e) => e.tag === tag);
+  expect(stop).toBeGreaterThan(0);
+  journal.entries = journal.entries.slice(0, stop + 1);
+  writeFileSync(journalPath, JSON.stringify(journal));
+  return folder;
+}
 
 async function migrateTo(client: ReturnType<typeof postgres>, folder: string) {
   await migrate(drizzle(client), { migrationsFolder: folder });
@@ -122,16 +142,7 @@ beforeAll(async () => {
   await testSql.unsafe(`CREATE DATABASE ${SCRATCH_DB}`);
   scratch = postgres(scratchUrl.toString(), { max: 1, onnotice: () => undefined });
 
-  // A copy of the migrations folder that stops at master's last migration.
-  const oldFolder = join(tmp, 'drizzle-0014');
-  cpSync(drizzleDir, oldFolder, { recursive: true });
-  const journalPath = join(oldFolder, 'meta/_journal.json');
-  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
-  const stop = journal.entries.findIndex((e) => e.tag === MASTER_LAST_MIGRATION);
-  expect(stop).toBeGreaterThan(0);
-  journal.entries = journal.entries.slice(0, stop + 1);
-  writeFileSync(journalPath, JSON.stringify(journal));
-  await migrateTo(scratch, oldFolder);
+  await migrateTo(scratch, truncatedFolder(MASTER_LAST_MIGRATION));
 
   // Credentials as master's binary leaves them.
   await scratch`INSERT INTO users (id, email, display_name) VALUES
@@ -166,13 +177,41 @@ beforeAll(async () => {
                   VALUES (${uuidv7()}, ${docId}, 1, 'v1/a.html', 5)`;
   }
 
-  await migrateTo(scratch, drizzleDir); // the upgrade under test
+  await scratch`INSERT INTO documents (id, title, uploader_id) VALUES (${ids.plan}, 'Threads', 'mock-user-1')`;
+  await scratch`INSERT INTO versions (id, document_id, version_number, storage_key, size_bytes)
+                VALUES (${ids.v1}, ${ids.plan}, 1, 'v1/a.html', 5), (${ids.v2}, ${ids.plan}, 2, 'v1/b.html', 5)`;
+  await scratch`INSERT INTO threads (id, version_id, anchor) VALUES (${ids.thread}, ${ids.v1}, ${JSON.stringify(anchor)}::jsonb)`;
+  await scratch`INSERT INTO comments (id, thread_id, author_id, body)
+                VALUES (${ids.comment}, ${ids.thread}, 'mock-user-1', 'Confirmed?'),
+                       (${ids.reply}, ${ids.thread}, 'mock-user-1', 'Yes')`;
+
+  // The upgrade under test, in the order the stack deploys: the identity
+  // migration first, then the later ones.
+  await migrateTo(scratch, truncatedFolder('0015_identity_authorizations'));
+  await migrateTo(scratch, drizzleDir);
 });
 
 afterAll(async () => {
   await scratch?.end({ timeout: 5 });
   await testSql.unsafe(`DROP DATABASE IF EXISTS ${SCRATCH_DB}`);
   rmSync(tmp, { recursive: true, force: true });
+});
+
+describe('upgrading a database that already has threads', () => {
+  it('gives every thread a document and a placement on its original version', async () => {
+    const [thread] = await scratch`SELECT document_id, version_id, anchor FROM threads WHERE id = ${ids.thread}`;
+    expect(thread.document_id).toBe(ids.plan);
+    expect(thread.version_id).toBe(ids.v1);
+
+    const placements = await scratch`SELECT version_id, anchor FROM thread_placements WHERE thread_id = ${ids.thread}`;
+    expect(placements).toHaveLength(1);
+    expect(placements[0].version_id).toBe(ids.v1);
+    expect(placements[0].anchor).toEqual(anchor);
+
+    // The old comments are still on the thread, so they still render on v1.
+    const comments = await scratch`SELECT id FROM comments WHERE thread_id = ${ids.thread} ORDER BY created_at, id`;
+    expect(comments.map((c) => c.id).sort()).toEqual([ids.comment, ids.reply].sort());
+  });
 });
 
 describe('upgrading a database that already holds credentials', () => {

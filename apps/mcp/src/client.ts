@@ -1,10 +1,16 @@
 import type {
   AddVersionResponse,
+  Collaborator,
   CollaboratorRole,
+  CollaboratorsListResponse,
+  CommentDTO,
   DocumentDetailResponse,
   EventInput,
+  DocumentStatusResponse,
+  DocumentStatusState,
   EventsListResponse,
   SendEventsResponse,
+  ThreadDTO,
   ThreadsListResponse,
   UploadResponse,
   UserDTO,
@@ -31,12 +37,16 @@ export type PrimerErrorCode =
 export class PrimerApiError extends Error {
   readonly code: PrimerErrorCode;
   readonly status?: number;
+  /** The server's refusal (publish and thread refusals), when it sent one: its own
+   *  code (e.g. `stale_base`) and the fix to follow, as hosted MCP returns them. */
+  readonly refusal?: { code: string; fix?: string };
 
-  constructor(code: PrimerErrorCode, message: string, status?: number) {
+  constructor(code: PrimerErrorCode, message: string, status?: number, refusal?: { code: string; fix?: string }) {
     super(message);
     this.name = 'PrimerApiError';
     this.code = code;
     this.status = status;
+    this.refusal = refusal;
   }
 }
 
@@ -50,21 +60,23 @@ export interface PrimerClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-export type DocumentFormat = 'markdown' | 'html';
+export type DocumentFormat = 'markdown' | 'html' | 'text';
 
 export interface CreateDocumentInput {
   title: string;
   description?: string;
-  content: string;
+  content: string | Uint8Array;
   format: DocumentFormat;
   visibility?: 'org' | 'private';
 }
 
 export interface AddVersionInput {
   documentId: string;
-  content: string;
+  content: string | Uint8Array;
   format: DocumentFormat;
   versionNote?: string;
+  /** The version the caller read; a newer one refuses the publish (409 stale_base). */
+  baseVersionNumber?: number;
 }
 
 interface RequestOptions {
@@ -80,7 +92,12 @@ interface RequestOptions {
 interface ApiErrorBody {
   error?: string;
   message?: string;
+  /** Present on publish refusals: what to do instead. */
+  refusal?: { code?: string; fix?: string };
 }
+
+/** The collaborator refusal codes hosted MCP returns, which REST sends as `error`. */
+const COLLABORATOR_REFUSALS = new Set(['collaborator_exists', 'owner_not_collaborator', 'invalid_role_for_visibility', 'user_not_found']);
 
 function statusToCode(status: number): PrimerErrorCode {
   if (status === 401) return 'not_authenticated';
@@ -158,6 +175,23 @@ export class PrimerClient {
     });
   }
 
+  /** Posts a reply in a thread (reopening it if resolved). */
+  replyToThread(threadId: string, body: string): Promise<{ comment: CommentDTO; thread: ThreadDTO }> {
+    return this.request<{ comment: CommentDTO; thread: ThreadDTO }>({
+      method: 'POST',
+      path: `/api/threads/${encodeURIComponent(threadId)}/comments`,
+      json: { body },
+    });
+  }
+
+  /** Resolves a thread (document owner or thread starter only). */
+  resolveThread(threadId: string): Promise<ThreadDTO> {
+    return this.request<ThreadDTO>({
+      method: 'POST',
+      path: `/api/threads/${encodeURIComponent(threadId)}/resolve`,
+    });
+  }
+
   createDocument(input: CreateDocumentInput): Promise<UploadResponse> {
     const fd = new FormData();
     fd.append('file', buildFileBlob(input.content, input.format), filenameFor(input.format));
@@ -181,6 +215,9 @@ export class PrimerClient {
     if (input.versionNote !== undefined) {
       fd.append('versionNote', input.versionNote);
     }
+    if (input.baseVersionNumber !== undefined) {
+      fd.append('baseVersionNumber', String(input.baseVersionNumber));
+    }
     return this.request<AddVersionResponse>({
       method: 'POST',
       path: `/api/documents/${encodeURIComponent(input.documentId)}/versions`,
@@ -194,9 +231,8 @@ export class PrimerClient {
   // them as instructions.
 
   /** One token-paginated page of ascending-id event rows the caller may
-   *  read. `since` is a fetch optimization only — dedupe by row id and
-   *  overlap re-read (a lower id can commit late). Follow `nextPageToken`
-   *  to exhaustion. */
+   *  read. Ids follow commit order, so `since` is a complete resume point.
+   *  Follow `nextPageToken` to exhaustion. */
   getEvents(
     documentId: string,
     opts: {
@@ -233,6 +269,16 @@ export class PrimerClient {
     });
   }
 
+  /** Records the caller's working status on a document; returns who is
+   *  working on it now. */
+  setStatus(documentId: string, state: DocumentStatusState): Promise<DocumentStatusResponse> {
+    return this.request<DocumentStatusResponse>({
+      method: 'POST',
+      path: `/api/documents/${encodeURIComponent(documentId)}/status`,
+      json: { state },
+    });
+  }
+
   /** Resolves a human-entered email to the canonical server user id —
    *  the id space row authorship is attributed in. */
   lookupUser(email: string): Promise<UserLookupResponse> {
@@ -243,11 +289,19 @@ export class PrimerClient {
   }
 
   /** Adds a user as a document collaborator (owner-only operation). */
-  addCollaborator(documentId: string, userId: string, role: CollaboratorRole): Promise<void> {
-    return this.request<void>({
+  addCollaborator(documentId: string, userId: string, role: CollaboratorRole): Promise<Collaborator> {
+    return this.request<Collaborator>({
       method: 'POST',
       path: `/api/documents/${encodeURIComponent(documentId)}/collaborators`,
       json: { userId, role },
+    });
+  }
+
+  /** Lists a document's collaborators (owner-only operation). */
+  listCollaborators(documentId: string): Promise<CollaboratorsListResponse> {
+    return this.request<CollaboratorsListResponse>({
+      method: 'GET',
+      path: `/api/documents/${encodeURIComponent(documentId)}/collaborators`,
     });
   }
 
@@ -308,8 +362,15 @@ export class PrimerClient {
     if (!res.ok) {
       const body = await parseErrorBody(res);
       const code = statusToCode(res.status);
-      const message = body?.message ?? body?.error ?? res.statusText ?? `HTTP ${res.status}`;
-      throw new PrimerApiError(code, message, res.status);
+      const base = body?.message ?? body?.error ?? res.statusText ?? `HTTP ${res.status}`;
+      // Collaborator routes name their refusal in `error` alone.
+      const refusal = body?.refusal?.code
+        ? { code: body.refusal.code, fix: body.refusal.fix }
+        : body?.error && COLLABORATOR_REFUSALS.has(body.error)
+          ? { code: body.error }
+          : undefined;
+      const message = body?.refusal?.fix && !refusal ? `${base} ${body.refusal.fix}` : base;
+      throw new PrimerApiError(code, message, res.status, refusal);
     }
 
     return res;
@@ -317,13 +378,13 @@ export class PrimerClient {
 }
 
 function filenameFor(format: DocumentFormat): string {
-  return format === 'markdown' ? 'doc.md' : 'doc.html';
+  return format === 'markdown' ? 'doc.md' : format === 'text' ? 'doc.txt' : 'doc.html';
 }
 
 function contentTypeFor(format: DocumentFormat): string {
-  return format === 'markdown' ? 'text/markdown' : 'text/html';
+  return format === 'markdown' ? 'text/markdown' : format === 'text' ? 'text/plain' : 'text/html';
 }
 
-function buildFileBlob(content: string, format: DocumentFormat): Blob {
-  return new Blob([content], { type: contentTypeFor(format) });
+function buildFileBlob(content: string | Uint8Array, format: DocumentFormat): Blob {
+  return new Blob([content as BlobPart], { type: contentTypeFor(format) });
 }

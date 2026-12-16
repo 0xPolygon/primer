@@ -38,7 +38,7 @@ import { registerMcpRoute } from './mcp/routes.ts';
 import { registerHealthRoutes, type DatabaseCheck } from './routes/health.ts';
 import type { Storage } from './storage/types.ts';
 import type { Notifier } from './notifications/notifier.ts';
-import type { OktaAdapter } from './auth/okta.ts';
+import type { OidcAdapter } from './auth/okta.ts';
 import { registerAuthorizationRoutes } from './routes/authorizations.ts';
 import { agentHeaderMiddleware } from './middleware/agentHeader.ts';
 import type { ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
@@ -70,7 +70,7 @@ export interface AppDeps {
   storage: Storage;
   notifier: Notifier;
   userResolver?: UserResolver;     // defaults to mockResolver (tests + dev)
-  oktaAdapter?: OktaAdapter;            // NEW
+  oktaAdapter?: OidcAdapter;            // NEW
   authCookieName?: string;              // NEW; defaults to 'primer_sid'
   authStateCookieName?: string;         // NEW; defaults to 'primer_auth_state'
   authBaseUrl?: string;                 // base URL; also the OAuth issuer

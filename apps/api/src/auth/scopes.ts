@@ -25,6 +25,9 @@ export interface ScopedRoute {
 export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/me', scope: null },
   { method: 'POST', path: '/mcp', scope: null },
+  // 405 for every token (mcp/routes.ts), so an MCP client opens no event stream.
+  { method: 'GET', path: '/mcp', scope: null },
+  { method: 'DELETE', path: '/mcp', scope: null },
 
   { method: 'GET', path: '/api/library', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:docId', scope: 'documents:read' },
@@ -33,6 +36,8 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'GET', path: '/api/versions/:versionId/threads', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events', scope: 'documents:read' },
   { method: 'GET', path: '/api/documents/:documentId/events/stream', scope: 'documents:read' },
+  { method: 'GET', path: '/api/events/stream', scope: 'documents:read' },
+  { method: 'GET', path: '/api/documents/:documentId/status', scope: 'documents:read' },
 
   { method: 'POST', path: '/api/upload', scope: 'documents:write' },
   { method: 'POST', path: '/api/documents/:docId/versions', scope: 'documents:write' },
@@ -50,6 +55,7 @@ export const ROUTE_SCOPES: readonly ScopedRoute[] = [
   { method: 'POST', path: '/api/comments/:commentId/restore', scope: 'comments:write' },
 
   { method: 'POST', path: '/api/documents/:documentId/events', scope: 'events:write' },
+  { method: 'POST', path: '/api/documents/:documentId/status', scope: 'events:write' },
 
   { method: 'GET', path: '/api/documents/:docId/collaborators', scope: 'collaborators:manage' },
   { method: 'POST', path: '/api/documents/:docId/collaborators', scope: 'collaborators:manage' },

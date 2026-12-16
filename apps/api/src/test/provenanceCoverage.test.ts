@@ -78,15 +78,21 @@ const json = (app: App, headers: Record<string, string>, method: string, path: s
   ok(app.request(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
 
 /** Every `primer` event on the document, as the events API returns it. */
-async function primerEvents(app: App, headers: Record<string, string>, documentId: string): Promise<EventRowDTO[]> {
+async function allPrimerEvents(app: App, headers: Record<string, string>, documentId: string): Promise<EventRowDTO[]> {
   const res = await ok(app.request(`/api/documents/${documentId}/events?namespace=${PRIMER_EVENT_NAMESPACE}`, { headers }));
   return ((await res.json()) as EventsListResponse).events;
+}
+
+/** The write record on the document (audience `author`), without the
+ *  lifecycle events every reader gets. */
+async function primerEvents(app: App, headers: Record<string, string>, documentId: string): Promise<EventRowDTO[]> {
+  return (await allPrimerEvents(app, headers, documentId)).filter((e) => e.audience === 'author');
 }
 
 /** The `via` of the newest `primer` event of `type` on the document (and
  *  on `versionId`, where the type recurs per version). */
 async function recorded(app: App, h: Record<string, string>, documentId: string, type: PrimerEventType, versionId?: string) {
-  const rows = (await primerEvents(app, h, documentId)).filter(
+  const rows = (await allPrimerEvents(app, h, documentId)).filter(
     (e) => e.type === type && (versionId === undefined || e.versionId === versionId),
   );
   expect(rows.length, type).toBeGreaterThan(0);
@@ -137,6 +143,10 @@ const COVERED: Record<string, Step> = {
   'POST /api/threads/:threadId/reopen': async (app, h, s) => {
     await json(app, h, 'POST', `/api/threads/${s.threadId}/reopen`);
     return recorded(app, h, s.documentId, 'thread-reopened');
+  },
+  'POST /api/documents/:documentId/status': async (app, h, s) => {
+    await json(app, h, 'POST', `/api/documents/${s.documentId}/status`, { state: 'working' });
+    return recorded(app, h, s.documentId, 'status');
   },
   'PATCH /api/comments/:commentId': async (app, h, s) => {
     await json(app, h, 'PATCH', `/api/comments/${s.commentId}`, { body: 'edited' });
@@ -212,6 +222,22 @@ const COVERED: Record<string, Step> = {
     const { versionId } = await mcpCall(app, h, 'primer_add_version', { documentId: s.documentId, content: '<p>y</p>', format: 'html' });
     return recorded(app, h, s.documentId, 'version-added', versionId as string);
   },
+  'tool:primer_set_status': async (app, h, s) => {
+    await mcpCall(app, h, 'primer_set_status', { document_id: s.documentId, state: 'idle' });
+    return recorded(app, h, s.documentId, 'status');
+  },
+  'tool:primer_reply_to_thread': async (app, h, s) => {
+    const { comment_id } = await mcpCall(app, h, 'primer_reply_to_thread', { thread_id: s.threadId, body: 'tool reply' });
+    return [(await threadsOf(app, h, s.versionId)).threads[0].comments.find((c) => c.id === comment_id)?.via];
+  },
+  'tool:primer_resolve_thread': async (app, h, s) => {
+    await mcpCall(app, h, 'primer_resolve_thread', { thread_id: s.threadId });
+    return [(await threadsOf(app, h, s.versionId)).threads[0].resolvedVia];
+  },
+  'tool:primer_add_collaborator': async (app, h, s) => {
+    await mcpCall(app, h, 'primer_add_collaborator', { documentId: s.documentId, email: 'prov-peer@x.test', role: 'responder' });
+    return recorded(app, h, s.documentId, 'collaborator-added');
+  },
   'tool:primer_send_events': async (app, h, s) => {
     const { events } = (await mcpCall(app, h, 'primer_send_events', {
       documentId: s.documentId,
@@ -234,9 +260,15 @@ const PERSONAL = [
   'PUT /api/documents/:docId/folder',
 ];
 
+/** MCP tools that only read, like the GET routes they mirror (a user lookup,
+ *  and the collaborator list behind `GET /api/documents/:docId/collaborators`). */
+const READ_TOOLS = ['primer_lookup_user', 'primer_list_collaborators'];
+
 function requiredWrites(): string[] {
   const routes = ROUTE_SCOPES.filter((r) => r.method !== 'GET' && r.path !== '/mcp').map((r) => `${r.method} ${r.path}`);
-  const tools = TOOL_NAMES.filter((t) => TOOL_SCOPES[t] !== null && TOOL_SCOPES[t] !== 'documents:read').map((t) => `tool:${t}`);
+  const tools = TOOL_NAMES.filter((t) => TOOL_SCOPES[t] !== null && TOOL_SCOPES[t] !== 'documents:read' && !READ_TOOLS.includes(t)).map(
+    (t) => `tool:${t}`,
+  );
   return [...routes, ...tools].sort();
 }
 
@@ -263,6 +295,12 @@ describe('write record coverage (D7)', () => {
           expect(via, name).toEqual({ kind: 'api_key', authId: key.id, label: 'padd', agent: null });
         }
       }
+      // Primer's lifecycle events carry the record of the write that caused them.
+      const lifecycle = (await allPrimerEvents(app, headers, state.documentId)).filter((e) => e.audience === 'readers');
+      expect(new Set(lifecycle.map((e) => e.type))).toEqual(
+        new Set(['version.published', 'comment.created', 'thread.resolved', 'thread.updated', 'status']),
+      );
+      for (const e of lifecycle) expect(e.via, e.type).toEqual({ kind: 'api_key', authId: key.id, label: 'padd', agent: null });
     });
   });
 

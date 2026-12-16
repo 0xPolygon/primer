@@ -7,13 +7,13 @@ export interface AuthorizationParams {
   codeVerifier: string;
 }
 
-export interface OktaClaims {
+export interface OidcClaims {
   sub: string;
   email: string;
   name: string;
 }
 
-export interface OktaAdapter {
+export interface OidcAdapter {
   /** Returns the authorization URL the user should be redirected to, plus the state/nonce/codeVerifier to persist. */
   buildAuthorizationUrl(): Promise<AuthorizationParams>;
   /** Validates the callback and returns the verified ID token claims. */
@@ -23,10 +23,10 @@ export interface OktaAdapter {
     nonce: string;
     codeVerifier: string;
     receivedState: string;
-  }): Promise<OktaClaims>;
+  }): Promise<OidcClaims>;
 }
 
-export interface OktaConfig {
+export interface OidcConfig {
   issuer: string;
   clientId: string;
   clientSecret: string;
@@ -38,10 +38,10 @@ export interface OktaConfig {
  * Real adapter. Uses openid-client v6's functional API.
  * Discovery happens lazily on first use, then is cached.
  */
-export class OpenIdClientAdapter implements OktaAdapter {
+export class OpenIdClientAdapter implements OidcAdapter {
   private configPromise: Promise<oidc.Configuration> | null = null;
 
-  constructor(private readonly cfg: OktaConfig) {}
+  constructor(private readonly cfg: OidcConfig) {}
 
   private async config(): Promise<oidc.Configuration> {
     if (!this.configPromise) {
@@ -79,7 +79,7 @@ export class OpenIdClientAdapter implements OktaAdapter {
     nonce: string;
     codeVerifier: string;
     receivedState: string;
-  }): Promise<OktaClaims> {
+  }): Promise<OidcClaims> {
     if (input.state !== input.receivedState) {
       throw new Error('state mismatch');
     }
@@ -110,14 +110,14 @@ export class OpenIdClientAdapter implements OktaAdapter {
 /**
  * Test adapter — deterministic, no network. Tests inject this directly into AppDeps.oktaAdapter.
  */
-export interface MockOktaAdapterOptions {
+export interface MockOidcAdapterOptions {
   /** Override the canned claims that `exchangeCode` will return. */
-  claims?: OktaClaims;
+  claims?: OidcClaims;
   /** Force `exchangeCode` to reject (e.g. to test the callback's error path). */
   shouldFail?: 'state' | 'token' | null;
 }
 
-export function makeMockOktaAdapter(opts: MockOktaAdapterOptions = {}): OktaAdapter {
+export function makeMockOktaAdapter(opts: MockOidcAdapterOptions = {}): OidcAdapter {
   return {
     async buildAuthorizationUrl() {
       return {
@@ -149,7 +149,7 @@ export function makeMockOktaAdapter(opts: MockOktaAdapterOptions = {}): OktaAdap
  * An adapter that throws on use. Wired in when AUTH_MODE=mock so the OIDC routes
  * stay registered but produce a clear 503 if a stray hit lands on them.
  */
-export function makeDisabledOktaAdapter(): OktaAdapter {
+export function makeDisabledOktaAdapter(): OidcAdapter {
   return {
     async buildAuthorizationUrl() {
       throw new Error('OIDC disabled (AUTH_MODE=mock)');

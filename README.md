@@ -163,7 +163,7 @@ them from `.env`. [`.env.example`](.env.example) lists every option with notes.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `AUTH_MODE` | none, required | `mock` for local development (every request is a mock user; refused when `NODE_ENV=production`), or `okta` for real sign-in |
+| `AUTH_MODE` | none, required | `mock` for local development (every request is a mock user; refused when `NODE_ENV=production`), or `okta` for OIDC sign-in with any OpenID Connect issuer |
 | `DATABASE_URL` | none, required | Postgres connection string |
 | `DATABASE_URL_TEST` | none | Test database, used by `pnpm db:migrate:test` and the API tests |
 | `PORT` | `3000` | Port the API listens on |
@@ -209,6 +209,8 @@ Optionally, set `ADMIN_EMAILS` to let admins create service tokens (see
 a file), and the
 Mailgun variables to send notification emails. `/api/health` and `/api/ready` are the
 liveness and readiness checks.
+
+For a ready-made Docker Compose setup, see [docs/self-host.md](docs/self-host.md).
 
 Primer was built for one organization. Everyone who can sign in through your
 identity provider can see documents that are shared with the organization and
