@@ -96,6 +96,19 @@ const BTN =
 const BTN_NEUTRAL = `${BTN} border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800`;
 const BTN_DANGER = `${BTN} border-red-300 bg-white text-red-700 hover:bg-red-50 dark:border-red-800 dark:bg-neutral-900 dark:text-red-400 dark:hover:bg-red-900/20`;
 
+/**
+ * A row's detail line: the key's prefix, else a hosted instance's host (its
+ * registered name is the registrant's own text, so never shown beside it),
+ * else the client's name when it differs from the label.
+ */
+export function authorizationDetail(
+  a: Pick<AuthorizationSummary, 'label' | 'tokenPrefix' | 'callbackHost' | 'clientName'>,
+): string | undefined {
+  if (a.tokenPrefix) return `primer_pat_${a.tokenPrefix}…`;
+  if (a.callbackHost) return a.callbackHost;
+  return a.clientName && a.clientName !== a.label ? a.clientName : undefined;
+}
+
 function isExpired(iso: string | null): boolean {
   return iso !== null && new Date(iso).getTime() <= Date.now();
 }
@@ -688,13 +701,7 @@ export function TokenSettingsPage() {
               key={`${a.kind}:${a.id}`}
               label={a.label}
               badge={a.kind === 'api_key' ? 'API key' : 'Connected app'}
-              detail={
-                a.tokenPrefix
-                  ? `primer_pat_${a.tokenPrefix}…`
-                  : a.clientName && a.clientName !== a.label
-                    ? a.clientName
-                    : undefined
-              }
+              detail={authorizationDetail(a)}
               scopes={a.scopes}
               createdAt={a.createdAt}
               lastUsedAt={a.lastUsedAt}

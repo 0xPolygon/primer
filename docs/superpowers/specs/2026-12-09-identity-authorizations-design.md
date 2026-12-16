@@ -195,9 +195,17 @@ A session edits and deletes its principal's comments. An authorization edits and
   domain, not two labels deep, and with no port, query, fragment or userinfo.
 - A matching client is a known client. A client whose only registered callback is such an instance callback is shown
   under the configured name, never the name it registered, with the instance's host and the single scopes page, like
-  the claude.ai connector. A client that also registered any other callback is unverified (D3).
-- Instance hosts only. The reserved domain holds the platform's instances and nothing else: anything one label under it
-  is trusted under the platform's name. Anything else, such as apps an agent builds, lives outside that domain.
+  the claude.ai connector. Settings lists its grant with the instance's host, not the registered name, and still does
+  after the configuration changes or is removed. A client that also registered any other callback is unverified (D3).
+- Operator hosts only. Every host one label under the reserved domain must be operated by the platform operator,
+  because the rule treats each of them as an instance: it is trusted under the platform's name and can receive
+  authorization codes. The operator's own hosts there (a sign-in relay, a status page) are trusted like instances. A
+  host there delegated to a third party, or left dangling, could receive an authorization code. Anything else, such
+  as apps an agent builds, lives outside that level.
+- A configuration change only stops new codes: `/authorize` and the consent approval both check the callback against
+  the configuration in force. Grants and refresh tokens issued under an earlier domain or path keep working until the
+  person revokes them in settings or an operator deletes the client rows, which deletes their grants and tokens; a
+  refresh token unused for 30 days also ends by itself.
 - Nothing else changes. The entries in code (the claude.ai connector) stay, and loopback stays for programs on the
   person's own machine.
 - Dynamic client registration is deprecated in the MCP authorization specification as of 2026-07-28. Primer keeps it

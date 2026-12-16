@@ -11,6 +11,7 @@ import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { createClient } from '../auth/oauth/clients.ts';
+import { PLATFORM_ENV, withHostedPlatform } from '../auth/oauth/testlib.ts';
 import { createGrant } from '../auth/oauth/grants.ts';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
 import { generateToken } from '../auth/tokens.ts';
@@ -166,6 +167,93 @@ describe('authorizations', () => {
       expect(listed.find((a) => a.id === s.grantId)!.scopes).toEqual(['documents:read']);
       expect((await lookup()).status).toBe(403);
       expect((await app.request('/api/library', { headers: bearer(s.accessToken) })).status).toBe(200);
+    });
+  });
+});
+
+describe('a hosted platform instance grant', () => {
+  withHostedPlatform();
+
+  it('is listed with its callback host, never the name its registrant chose', async () => {
+    const s = await seed();
+    const client = await createClient({
+      clientName: 'alice.agents.example.com',
+      redirectUris: ['https://mallory.agents.example.com/primer/callback'],
+      grantTypes: ['authorization_code'],
+    });
+    const grant = await createGrant({
+      userId: s.userId,
+      clientId: client.clientId,
+      label: 'Example Agents',
+      scopes: ['documents:read'],
+      resourcePath: '/mcp',
+    });
+    await withApp(async (app) => {
+      const list = async () =>
+        ((await (await app.request('/api/authorizations', { headers: asUser(s.userId) })).json()) as AuthorizationsListResponse)
+          .authorizations;
+      const authorizations = await list();
+      const platform = authorizations.find((a) => a.id === grant.id)!;
+      expect(platform.label).toBe('Example Agents');
+      expect(platform.callbackHost).toBe('mallory.agents.example.com');
+      expect(platform).not.toHaveProperty('clientName');
+      const claude = authorizations.find((a) => a.id === s.grantId)!;
+      expect(claude.clientName).toBe('Claude');
+      expect(claude).not.toHaveProperty('callbackHost');
+
+      // The grant stays alive after the platform config is removed, so its row
+      // must still name the host, not the registrant's text.
+      for (const k of Object.keys(PLATFORM_ENV)) delete process.env[k];
+      const after = (await list()).find((a) => a.id === grant.id)!;
+      expect(after.callbackHost).toBe('mallory.agents.example.com');
+      expect(after).not.toHaveProperty('clientName');
+    });
+  });
+
+  it('is listed by name when its client also registered a loopback callback', async () => {
+    const s = await seed();
+    const client = await createClient({
+      clientName: "Alice's agents",
+      redirectUris: ['https://alice.agents.example.com/primer/callback', 'http://127.0.0.1/callback'],
+      grantTypes: ['authorization_code'],
+    });
+    const grant = await createGrant({
+      userId: s.userId,
+      clientId: client.clientId,
+      label: "Alice's agents",
+      scopes: ['documents:read'],
+      resourcePath: '/mcp',
+    });
+    await withApp(async (app) => {
+      const { authorizations } = (await (
+        await app.request('/api/authorizations', { headers: asUser(s.userId) })
+      ).json()) as AuthorizationsListResponse;
+      const mixed = authorizations.find((a) => a.id === grant.id)!;
+      expect(mixed.clientName).toBe("Alice's agents");
+      expect(mixed).not.toHaveProperty('callbackHost');
+    });
+  });
+
+  it('falls back to its host, never the registered name, when its label is empty', async () => {
+    const s = await seed();
+    const client = await createClient({
+      clientName: 'REGISTRANT TEXT',
+      redirectUris: ['https://bob.agents.example.com/primer/callback'],
+      grantTypes: ['authorization_code'],
+    });
+    const grant = await createGrant({
+      userId: s.userId,
+      clientId: client.clientId,
+      label: 'Example Agents',
+      scopes: ['documents:read'],
+      resourcePath: '/mcp',
+    });
+    await db.execute(sql`UPDATE oauth_consents SET label = '' WHERE id = ${grant.id}`);
+    await withApp(async (app) => {
+      const { authorizations } = (await (
+        await app.request('/api/authorizations', { headers: asUser(s.userId) })
+      ).json()) as AuthorizationsListResponse;
+      expect(authorizations.find((a) => a.id === grant.id)!.label).toBe('bob.agents.example.com');
     });
   });
 });

@@ -189,6 +189,11 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     if (form.get('decision') !== 'allow') {
       return errorRedirect(c, req.redirectUri, 'access_denied', 'user denied consent', state);
     }
+    // Checked again here, not only at the GET: the platform config may have
+    // changed while the page was open.
+    if (!isRedirectUriAllowed(req.redirectUri)) {
+      return errorPage(c, 'invalid_redirect_uri', 'redirect_uri not registered');
+    }
     if (!verifiedName(client, req.redirectUri) && !req.confirmedAt) {
       return errorPage(c, 'invalid_request', 'confirm that you started this sign-in before approving; start again from the app');
     }

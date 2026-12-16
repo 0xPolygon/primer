@@ -11,7 +11,7 @@ import {
   hostedPlatform,
   isPlatformCallback,
 } from './clients.ts';
-import { PLATFORM_ENV, withHostedPlatform } from './testlib.ts';
+import { PLATFORM_ENV, withApp, withHostedPlatform } from './testlib.ts';
 
 beforeEach(async () => {
   await db.delete(oauthClients);
@@ -93,6 +93,15 @@ describe('hostedPlatform', () => {
   });
 });
 
+describe('createApp with a half-set hosted platform config', () => {
+  withHostedPlatform(false);
+
+  it('refuses to start', async () => {
+    process.env.OAUTH_PLATFORM_DOMAIN = PLATFORM_ENV.OAUTH_PLATFORM_DOMAIN;
+    await expect(withApp(async () => undefined)).rejects.toThrow('OAUTH_PLATFORM_NAME');
+  });
+});
+
 describe('hosted platform callbacks', () => {
   const ok = 'https://alice.agents.example.com/primer/callback';
   const refused = [
@@ -109,6 +118,29 @@ describe('hosted platform callbacks', () => {
     'https://-alice.agents.example.com/primer/callback',
     'https://alice.agents.example.com.evil.com/primer/callback',
     'https://aliceagents.example.com/primer/callback',
+    // A URL parser would read each of these as an instance callback, or
+    // something close to one; the raw-string compare must refuse them all.
+    'https://alice.agents.example.com@evil.com/primer/callback',
+    'https:\\\\alice.agents.example.com\\primer\\callback',
+    'https://alice.agents.example.com\\primer\\callback',
+    'https://alice.agents.example.com/x/../primer/callback',
+    'https://alice.agents.example.com/primer/./callback',
+    'https://alice.agents.example.com/primer/call\tback',
+    'https://alice.agents.example.com/primer/callback\n',
+    'https://ali\nce.agents.example.com/primer/callback',
+    'https://alice.agents.example.com/primer%2Fcallback',
+    'https://alice.agents.example.com/primer/%2e/callback',
+    'https://alice.agents.example.com//primer/callback',
+    'https://.agents.example.com/primer/callback',
+    'https://alice.agents.example.com./primer/callback',
+    'https://alice-.agents.example.com/primer/callback',
+    'https://al_ice.agents.example.com/primer/callback',
+    `https://${'a'.repeat(64)}.agents.example.com/primer/callback`,
+    'HTTPS://alice.agents.example.com/primer/callback',
+    ' https://alice.agents.example.com/primer/callback',
+    'https://alice.agents.example.com/primer/callback ',
+    'https://alice.agents.example.com/primer/callback?',
+    'https://alice.agents.example.com/Primer/Callback',
   ];
 
   describe('with the feature off', () => {
