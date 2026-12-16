@@ -369,8 +369,11 @@ export interface AuthorizationSummary {
   createdAt: string;
   lastUsedAt: string | null;
   expiresAt: string | null;
-  /** OAuth grants: the registered client's (unverified) name. */
+  /** OAuth grants: the registered client's (unverified) name. Absent for a
+   *  hosted platform instance, which has callbackHost instead. */
   clientName?: string;
+  /** OAuth grants of a hosted platform instance: the host it sends access to. */
+  callbackHost?: string;
   /** API keys: the key's visible prefix (shown as `primer_pat_<prefix>…`). */
   tokenPrefix?: string;
 }

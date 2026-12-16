@@ -5,7 +5,7 @@ import { expandBundles } from '@polygonlabs/primer-api-types';
 import { db } from '../../db/client.ts';
 import { oauthAuthorizationCodes } from '../../db/schema.ts';
 import { generateAuthCode } from './tokens.ts';
-import { getClient, redirectMatches, verifiedName } from './clients.ts';
+import { getClient, isRedirectUriAllowed, redirectMatches, verifiedName } from './clients.ts';
 import { createGrant, findCoveringGrant, type ResourcePath } from './grants.ts';
 import { resourcePath } from './resource.ts';
 import {
@@ -80,7 +80,9 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
 
     const client = clientId ? await getClient(clientId) : null;
     if (!client) return errorPage(c, 'invalid_client', 'Unknown client_id');
-    if (!redirectMatches(client.redirectUris, redirectUri))
+    // The allow-list as configured now: a callback registered under an
+    // earlier hosted-platform config gets no new code.
+    if (!redirectMatches(client.redirectUris, redirectUri) || !isRedirectUriAllowed(redirectUri))
       return errorPage(c, 'invalid_redirect_uri', 'redirect_uri not registered');
 
     // Anyone can register a callback, so a malformed request stays here
@@ -186,6 +188,11 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
 
     if (form.get('decision') !== 'allow') {
       return errorRedirect(c, req.redirectUri, 'access_denied', 'user denied consent', state);
+    }
+    // Checked again here, not only at the GET: the platform config may have
+    // changed while the page was open.
+    if (!isRedirectUriAllowed(req.redirectUri)) {
+      return errorPage(c, 'invalid_redirect_uri', 'redirect_uri not registered');
     }
     if (!verifiedName(client, req.redirectUri) && !req.confirmedAt) {
       return errorPage(c, 'invalid_request', 'confirm that you started this sign-in before approving; start again from the app');
