@@ -153,6 +153,7 @@ describe('route scope table', () => {
       'primer_create_document',
       'primer_add_version',
     ]);
+    expect(toolsForScopes(['comments:write'])).toEqual(['primer_whoami', 'primer_create_thread']);
   });
 });
 

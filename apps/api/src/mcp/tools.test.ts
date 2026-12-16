@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1038,6 +1038,124 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
         asUserArg('tools-ev-owner3'),
       );
       expect((JSON.parse(rest.content[0].text) as { nextPageToken: string | null }).nextPageToken).toBeNull();
+    });
+  });
+});
+
+describe('primer_create_thread', () => {
+  const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
+  const reader = { id: 'tools-reader', email: 'tools-reader@x.test', displayName: 'tools-reader' };
+
+  async function publish(handlers: ReturnType<typeof buildMcpToolHandlers>): Promise<string> {
+    const created = await handlers.primer_create_document(
+      { title: 'Plan', content: 'Hedge every hour.\n\nSettle daily.', format: 'markdown' },
+      owner,
+    );
+    const { documentId } = JSON.parse(created.content[0].text);
+    await handlers.primer_add_version(
+      { documentId, content: 'Hedge every hour.\n\nSettle daily, then report.', format: 'markdown' },
+      owner,
+    );
+    return documentId;
+  }
+
+  it('starts a thread on the latest version, anchored on the quote, and notifies', async () => {
+    await seedUser('tools-owner');
+    await seedUser('tools-reader');
+    await withDeps(async (deps) => {
+      const notify = vi.spyOn(deps.notifier, 'notifyComment');
+      const handlers = buildMcpToolHandlers(deps);
+      const documentId = await publish(handlers);
+
+      const res = await handlers.primer_create_thread(
+        { documentId, quote: 'then  report', body: ' Who reads the report? ' },
+        reader,
+      );
+      expect(res.isError).toBeFalsy();
+      const out = JSON.parse(res.content[0].text);
+      expect(out.versionNumber).toBe(2);
+
+      const [thread] = await db.select().from(threads).where(eq(threads.id, out.thread_id));
+      const [v2] = await db.select().from(versions).where(eq(versions.versionNumber, 2));
+      expect(thread.versionId).toBe(v2.id);
+      expect(thread.anchor).toEqual({
+        type: 'text-range', selectorText: 'then report', prefix: '', suffix: '', containerPath: 'body',
+      });
+      const [comment] = await db.select().from(comments).where(eq(comments.id, out.comment_id));
+      expect(comment).toMatchObject({ threadId: out.thread_id, authorId: 'tools-reader', body: 'Who reads the report?' });
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+        thread: { id: out.thread_id },
+        uploaderUserId: 'tools-owner',
+        actorUserId: 'tools-reader',
+      }));
+
+      const listed = await handlers.primer_get_comments({ documentId }, owner);
+      expect(JSON.parse(listed.content[0].text).markdown).toContain('> then report\n[open]\n**tools-reader** — Who reads the report?');
+    });
+  });
+
+  it('refuses a quote that is missing from, or repeated in, the latest version', async () => {
+    await seedUser('tools-owner');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const documentId = await publish(handlers);
+
+      const missing = await handlers.primer_create_thread({ documentId, quote: 'Settle weekly', body: 'x' }, owner);
+      expect(JSON.parse(missing.content[0].text)).toMatchObject({ code: 'bad_request', message: expect.stringContaining('not found within one block of visible text in v2') });
+
+      const repeated = await handlers.primer_create_thread({ documentId, quote: 'e', body: 'x' }, owner);
+      expect(JSON.parse(repeated.content[0].text)).toMatchObject({ code: 'bad_request', message: expect.stringContaining('times in v2') });
+
+      expect(await db.select().from(threads)).toHaveLength(0);
+    });
+  });
+
+  it('refuses when a new version is published while it places the quote', async () => {
+    await seedUser('tools-owner');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const documentId = await publish(handlers);
+      const get = deps.storage.get.bind(deps.storage);
+      vi.spyOn(deps.storage, 'get').mockImplementationOnce(async (key) => {
+        const stream = await get(key);
+        await handlers.primer_add_version({ documentId, content: 'Settle weekly.', format: 'markdown' }, owner);
+        return stream;
+      });
+
+      const res = await handlers.primer_create_thread({ documentId, quote: 'Settle daily', body: 'x' }, owner);
+      expect(JSON.parse(res.content[0].text)).toMatchObject({ code: 'bad_request', message: expect.stringContaining('new version') });
+      expect(await db.select().from(threads)).toHaveLength(0);
+    });
+  });
+
+  it('refuses a blank body and a body over the comment limit', async () => {
+    await seedUser('tools-owner');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const documentId = await publish(handlers);
+      for (const body of ['  ', 'x'.repeat(5001)]) {
+        const res = await handlers.primer_create_thread({ documentId, quote: 'Settle daily', body }, owner);
+        expect(JSON.parse(res.content[0].text).code).toBe('bad_request');
+      }
+      expect(await db.select().from(threads)).toHaveLength(0);
+    });
+  });
+
+  it('answers not_found to a stranger on a private document and on a deleted document', async () => {
+    await seedUser('tools-owner');
+    await seedUser('tools-reader');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const documentId = await publish(handlers);
+      const args = { documentId, quote: 'Settle daily', body: 'x' };
+
+      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      expect(JSON.parse((await handlers.primer_create_thread(args, reader)).content[0].text).code).toBe('not_found');
+
+      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      expect(JSON.parse((await handlers.primer_create_thread(args, owner)).content[0].text).code).toBe('not_found');
+
+      expect(await db.select().from(threads)).toHaveLength(0);
     });
   });
 });
