@@ -48,6 +48,7 @@ export function makeOAuthBearerResolver(): UserResolver {
       INNER JOIN oauth_consents g ON g.id = t.grant_id
       WHERE t.token_hash = ${tokenHash}
         AND t.expires_at > now()
+        AND u.disabled_at IS NULL
       LIMIT 1
     `)) as unknown as OAuthBearerRow[];
 

@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppVariables } from '../app.ts';
-import { PUBLIC_PATHS } from '../middleware/auth.ts';
+import { PUBLIC_PATHS, isScimPath } from '../middleware/auth.ts';
 
 export const CSRF_HEADER = 'x-primer-csrf';
 
@@ -29,7 +29,7 @@ const MUTATING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 export const csrfMiddleware: MiddlewareHandler<{ Variables: AppVariables }> = async (c, next) => {
   if (!MUTATING_METHODS.has(c.req.method)) return next();
   if (c.get('authMethod') === 'bearer') return next();
-  if (PUBLIC_PATHS.has(c.req.path)) return next();
+  if (PUBLIC_PATHS.has(c.req.path) || isScimPath(c.req.path)) return next();
   if (c.req.header(CSRF_HEADER) === '1') return next();
   return c.json({ error: 'csrf', message: 'Missing X-Primer-Csrf header' }, 403);
 };
