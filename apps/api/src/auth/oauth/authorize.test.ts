@@ -12,7 +12,7 @@ import {
 } from '../../db/schema.ts';
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
 import { createClient } from './clients.ts';
-import { withHostedPlatform } from './testlib.ts';
+import { PLATFORM_ENV, withHostedPlatform } from './testlib.ts';
 import { csrfMiddleware } from '../csrf.ts';
 import { expandBundles } from '@polygonlabs/primer-api-types';
 
@@ -488,6 +488,25 @@ describe('a hosted platform instance is a known client', () => {
     expect(html).toContain('Totally Legit App');
     expect(html).toContain('unverified');
     expect(html).not.toContain('Example Agents');
+  });
+
+  it('gets no code at step 2 when the platform config is removed after the page opened', async () => {
+    const { sid } = await seedUserAndSession();
+    const client = await instanceClient([INSTANCE, 'http://127.0.0.1/callback']);
+    const html = await (await open(client.clientId, sid)).text();
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
+    const confirmed = await makeApp().request('/oauth/consent/confirm', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `primer_sid=${sid}` },
+      body: new URLSearchParams([['csrf', csrf], ['started_here', 'on']]).toString(),
+    });
+    expect(confirmed.status).toBe(200);
+    for (const k of Object.keys(PLATFORM_ENV)) delete process.env[k];
+    const res = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ['scope', 'read']]);
+    expect(res.status).toBe(400);
+    expect(res.headers.get('location')).toBeNull();
+    expect(await res.text()).toContain('redirect_uri not registered');
+    expect(await db.select().from(oauthGrants)).toHaveLength(0);
   });
 
   describe('once the platform is no longer configured', () => {

@@ -5,7 +5,8 @@ import { canonicalScopes, expandBundles, isApiTokenScope, isConsentScope } from 
 import type { AppVariables } from '../app.ts';
 import { db } from '../db/client.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
-import { grantLabel, listGrants, narrowGrant, renameGrant, revokeGrant } from '../auth/oauth/grants.ts';
+import { grantLabel, listGrants, narrowGrant, renameGrant, revokeGrant, type GrantRow } from '../auth/oauth/grants.ts';
+import { REDIRECT_URI_ALLOWLIST } from '../auth/oauth/clients.ts';
 import { listTokensForUser, revokeTokenForUser } from './tokenSummary.ts';
 
 /** Bundle or fine names to fine scopes; null when any is unknown or none given. */
@@ -13,6 +14,20 @@ function parseScopeNames(raw: unknown): ApiTokenScope[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
   if (!raw.every((s) => isApiTokenScope(s) || isConsentScope(s))) return null;
   return canonicalScopes([...raw.filter(isApiTokenScope), ...expandBundles(raw.filter(isConsentScope))]);
+}
+
+/**
+ * The host a hosted platform instance's grant sends access to, when its client
+ * registered an instance callback alone. Every instance shares the platform's
+ * name, so the host is what tells two instances' grants apart. Decided from
+ * the registered callback, not the config in force: registration admits no
+ * other https callback outside the fixed allow-list, so the row stays the
+ * same after the platform config changes or is removed.
+ */
+function platformHost(g: GrantRow): string | undefined {
+  const [uri, ...others] = g.clientRedirectUris;
+  if (!uri || others.length > 0 || !uri.startsWith('https://') || REDIRECT_URI_ALLOWLIST.includes(uri)) return undefined;
+  return URL.parse(uri)?.host;
 }
 
 /**
@@ -38,16 +53,22 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
           expiresAt: k.expiresAt,
           tokenPrefix: k.tokenPrefix,
         })),
-      ...grants.map((g): AuthorizationSummary => ({
-        kind: 'oauth_grant',
-        id: g.id,
-        label: grantLabel(g),
-        scopes: g.scopes,
-        createdAt: g.createdAt.toISOString(),
-        lastUsedAt: g.lastUsedAt?.toISOString() ?? null,
-        expiresAt: null,
-        clientName: g.clientName,
-      })),
+      ...grants.map((g): AuthorizationSummary => {
+        const host = platformHost(g);
+        return {
+          kind: 'oauth_grant',
+          id: g.id,
+          // An instance's grant never falls back to its registrant's text.
+          label: host ? sanitizeLabel(g.label) || host : grantLabel(g),
+          scopes: g.scopes,
+          createdAt: g.createdAt.toISOString(),
+          lastUsedAt: g.lastUsedAt?.toISOString() ?? null,
+          expiresAt: null,
+          // A known platform client's registered name is the registrant's own
+          // text, so it is not shown; the host is.
+          ...(host ? { callbackHost: host } : { clientName: g.clientName }),
+        };
+      }),
     ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const body: AuthorizationsListResponse = { authorizations };
     return c.json(body, 200);
