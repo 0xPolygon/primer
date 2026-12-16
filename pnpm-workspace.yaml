@@ -66,6 +66,15 @@ overrides:
   # separator, bypassing path-based rules at a reverse proxy (GHSA-jpvv-r467-5p4w).
   '@hono/node-server': '^2.1.6'
   body-parser: '^2.4.0'    # @modelcontextprotocol/sdk>express (api) — DoS via invalid limit disabling the size cap (patched 2.3.0); DoS via trailing bytes after a compressed request, GHSA-27r3-jxmh-p828 (patched 2.4.0)
+  # @modelcontextprotocol/sdk (api, mcp) and @changesets/cli>spawndamnit (dev) —
+  # command and argument injection on Windows: batch files (GHSA-ghv9-86vm-4v8m,
+  # critical), backslashes before a double quote (GHSA-m6qr-m48x-3xhh), and
+  # commands that are not a plain program name or path (GHSA-w3gc-668g-rf8f;
+  # patched 7.1.1). Our code never uses the SDK's StdioClientTransport, the only
+  # SDK path that spawns. Scoped to 7.x so that a future 8.x consumer is not
+  # forced back across a major.
+  'cross-spawn@7': '^7.1.1'
+  'semver@7': '^7.8.6'     # @changesets/cli (dev) — GHSA-rfgr-cjwv-66j6, range-parsing ReDoS
 strictPeerDependencies: true
 engineStrict: true
 # Advisories `pnpm audit` should not report. Each entry needs a justification
