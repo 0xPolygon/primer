@@ -427,6 +427,34 @@ export interface CreateTokenResponse {
   summary: ApiTokenSummary;
 }
 
+/**
+ * A service account: a non-human identity, such as Claude or Glean, that
+ * acts in Primer only through its API tokens. Actions made with its tokens
+ * are attributed to the account, under `name`. Admin only.
+ */
+export interface ServiceAccountSummary {
+  /** Stable user id, `service-<slug>`; the slug comes from the name at creation. */
+  id: string;
+  /** The label shown on everything the account does, e.g. "Glean". */
+  name: string;
+  email: string;
+  createdAt: string;
+  /** Every token of the account, revoked ones included, newest first. */
+  tokens: ApiTokenSummary[];
+}
+
+export interface ServiceAccountsListResponse {
+  serviceAccounts: ServiceAccountSummary[];
+}
+
+export interface CreateServiceAccountRequest {
+  name: string;
+}
+
+export interface CreateServiceAccountResponse {
+  serviceAccount: ServiceAccountSummary;
+}
+
 /** Roles an owner can grant through the collaborators API. The single
  *  source for every surface (API validation, web share UI, MCP client) so a
  *  new role is added in one place rather than re-declared per consumer. */

@@ -159,6 +159,44 @@ describe('MailgunNotifier.notifyComment', () => {
     expect(body.to).toBe('two@p.t');
   });
 
+  it('never emails a service account, whatever its role in the thread', async () => {
+    await db
+      .insert(users)
+      .values({
+        id: 'service-glean',
+        email: 'service-glean@service-accounts.invalid',
+        displayName: 'Glean',
+        isServiceAccount: true,
+      })
+      .onConflictDoNothing();
+    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    await n.notifyComment(
+      args({
+        mentionedUserIds: ['service-glean'],
+        participantUserIds: ['service-glean', 'mock-user-2'],
+        uploaderUserId: 'service-glean',
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(parseForm((fetchMock.mock.calls[0][1] as RequestInit).body as string).to).toBe('two@p.t');
+  });
+
+  it('still names a service account as the actor', async () => {
+    await db
+      .insert(users)
+      .values({
+        id: 'service-glean',
+        email: 'service-glean@service-accounts.invalid',
+        displayName: 'Glean',
+        isServiceAccount: true,
+      })
+      .onConflictDoNothing();
+    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    await n.notifyComment(args({ actorUserId: 'service-glean', mentionedUserIds: ['mock-user-2'] }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(parseForm((fetchMock.mock.calls[0][1] as RequestInit).body as string).subject).toContain('Glean');
+  });
+
   it('does not throw when Mailgun returns 5xx; logs and continues to the next recipient', async () => {
     fetchMock.mockResolvedValueOnce(new Response('boom', { status: 503 }));
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ id: 'ok' }), { status: 200 }));
@@ -359,6 +397,26 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('does not email a service account added as a collaborator', async () => {
+    await db
+      .insert(users)
+      .values({
+        id: 'service-claude',
+        email: 'claude-service@polygon.technology',
+        displayName: 'Claude',
+        isServiceAccount: true,
+      })
+      .onConflictDoNothing();
+    const n = new MailgunNotifier({
+      apiKey: 'sk-test',
+      domain: 'dashboard.polygon.technology',
+      fromAddress: 'primer@dashboard.polygon.technology',
+      appBaseUrl: 'https://primer.example',
+    });
+    await n.notifyCollaboratorAdded(collabArgs({ addedUserId: 'service-claude' }));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('skips send if added user has no email row (logs and returns)', async () => {
     const n = new MailgunNotifier({
       apiKey: 'sk-test',
@@ -409,5 +467,18 @@ describe('MailgunNotifier external emails', () => {
     expect(body.get('to')).toBe('sharer@polygon.technology');
     expect(body.get('subject')).toContain('client@example.com');
     expect(body.get('text')).toContain('/d/0198c5a0-0000-7000-8000-000000000000');
+  });
+
+  it('notifyExternalFirstView does not email a service account that shared', async () => {
+    await db.insert(users).values({
+      id: 'service-glean', email: 'service-glean@service-accounts.invalid', displayName: 'Glean',
+      isServiceAccount: true,
+    }).onConflictDoNothing();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
+    await new MailgunNotifier(cfg).notifyExternalFirstView({
+      sharerUserId: 'service-glean', viewerEmail: 'client@example.com',
+      docId: '0198c5a0-0000-7000-8000-000000000000', docTitle: 'Q3 Deck',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

@@ -26,7 +26,7 @@ import { registerMeRoute } from './routes/me.ts';
 import { registerUserRoutes } from './routes/users.ts';
 import { registerDeviceRoutes } from './routes/device.ts';
 import { registerTokenRoutes } from './routes/tokens.ts';
-import { registerServiceTokenRoutes } from './routes/serviceTokens.ts';
+import { registerServiceAccountRoutes } from './routes/serviceAccounts.ts';
 import { parseAdminEmails } from './auth/admin.ts';
 import { registerCollaboratorRoutes } from './routes/collaborators.ts';
 import { registerExternalShareAdminRoutes } from './routes/externalShareAdmin.ts';
@@ -114,7 +114,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerUserRoutes(app);
   registerDeviceRoutes(app, { baseUrl: deps.authBaseUrl ?? process.env.AUTH_BASE_URL ?? '' });
   registerTokenRoutes(app);
-  registerServiceTokenRoutes(app, { adminEmails });
+  registerServiceAccountRoutes(app, { adminEmails });
 
   if (issuer.length > 0) {
     registerOAuthRoutes(app, {
