@@ -406,6 +406,23 @@ describe('a principal flagged by the sign-in claim', () => {
   });
 });
 
+describe('a service- row whose flag was cleared by hand', () => {
+  it('is refused a key by the admin mint route, so no unflagged row can hold one', async () => {
+    await db
+      .insert(users)
+      .values({ id: 'service-unflagged', email: 'unflagged@example.com', displayName: 'Unflagged', isServiceAccount: false });
+    await withApp(async (app) => {
+      const res = await app.request('/api/service-accounts/service-unflagged/tokens', {
+        method: 'POST',
+        headers: asUserJson(ADMIN_ID),
+        body: JSON.stringify({ name: 'minted-by-admin', scopes: ['documents:read'] }),
+      });
+      expect(res.status).toBe(404);
+    });
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, 'service-unflagged'))).toHaveLength(0);
+  });
+});
+
 describe('DELETE /api/service-accounts/:accountId/tokens/:tokenId', () => {
   it('revokes a service token; the bearer then gets 401', async () => {
     let plaintext = '';
