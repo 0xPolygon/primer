@@ -97,7 +97,6 @@ export const SESSION_ONLY: readonly { method: Method; path: string; reason: stri
   { method: 'GET', path: '/api/authorizations', reason: 'credential management' },
   { method: 'PATCH', path: '/api/authorizations/:kind/:id', reason: 'credential management' },
   { method: 'DELETE', path: '/api/authorizations/:kind/:id', reason: 'credential management' },
-  { method: 'GET', path: '/oauth/device', reason: 'device approval' },
   { method: 'POST', path: '/auth/logout', reason: 'browser session' },
 ];
 
