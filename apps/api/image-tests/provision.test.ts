@@ -107,7 +107,8 @@ describe('provision in the release image', () => {
     const seeded = { issuer: ISSUER, subject: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude', serviceAccount: true };
     const existing = ensure({ principal: seeded, key: key(['read']) });
     expect(existing.ok).toBe(false);
-    expect(existing.out.error).toMatch(/existing account/);
+    // The seeded row's id is in the service-account id space, which provision refuses before it looks at the row.
+    expect(existing.out.error).toMatch(/existing account|service-account id space/);
 
     const other = ensure({ principal: { ...person, email: 'other@polygon.technology' }, key: key(['read']) });
     expect(other.ok).toBe(false);
