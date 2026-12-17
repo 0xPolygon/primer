@@ -1,21 +1,22 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { ApiTokenScope, ConsentScope } from '@polygonlabs/primer-api-types';
-import { expandBundles, FULL_ACCESS, isConsentScope, isFullAccess } from '@polygonlabs/primer-api-types';
+import { expandBundles, FULL_ACCESS, isConsentScope } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
+import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
 
-/** Ensures a principal (an identity-provider account or a named service
- *  account) and optionally one scoped key exist; safe to repeat. The secret
- *  never reaches Primer: the caller mints it and sends its sha256. Provision
- *  only names principals it created itself: any other existing id (a person
- *  who signed in, the seeded service row) is refused, and a principal it made
- *  is never changed: the spec must repeat its form, email and name. */
+/** Ensures a principal and optionally one scoped key exist; safe to repeat.
+ *  The principal is always named by its identity-provider issuer and subject;
+ *  `serviceAccount: true` also flags it `users.is_service_account`, and a
+ *  service account never holds full access (D11). The secret never reaches
+ *  Primer: the caller mints it and sends its sha256. Provision only names
+ *  principals it created itself: any other existing id (a person who signed
+ *  in, the seeded service row) is refused, and a principal it made is never
+ *  changed: the spec must repeat its form, email and name. */
 export interface ProvisionSpec {
-  principal:
-    | { issuer: string; subject: string; email: string; name: string }
-    | { service: string; email: string; name: string };
+  principal: { issuer: string; subject: string; email: string; name: string; serviceAccount?: boolean };
   key?: {
     sha256: string;
     prefix: string;
@@ -38,16 +39,15 @@ type PrincipalForm = 'person' | 'service';
 
 function resolvePrincipal(p: ProvisionSpec['principal']): { id: string; email: string; name: string; form: PrincipalForm } {
   if (!isString(p.email) || !isString(p.name)) throw new Error('principal needs email and name');
-  if ('service' in p) {
-    if (!isString(p.service)) throw new Error('principal.service must be a non-empty string');
-    return { id: p.service, email: p.email, name: p.name, form: 'service' };
+  if (p.serviceAccount !== undefined && typeof p.serviceAccount !== 'boolean') {
+    throw new Error('principal.serviceAccount must be true or false');
   }
   if (!isString(p.issuer) || !isString(p.subject)) throw new Error('principal needs issuer and subject');
   const expected = process.env.OKTA_ISSUER;
   if (!expected || trimSlash(p.issuer) !== trimSlash(expected)) {
     throw new Error(`issuer ${p.issuer} is not this deployment's OIDC issuer`);
   }
-  return { id: p.subject, email: p.email, name: p.name, form: 'person' };
+  return { id: p.subject, email: p.email, name: p.name, form: p.serviceAccount ? 'service' : 'person' };
 }
 
 function resolveKey(k: NonNullable<ProvisionSpec['key']>) {
@@ -67,24 +67,22 @@ function resolveKey(k: NonNullable<ProvisionSpec['key']>) {
   return { tokenHash: k.sha256, prefix: k.prefix, label, scopes, expiresAt };
 }
 
-/** A service principal gets fewer than all the scopes, never all of them. */
-function refuseFullService(principal: ProvisionSpec['principal'], scopes: readonly ApiTokenScope[]) {
-  if ('service' in principal && isFullAccess(scopes)) {
-    throw new Error('a service principal cannot hold full access; list fewer scopes');
-  }
-}
-
 export async function provision(spec: ProvisionSpec): Promise<ProvisionResult> {
   const principal = resolvePrincipal(spec.principal);
   const key = spec.key ? resolveKey(spec.key) : null;
-  if (key) refuseFullService(spec.principal, key.scopes);
 
   return db.transaction(async (tx) => {
     let changed = false;
 
     const inserted = await tx
       .insert(users)
-      .values({ id: principal.id, email: principal.email, displayName: principal.name, provisionedAs: principal.form })
+      .values({
+        id: principal.id,
+        email: principal.email,
+        displayName: principal.name,
+        provisionedAs: principal.form,
+        isServiceAccount: principal.form === 'service',
+      })
       .onConflictDoNothing()
       .returning({ id: users.id });
     if (inserted.length > 0) changed = true;
@@ -99,6 +97,13 @@ export async function provision(spec: ProvisionSpec): Promise<ProvisionResult> {
     }
 
     if (!key) return { principalId: principal.id, changed };
+
+    // Read from the row, not the spec: a principal made as a person that was
+    // flagged afterwards is a service account too (D11). Throwing rolls back
+    // the principal this call just made.
+    if (await refusesFullAccess(principal.id, key.scopes, tx)) {
+      throw new Error('a service account cannot hold full access; list fewer scopes');
+    }
 
     const existing = (await tx.execute(sql`
       SELECT id, user_id AS "userId", name, token_prefix AS "prefix", scopes, expires_at AS "expiresAt", revoked_at AS "revokedAt"

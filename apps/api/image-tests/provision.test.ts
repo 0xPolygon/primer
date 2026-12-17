@@ -103,8 +103,8 @@ describe('provision in the release image', () => {
     expect(provision('list', '--principal', 'image-sub-1').out[0].revokedAt).not.toBeNull();
   });
 
-  it('refuses an account it did not create, a changed email, and full access for a service principal', () => {
-    const seeded = { service: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude' };
+  it('refuses an account it did not create, a changed email, and full access for a service account', () => {
+    const seeded = { issuer: ISSUER, subject: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude', serviceAccount: true };
     const existing = ensure({ principal: seeded, key: key(['read']) });
     expect(existing.ok).toBe(false);
     expect(existing.out.error).toMatch(/existing account/);
@@ -113,7 +113,10 @@ describe('provision in the release image', () => {
     expect(other.ok).toBe(false);
     expect(other.out.error).toMatch(/another email or name/);
 
-    const full = ensure({ principal: { service: 'image-bot', email: 'bot@polygon.technology', name: 'Bot' }, key: key('full') });
+    const full = ensure({
+      principal: { issuer: ISSUER, subject: 'image-bot', email: 'bot@polygon.technology', name: 'Bot', serviceAccount: true },
+      key: key('full'),
+    });
     expect(full.ok).toBe(false);
     expect(full.out.error).toMatch(/full access/);
   });

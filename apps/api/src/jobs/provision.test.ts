@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { CONSENT_SCOPES, expandBundles, FULL_ACCESS } from '@polygonlabs/primer-api-types';
 import { createApp } from '../app.ts';
@@ -100,34 +100,57 @@ describe('provision', () => {
     const t = generateToken();
     for (const p of [
       { issuer: ISSUER, subject: 'person-1', email: 'p@polygon.technology', name: 'Pat' },
-      { service: 'person-1', email: 'p@polygon.technology', name: 'Pat' },
+      { issuer: ISSUER, subject: 'person-1', email: 'p@polygon.technology', name: 'Pat', serviceAccount: true },
       { issuer: ISSUER, subject: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude' },
-      { service: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude' },
+      { issuer: ISSUER, subject: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude', serviceAccount: true },
     ]) {
       await expect(provision({ principal: p, key: keySpec(t) })).rejects.toThrow(/existing account/);
     }
     expect(await db.select().from(apiTokens)).toEqual([]);
 
     // One it created: repeatable in the same form only, with the same email and name.
-    const svc = { service: 'svc-bot', email: 'bot@polygon.technology', name: 'Bot' };
+    const svc = { issuer: ISSUER, subject: 'svc-bot', email: 'bot@polygon.technology', name: 'Bot', serviceAccount: true };
     await expect(provision({ principal: svc })).resolves.toMatchObject({ changed: true });
     await expect(provision({ principal: svc })).resolves.toMatchObject({ changed: false });
-    await expect(
-      provision({ principal: { issuer: ISSUER, subject: 'svc-bot', email: svc.email, name: svc.name } }),
-    ).rejects.toThrow(/existing account/);
+    await expect(provision({ principal: { ...svc, serviceAccount: undefined } })).rejects.toThrow(/existing account/);
     await expect(provision({ principal: { ...svc, name: 'Other' } })).rejects.toThrow(/another email or name/);
     const [bot] = await db.select().from(users).where(eq(users.id, 'svc-bot'));
     expect([bot!.email, bot!.displayName]).toEqual(['bot@polygon.technology', 'Bot']);
   });
 
-  it('refuses full access for a service principal in every form', async () => {
+  it('flags a principal named as a service account, and only that one', async () => {
+    await provision({ principal });
+    await provision({ principal: { issuer: ISSUER, subject: 'svc-bot', email: 'bot@polygon.technology', name: 'Bot', serviceAccount: true } });
+    const rows = await db.select().from(users).where(inArray(users.id, ['alice-sub-1', 'svc-bot']));
+    expect(
+      rows.map((r) => [r.id, r.isServiceAccount, r.provisionedAs]).sort(),
+    ).toEqual([
+      ['alice-sub-1', false, 'person'],
+      ['svc-bot', true, 'service'],
+    ]);
+    // A mistyped marker must not read as true.
+    await expect(
+      provision({ principal: { ...principal, subject: 'typo', serviceAccount: 'false' as unknown as boolean } }),
+    ).rejects.toThrow(/serviceAccount/);
+  });
+
+  it('refuses full access for a service account in every form, and leaves nothing behind', async () => {
     const t = generateToken();
-    const svc = { service: 'svc-bot', email: 'bot@polygon.technology', name: 'Bot' };
+    const svc = { issuer: ISSUER, subject: 'svc-bot', email: 'bot@polygon.technology', name: 'Bot', serviceAccount: true };
     await expect(provision({ principal: svc, key: { ...keySpec(t), scopes: 'full' } })).rejects.toThrow(/full access/);
     await expect(
       provision({ principal: svc, key: { ...keySpec(t), scopes: [...CONSENT_SCOPES] } }),
     ).rejects.toThrow(/full access/);
+    expect(await db.select().from(users).where(eq(users.id, 'svc-bot'))).toEqual([]);
     await expect(provision({ principal: svc, key: { ...keySpec(t), scopes: ['read'] } })).resolves.toMatchObject({ changed: true });
+  });
+
+  it('refuses full access for a principal it made as a person once that row is flagged', async () => {
+    const t = generateToken();
+    await provision({ principal });
+    await db.update(users).set({ isServiceAccount: true }).where(eq(users.id, 'alice-sub-1'));
+    await expect(provision({ principal, key: { ...keySpec(t), scopes: 'full' } })).rejects.toThrow(/full access/);
+    expect(await db.select().from(apiTokens)).toEqual([]);
   });
 
   it('lists a principal\'s keys and revokes one by id', async () => {
