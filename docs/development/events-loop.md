@@ -36,7 +36,9 @@ token for it.
 (`read`, `write`, `share`, `share_external`, `delete`), or `"full"`
 for every scope, plus an optional `expiresAt` (default 90 days, `null` for
 never). `POST /api/service-accounts/:accountId/tokens` takes fine scopes (see `API_TOKEN_SCOPES` in
-`@polygonlabs/primer-api-types`) and the same 90-day default expiry. A scoped key can
+`@polygonlabs/primer-api-types`) and has no default expiry (`expiresAt` is optional). For a
+principal flagged `users.is_service_account`, both routes refuse full access in every form
+(`"full"`, all five bundles, or fine scopes adding up to them) with 400 `invalid_scopes`. A scoped key can
 call only the REST routes and MCP tools its scopes grant, since
 `apps/api/src/auth/scopes.ts` is the single route-to-scope table, and gets 403
 `insufficient_scope` everywhere else. A scope only narrows what the user's

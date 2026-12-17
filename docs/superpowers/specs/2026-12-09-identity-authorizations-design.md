@@ -1,6 +1,14 @@
 # Identity as authorizations: design
 
-Status: rev 6. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+Status: rev 7. The code in #200 is built from this document. The PRs stacked above #200 stay unchanged until it lands.
+
+Rev 7: Principle 1 names its one exception, a flagged `users.is_service_account` row that has not moved to the
+identity provider yet (D11), and D1 allows that flag as a fact about a principal; D11: existing flagged accounts move
+one at a time, the admin service-account routes stay until the last flagged row that cannot sign in is removed and
+refuse full access in every form, a sign-in that carries the configured service-account claim flags the principal, and
+the full-access keys the cutover gives existing accounts are listed and fixed by hand after the migration; D12: a
+principal is named by its identity-provider issuer and subject, one named as a service account is flagged, and
+`provision` refuses full access for a service principal in every form, including fine scopes adding up to it.
 
 Rev 6: creating a thread, replying and resolving are record events, and a write that changes nothing records nothing
 (D7); `/oauth/revoke` ends a login's access tokens with it (D4); `provision` names only principals it created (D12);
@@ -29,8 +37,8 @@ records which authorization made it.
 ## Principles
 
 1. Principals are people and service accounts, and every principal can sign in through the deployment's identity
-   provider. The one exception is the seeded `service-claude` row, until D11's migration removes it; after that no
-   principal exists that cannot sign in.
+   provider. The one exception is a row flagged `users.is_service_account` that has not moved to the identity
+   provider yet (D11): it cannot sign in. When the last such row has moved, no principal exists that cannot sign in.
 2. Each deployment trusts one OIDC issuer. There is no proxy sign-in.
 3. Delegation is an authorization, not an identity. Every new authorization's scopes were chosen by a person in a
    session.
@@ -41,7 +49,7 @@ records which authorization made it.
 ## Decisions
 
 ### D1. No agent rows
-No `users.kind`, no `via_user_id`, no agent users. Everything that acts for a principal is an authorization.
+No agent users and no `via_user_id`. Everything that acts for a principal is an authorization. A principal that is a service account is marked `users.is_service_account` (D11): a fact about the principal, not about who made a change.
 
 ### D2. Scopes
 Five consent scopes, each a bundle of fine route scopes. The route table is an allow-list: a route that is not
@@ -172,25 +180,37 @@ A session edits and deletes its principal's comments. An authorization edits and
 
 ### D11. Service accounts
 - A service account is an account in the identity provider. It signs in as itself and creates its own key in a session.
-- Migrating the Claude assistant from the seeded `service-claude` row:
+- Existing service accounts. A row flagged `users.is_service_account` (the seeded `service-claude`, and every account
+  an admin created) is a service account that has not moved yet. It cannot sign in and holds admin-minted tokens.
+  Each one is migrated:
   1. Create its identity-provider account.
   2. It signs in and creates a scoped key.
-  3. What `service-claude` owns moves to it.
-  4. The assistant switches to the new key.
-  5. `service-claude`'s tokens retire and the row is removed.
-- The existing service tokens keep working until step 4, so the assistant never stops working. The admin service-token
-  routes stay until step 5. Like `provision`, they refuse full access in every form (`full`, all five bundles, or fine
-  scopes adding up to it).
+  3. What the old row owns moves to it.
+  4. The tool switches to the new key.
+  5. The old row's tokens retire and the row is removed.
+- An existing account's tokens keep working until its step 4, so no tool stops working. The admin service-account
+  routes stay until the last flagged row that cannot sign in is removed. Like `provision`, they refuse full access in
+  every form (`full`, all five bundles, or fine scopes adding up to it).
+- `is_service_account` marks a principal that is a service account, before and after it moves to the identity
+  provider. It keeps service accounts out of people search and notification email, and it is how the no-full-access
+  rule finds them. A flagged row that cannot sign in is one that has not moved yet.
+- A principal whose sign-in carries the configured service-account claim is flagged `users.is_service_account` at that
+  sign-in. Which claim and which value mean "service account" is deployment configuration: a group in Okta for our
+  deployment, whatever the issuer emits where AidenHQ is the issuer. The claim only sets the flag; its absence never
+  clears it. A deployment that configures no claim flags nobody at sign-in.
+- The cutover gives every existing unscoped key every scope, a flagged account's key included. After the migration
+  has run in an environment, each flagged account's full-access key is listed and fixed by hand.
 
 ### D12. `provision`
 - `provision` is for installs that start with nobody at a browser. It is built into the released image as an entry
   point, like the purge job, so the same command runs in the image, in a bundled install and locally.
-- It ensures that a principal (identity-provider issuer and subject) and a scoped key (given its hash, label, scopes
-  and expiry) exist. It is safe to repeat.
-- It names only principals it created itself: the row records the form (person or service) it was created in, and a
-  repeat must name it in that form with the same email and name. Any other existing id is refused, even when the email
+- It ensures that a principal and a scoped key (given its hash, label, scopes and expiry) exist. The principal is
+  always named by its identity-provider issuer and subject; one named as a service account is also flagged
+  `users.is_service_account` (D11). It is safe to repeat.
+- It names only principals it created itself: the row records whether it was created as a service account, and a
+  repeat must name it the same way, with the same email and name. Any other existing id is refused, even when the email
   and name match: a person who signed in, a principal from before `provision`, the seeded service account.
-- It refuses full access for a service principal in every form (`full`, or all five bundles).
+- It refuses full access for a service principal in every form (`full`, all five bundles, or fine scopes adding up to it).
 - It has `list` and `revoke`.
 - The runbook says who runs it and with what access.
 - A container test runs it inside the built image.
@@ -316,15 +336,16 @@ by side, so the migration adds no compatibility paths for them.
 
 ## In this change
 D1 to D10, D12, D13, D15 and D16, including the stdio MCP server's sign-in, and D11's first stage: a service account
-signs in and creates its own key. Migrating `service-claude` (D11 steps 1 to 5) is staged: its tokens and the admin
-service-token routes stay until then.
+signs in and creates its own key. Migrating the existing flagged service accounts (D11 steps 1 to 5) is staged: their
+tokens and the admin service-account routes stay until then.
 
 ## Separate changes, each landing with its consumer
 - Identity-provider deactivation by SCIM (D14): the next change, before any hosted rollout.
 - Revocation across replicas and a shared rate limiter: with the multi-replica change, where streams first fan out
   across processes.
 - Workload Authorization Grants for service accounts: #199.
-- Retiring `service-claude` and its admin routes (D11 steps 3 to 5): after the assistant has switched to its own key.
+- Retiring the existing flagged service accounts and the admin service-account routes (D11 steps 3 to 5): after each
+  tool has switched to its own key.
 
 ## Checks
 - A request without scopes cannot create a key. A token whose stored scopes are empty or unrecognised is refused.

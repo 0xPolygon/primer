@@ -118,7 +118,8 @@ key at <http://localhost:5173/settings/tokens> and send it as
 
 A key holds the scope bundles you tick: `read`, `write` (including folders),
 `share` (collaborators and making documents visible to the organization),
-`share_external` and `delete`. The "Full access" switch ticks all of them. New
+`share_external` and `delete`. The "Full access" switch ticks all of them,
+except for a service account, which never holds full access. New
 keys expire after 90 days unless you pick another expiry, or none. OAuth
 clients (the remote MCP connector, the stdio MCP server's browser sign-in) get the same five
 bundles on a consent page (`read`, `write` and `share` ticked) and show up in
@@ -173,6 +174,8 @@ them from `.env`. [`.env.example`](.env.example) lists every option with notes.
 | `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | none | OpenID Connect client, required when `AUTH_MODE=okta` |
 | `AUTH_BASE_URL` | none | The public URL of your instance. Required when `AUTH_MODE=okta`; also used for sign-in redirects, links in emails, and secure cookies |
 | `OAUTH_ISSUER` | `AUTH_BASE_URL` | Issuer advertised to remote MCP clients |
+| `SERVICE_ACCOUNT_CLAIM`, `SERVICE_ACCOUNT_CLAIM_VALUE` | none | Flag a principal as a service account at sign-in when this ID token claim equals (or, for a list, holds) this value. Set both or neither. See [service accounts from the sign-in claim](docs/operations/service-account-claim.md) |
+| `OKTA_EXTRA_SCOPES` | none | Extra OAuth scopes, separated by spaces, requested at sign-in in addition to `openid profile email` (for example `groups`) |
 | `ADMIN_EMAILS` | none | Comma-separated admin emails. Admins can create service accounts (one for each AI tool, such as Claude or Glean) and their tokens |
 | `SESSION_TTL_DAYS` | `14` | How long a browser session lasts |
 | `SESSION_COOKIE_NAME` | `primer_sid` | Session cookie name |
@@ -200,7 +203,8 @@ To run it, you need:
 - **An OpenID Connect provider** for sign-in: `AUTH_MODE=okta` with the
   `OKTA_*` variables and `AUTH_BASE_URL`. Register
   `<AUTH_BASE_URL>/auth/callback` as the redirect URI. Primer uses standard
-  OIDC discovery with the `openid profile email` scopes. It's built and run
+  OIDC discovery with the `openid profile email` scopes, plus any in
+  `OKTA_EXTRA_SCOPES`. It's built and run
   against Okta; other OIDC providers aren't tested.
 - `NODE_ENV=production`, set in the image, which rejects `AUTH_MODE=mock`.
 
