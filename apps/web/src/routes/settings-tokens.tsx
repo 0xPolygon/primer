@@ -122,7 +122,8 @@ interface RowProps {
   lastUsedAt: string | null;
   expiresAt: string | null;
   revoking: boolean;
-  onRevoke: () => void;
+  /** Absent: nothing to revoke (an already revoked token). */
+  onRevoke?: () => void;
   /** Absent: the row cannot be renamed. */
   onRename?: (label: string) => void;
   /** Absent: the row cannot be narrowed (OAuth grants only). */
@@ -267,9 +268,11 @@ function AuthorizationRow(p: RowProps) {
               Limit
             </button>
           )}
-          <button type="button" disabled={p.revoking} onClick={p.onRevoke} className={BTN_DANGER}>
-            {p.revoking ? 'Revoking…' : 'Revoke'}
-          </button>
+          {p.onRevoke && (
+            <button type="button" disabled={p.revoking} onClick={p.onRevoke} className={BTN_DANGER}>
+              {p.revoking ? 'Revoking…' : 'Revoke'}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -289,11 +292,15 @@ interface CreateTokenFormProps {
   error: Error | null;
   /** Personal keys pick bundles (or Full access); service tokens pick fine scopes. */
   mode: 'personal' | 'service';
+  /** A service account's own key (personal mode): no full-access option, as for a service token. */
+  isServiceAccount?: boolean;
   onCreate: (req: CreateTokenRequest) => void;
 }
 
-function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: CreateTokenFormProps) {
+function CreateTokenForm({ placeholder, pending, error, mode, isServiceAccount = false, onCreate }: CreateTokenFormProps) {
   const personal = mode === 'personal';
+  // Only a person's own key may be full access; a service token and a service account's key may not (D11).
+  const mayBeFull = personal && !isServiceAccount;
   const [name, setName] = useState('');
   const [full, setFull] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(personal ? DEFAULT_CONSENT : []));
@@ -303,9 +310,9 @@ function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: Create
     personal ? CONSENT_SCOPE_DESCRIPTIONS[o as ConsentScope] : API_TOKEN_SCOPE_DESCRIPTIONS[o as ApiTokenScope];
   const trimmed = name.trim();
   const nameValid = trimmed.length > 0 && trimmed.length <= MAX_NAME_LENGTH;
-  // A service token holds fewer than all the scopes (the server refuses all of them).
-  const allForService = !personal && selected.size === options.length;
-  const scopesValid = full || (selected.size > 0 && !allForService);
+  // Where full access is not offered, ticking every permission is full access too (the server refuses it).
+  const allWhereNoFull = !mayBeFull && selected.size === options.length;
+  const scopesValid = full || (selected.size > 0 && !allWhereNoFull);
   const valid = nameValid && scopesValid;
 
   function toggle(scope: string) {
@@ -362,7 +369,7 @@ function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: Create
           {pending ? 'Creating…' : 'Create key'}
         </button>
       </div>
-      {personal && (
+      {mayBeFull && (
         <label className="flex items-start gap-2 text-sm text-neutral-700 dark:text-neutral-300">
           <input type="checkbox" role="switch" className="mt-1" checked={full} onChange={(e) => setFull(e.target.checked)} />
           <span>
@@ -392,7 +399,7 @@ function CreateTokenForm({ placeholder, pending, error, mode, onCreate }: Create
       )}
       {nameValid && !scopesValid && (
         <p className="text-xs text-neutral-600 dark:text-neutral-400">
-          {allForService ? 'A service token cannot hold every permission: leave at least one out.' : 'Select at least one permission.'}
+          {allWhereNoFull ? 'A service account cannot hold every permission: leave at least one out.' : 'Select at least one permission.'}
         </p>
       )}
       {error && <p className="text-xs text-red-600 dark:text-red-400">Create failed — {error.message}</p>}
@@ -565,22 +572,20 @@ function ServiceAccountCard({ account }: { account: ServiceAccountSummary }) {
         </div>
       ) : (
         <div className="space-y-3">
-          {account.tokens
-            .filter((t) => t.revokedAt === null)
-            .map((t) => (
-              <AuthorizationRow
-                key={t.id}
-                label={t.name}
-                badge="Service token"
-                detail={`primer_pat_${t.tokenPrefix}…`}
-                scopes={t.scopes}
-                createdAt={t.createdAt}
-                lastUsedAt={t.lastUsedAt}
-                expiresAt={t.expiresAt}
-                revoking={revoke.isPending && revoke.variables === t.id}
-                onRevoke={() => onRevoke(t)}
-              />
-            ))}
+          {account.tokens.map((t) => (
+            <AuthorizationRow
+              key={t.id}
+              label={t.name}
+              badge={t.revokedAt === null ? 'Active' : `Revoked ${formatDateTime(t.revokedAt)}`}
+              detail={`primer_pat_${t.tokenPrefix}…`}
+              scopes={t.scopes}
+              createdAt={t.createdAt}
+              lastUsedAt={t.lastUsedAt}
+              expiresAt={t.expiresAt}
+              revoking={revoke.isPending && revoke.variables === t.id}
+              onRevoke={t.revokedAt === null ? () => onRevoke(t) : undefined}
+            />
+          ))}
         </div>
       )}
     </div>
@@ -679,6 +684,7 @@ export function TokenSettingsPage() {
         pending={create.isPending}
         error={(create.error as Error) ?? null}
         mode="personal"
+        isServiceAccount={me.data?.isServiceAccount === true}
         onCreate={(req) => create.mutate(req, { onSuccess: setCreatedSecret })}
       />
 

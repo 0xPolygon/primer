@@ -138,6 +138,8 @@ export interface UserDTO {
 
 export interface MeResponse extends UserDTO {
   isAdmin: boolean;
+  /** users.is_service_account: a principal that never holds full access (D11). */
+  isServiceAccount: boolean;
 }
 
 export interface VersionSummary {
