@@ -21,7 +21,7 @@ import { generateToken } from '../auth/tokens.ts';
 import { generateAccessToken, generateRefreshToken } from '../auth/oauth/tokens.ts';
 import { sql as testSql } from './client.ts';
 
-const MASTER_LAST_MIGRATION = '0014_api_token_scopes';
+const MASTER_LAST_MIGRATION = '0015_service_accounts';
 const drizzleDir = resolve(import.meta.dirname, '../../drizzle');
 const ISSUER = 'http://localhost:5173';
 
@@ -300,7 +300,7 @@ describe('upgrading a database that already holds credentials', () => {
       access: await scratch`SELECT id, grant_id, scopes FROM oauth_access_tokens ORDER BY id`,
     });
     const before = await snapshot();
-    const file = readFileSync(join(drizzleDir, '0015_identity_authorizations.sql'), 'utf8');
+    const file = readFileSync(join(drizzleDir, '0016_identity_authorizations.sql'), 'utf8');
     for (const stmt of file.split('--> statement-breakpoint')) {
       if (stmt.trim()) await scratch.unsafe(stmt);
     }

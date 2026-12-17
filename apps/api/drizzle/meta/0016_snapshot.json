@@ -1,6 +1,6 @@
 {
-  "id": "18807215-0c2d-47bf-a4ba-e732e3e7997e",
-  "prevId": "c49f9d03-5324-466e-b3ee-73c149f15e37",
+  "id": "f6dd01f3-b813-4080-9da9-77d11e7cca6e",
+  "prevId": "483db76c-dbe5-4210-87b1-8fb4c3863b92",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1390,12 +1390,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "family_id": {
-          "name": "family_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "resource_path": {
           "name": "resource_path",
           "type": "text",
@@ -1428,21 +1422,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "oauth_access_tokens_family_idx": {
-          "name": "oauth_access_tokens_family_idx",
-          "columns": [
-            {
-              "expression": "family_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2377,11 +2356,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "provisioned_as": {
-          "name": "provisioned_as",
-          "type": "text",
+        "is_service_account": {
+          "name": "is_service_account",
+          "type": "boolean",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",
