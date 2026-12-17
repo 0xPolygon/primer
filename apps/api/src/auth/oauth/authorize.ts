@@ -4,6 +4,7 @@ import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { expandBundles } from '@polygonlabs/primer-api-types';
 import { db } from '../../db/client.ts';
 import { oauthAuthorizationCodes } from '../../db/schema.ts';
+import { refusesFullAccess } from '../serviceAccountRule.ts';
 import { generateAuthCode } from './tokens.ts';
 import { getClient, isRedirectUriAllowed, redirectMatches, verifiedName } from './clients.ts';
 import { createGrant, findCoveringGrant, type ResourcePath } from './grants.ts';
@@ -107,11 +108,13 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     // Only a verified client's grant that already covers the request skips
     // the page, and the token gets what the person approved, not only what
     // this client asked for. Every other request asks again; approving a
-    // different set replaces the grant.
+    // different set replaces the grant. A service account's grant that holds
+    // full access never skips it: a new code is a new credential (D11).
     const verified = verifiedName(client, redirectUri);
-    const existing = verified
+    const covering = verified
       ? await findCoveringGrant(session.user.id, clientId, path, expandBundles(requested))
       : null;
+    const existing = covering && !(await refusesFullAccess(session.user.id, covering.scopes)) ? covering : null;
     if (existing) {
       return mintCodeAndRedirect(c, {
         userId: session.user.id,
@@ -202,6 +205,9 @@ export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptio
     if (bundles.length === 0) return errorRedirect(c, req.redirectUri, 'access_denied', 'no access approved', state);
 
     const scopes = expandBundles(bundles);
+    if (await refusesFullAccess(session.user.id, scopes)) {
+      return errorPage(c, 'invalid_scope', 'a service account cannot approve full access; untick a permission');
+    }
     const path: ResourcePath = req.resourcePath === '/' ? '/' : '/mcp';
     const grant = await createGrant({
       userId: session.user.id,

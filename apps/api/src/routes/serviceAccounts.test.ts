@@ -240,7 +240,7 @@ describe('GET /api/service-accounts', () => {
       await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'personal' }),
+        body: JSON.stringify({ name: 'personal', scopes: ['read'] }),
       });
 
       const accounts = await listAccounts(app);
@@ -260,10 +260,20 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
     let plaintext = '';
     await withApp(async (app) => {
       const glean = await createServiceAccount(app, ADMIN_ID, 'Glean');
-      const res = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
+      // D11: every scope is full access, which a service account never holds.
+      const refused = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
         body: JSON.stringify({ name: 'glean-connector', scopes: API_TOKEN_SCOPES }),
+      });
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { error: string }).error).toBe('invalid_scopes');
+      expect(await db.select().from(apiTokens)).toHaveLength(0);
+
+      const res = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
+        method: 'POST',
+        headers: asUserJson(ADMIN_ID),
+        body: JSON.stringify({ name: 'glean-connector', scopes: API_TOKEN_SCOPES.filter((s) => s !== 'documents:delete') }),
       });
       expect(res.status).toBe(201);
       const body = (await res.json()) as CreateTokenResponse;
@@ -361,7 +371,7 @@ describe('DELETE /api/service-accounts/:accountId/tokens/:tokenId', () => {
       const personalRes = await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'personal' }),
+        body: JSON.stringify({ name: 'personal', scopes: ['read'] }),
       });
       const personal = (await personalRes.json()) as CreateTokenResponse;
 

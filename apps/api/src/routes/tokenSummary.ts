@@ -8,11 +8,11 @@ import {
   canonicalScopes,
   expandBundles,
   FULL_ACCESS,
-  isFullAccess,
   isApiTokenScope,
   isConsentScope,
 } from '@polygonlabs/primer-api-types';
 import { parseStoredScopes } from '../auth/scopes.ts';
+import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
 import { recheckAccess } from '../auth/revocation.ts';
 
 export const MAX_ACTIVE_TOKENS_PER_USER = 25;
@@ -113,14 +113,15 @@ export type ParsedCreateToken =
 
 /**
  * Validates a create-token request body ({ name, scopes, expiresAt? }).
- * Scopes are required: bundle or fine names, or 'full' where `allowFull`.
+ * Scopes are required: bundle or fine names, or 'full'. Whether the principal
+ * may hold them is mintTokenForUser's rule, not this parser's.
  * `expiresAt` absent = 90 days from now (never where `defaultExpiry` is false:
- * admin service tokens keep master's behaviour); null = never; a string must
- * be a future ISO time.
+ * admin service tokens keep no expiry unless one is given, D5); null = never; a
+ * string must be a future ISO time.
  */
 export function parseCreateTokenBody(
   raw: unknown,
-  opts: { allowFull: boolean; defaultExpiry: boolean },
+  opts: { defaultExpiry: boolean },
 ): ParsedCreateToken {
   const body = (raw ?? null) as { name?: unknown; scopes?: unknown; expiresAt?: unknown } | null;
   const name = parseTokenName(body?.name);
@@ -143,8 +144,6 @@ export function parseCreateTokenBody(
   } else {
     return { ok: false, error: 'invalid_scopes' };
   }
-  // Refused in every form: 'full', all five bundles, or fine scopes adding up to it.
-  if (!opts.allowFull && isFullAccess(scopes)) return { ok: false, error: 'invalid_scopes' };
 
   let expiresAt: Date | null;
   const rawExpiry = body?.expiresAt;
@@ -163,15 +162,17 @@ export function parseCreateTokenBody(
 /**
  * Mints an API token for `userId`, limited to `scopes`, expiring at
  * `expiresAt` (null = never). Returns 'token_limit' when
- * the user is at the active-token cap. The plaintext token in the result is
- * shown to the caller exactly once and never stored.
+ * the user is at the active-token cap, and 'full_access_refused' when the user
+ * is a service account and `scopes` add up to full access (D11). The plaintext
+ * token in the result is shown to the caller exactly once and never stored.
  */
 export async function mintTokenForUser(
   userId: string,
   name: string,
   scopes: ApiTokenScope[],
   expiresAt: Date | null,
-): Promise<CreateTokenResponse | 'token_limit'> {
+): Promise<CreateTokenResponse | 'token_limit' | 'full_access_refused'> {
+  if (await refusesFullAccess(userId, scopes)) return 'full_access_refused';
   const countRows = (await db.execute(sql`
     SELECT count(*)::int AS count
     FROM api_tokens

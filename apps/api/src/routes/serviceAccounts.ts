@@ -177,7 +177,7 @@ export function registerServiceAccountRoutes(
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw, { allowFull: false, defaultExpiry: false });
+    const parsed = parseCreateTokenBody(raw, { defaultExpiry: false });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }
@@ -188,6 +188,10 @@ export function registerServiceAccountRoutes(
     const result = await mintTokenForUser(accountId, parsed.name, parsed.scopes, parsed.expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
+    }
+    // D11: a service account never holds full access, in any form.
+    if (result === 'full_access_refused') {
+      return c.json({ error: 'invalid_scopes' }, 400);
     }
     // CRITICAL: do NOT log the token plaintext, token hash, or response body.
     return c.json(result, 201);

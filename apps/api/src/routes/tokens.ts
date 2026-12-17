@@ -27,7 +27,7 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw, { allowFull: true, defaultExpiry: true });
+    const parsed = parseCreateTokenBody(raw, { defaultExpiry: true });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }
@@ -35,6 +35,9 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     const result = await mintTokenForUser(user.id, parsed.name, parsed.scopes, parsed.expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
+    }
+    if (result === 'full_access_refused') {
+      return c.json({ error: 'invalid_scopes' }, 400);
     }
     // CRITICAL: do NOT log the token plaintext, token hash, or response body.
     return c.json(result, 201);
