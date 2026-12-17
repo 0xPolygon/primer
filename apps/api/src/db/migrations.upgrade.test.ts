@@ -1,6 +1,6 @@
 // The upgrade of a database that already holds credentials: master's last
-// migration (0014) with every kind of credential master minted, then every
-// later migration. Runs on a scratch database, so the shared test database is
+// migration (0015_service_accounts) with every kind of credential master
+// minted, then every later migration. Runs on a scratch database, so the shared test database is
 // untouched; app-level checks copy the migrated rows into the test database.
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,7 +35,9 @@ scratchUrl.pathname = `/${SCRATCH_DB}`;
 // unscoped keys people created get all five bundles; old device-login keys and
 // OAuth grants get the default bundle (read, write, share); scoped keys and
 // service tokens keep their scopes, plus documents:create_org where they could
-// create documents (master created them org-visible).
+// create documents (master created them org-visible). An unscoped token of a
+// service account gets every scope too: the cutover does not look at the flag,
+// and each such key is fixed by hand after the migration (spec D11).
 const ALL_FIVE = [
   'documents:read', 'users:read',
   'documents:write', 'comments:write', 'events:write', 'folders:write',
@@ -51,6 +53,8 @@ const DEFAULT_BUNDLE = [
 const PADD = ['documents:read', 'documents:write', 'events:write', 'collaborators:manage', 'users:read'];
 const SERVICE = ['documents:read', 'documents:write'];
 const READER = ['documents:read'];
+// A service account an admin created through /api/service-accounts: id service-<slug>.
+const GLEAN_WRITER = ['documents:read', 'documents:write', 'comments:write'];
 const CREATES_ORG = 'documents:create_org';
 const sorted = (xs: readonly string[]) => [...xs].sort();
 const DEFAULT_SCOPE_STRING = 'read write share';
@@ -64,12 +68,21 @@ const ids = {
   padd: uuidv7(),
   service: uuidv7(),
   reader: uuidv7(),
+  gleanWriter: uuidv7(),
+  gleanReader: uuidv7(),
+  gleanUnscoped: uuidv7(),
   clientRow: uuidv7(),
   consent: uuidv7(),
   access: uuidv7(),
   refresh: uuidv7(),
   family: uuidv7(),
-  docs: { 'mock-user-1': uuidv7(), 'padd-user': uuidv7(), 'service-claude': uuidv7(), 'oauth-user': uuidv7() } as Record<string, string>,
+  docs: {
+    'mock-user-1': uuidv7(),
+    'padd-user': uuidv7(),
+    'service-claude': uuidv7(),
+    'service-glean': uuidv7(),
+    'oauth-user': uuidv7(),
+  } as Record<string, string>,
 };
 const CLIENT_ID = 'upgrade-client';
 const pat = generateToken();
@@ -77,6 +90,9 @@ const deviceKey = generateToken();
 const paddKey = generateToken();
 const serviceKey = generateToken();
 const readerKey = generateToken();
+const gleanWriterKey = generateToken();
+const gleanReaderKey = generateToken();
+const gleanUnscopedKey = generateToken();
 const access = generateAccessToken();
 const refresh = generateRefreshToken();
 
@@ -123,7 +139,7 @@ beforeAll(async () => {
   scratch = postgres(scratchUrl.toString(), { max: 1, onnotice: () => undefined });
 
   // A copy of the migrations folder that stops at master's last migration.
-  const oldFolder = join(tmp, 'drizzle-0014');
+  const oldFolder = join(tmp, 'drizzle-0015');
   cpSync(drizzleDir, oldFolder, { recursive: true });
   const journalPath = join(oldFolder, 'meta/_journal.json');
   const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
@@ -139,6 +155,9 @@ beforeAll(async () => {
                 ('padd-user', 'padd@example.com', 'Padd'),
                 ('oauth-user', 'oauth@example.com', 'OAuth')
                 ON CONFLICT (id) DO NOTHING`;
+  // As POST /api/service-accounts inserts one (routes/serviceAccounts.ts).
+  await scratch`INSERT INTO users (id, email, display_name, is_service_account) VALUES
+                ('service-glean', 'service-glean@service-accounts.invalid', 'Glean', true)`;
   await scratch`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix) VALUES
                 (${ids.pat}, 'mock-user-1', 'laptop script', ${pat.tokenHash}, ${pat.tokenPrefix})`;
   // master's /api/device gave its keys a 90-day expiry; keys people created had none.
@@ -149,7 +168,14 @@ beforeAll(async () => {
                 (${ids.padd}, 'padd-user', 'padd', ${paddKey.tokenHash}, ${paddKey.tokenPrefix}, ${PADD}),
                 (${ids.service}, 'service-claude', 'claude tag', ${serviceKey.tokenHash}, ${serviceKey.tokenPrefix},
                  ${SERVICE}),
-                (${ids.reader}, 'padd-user', 'reader', ${readerKey.tokenHash}, ${readerKey.tokenPrefix}, ${READER})`;
+                 (${ids.reader}, 'padd-user', 'reader', ${readerKey.tokenHash}, ${readerKey.tokenPrefix}, ${READER}),
+                (${ids.gleanWriter}, 'service-glean', 'glean writer', ${gleanWriterKey.tokenHash}, ${gleanWriterKey.tokenPrefix},
+                 ${GLEAN_WRITER}),
+                (${ids.gleanReader}, 'service-glean', 'glean reader', ${gleanReaderKey.tokenHash}, ${gleanReaderKey.tokenPrefix},
+                 ${READER})`;
+  // An admin-minted token from before scopes were required: no scopes, no expiry.
+  await scratch`INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix) VALUES
+                (${ids.gleanUnscoped}, 'service-glean', 'glean legacy', ${gleanUnscopedKey.tokenHash}, ${gleanUnscopedKey.tokenPrefix})`;
   await scratch`INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types) VALUES
                 (${ids.clientRow}, ${CLIENT_ID}, 'Claude', '["https://claude.ai/api/mcp/auth_callback"]'::jsonb,
                  '["authorization_code","refresh_token"]'::jsonb)`;
@@ -186,6 +212,13 @@ describe('upgrading a database that already holds credentials', () => {
     expect(scopesOf(ids.padd)).toEqual(sorted([...PADD, CREATES_ORG]));
     expect(scopesOf(ids.service)).toEqual(sorted([...SERVICE, CREATES_ORG]));
     expect(scopesOf(ids.reader)).toEqual(sorted(READER));
+    expect(scopesOf(ids.gleanWriter)).toEqual(sorted([...GLEAN_WRITER, CREATES_ORG]));
+    expect(scopesOf(ids.gleanReader)).toEqual(sorted(READER));
+    // The ruled outcome: the backfill gives a service account's unscoped token every scope, and the
+    // cutover SQL is frozen; the token is re-minted or revoked by hand after the migration.
+    expect(scopesOf(ids.gleanUnscoped)).toEqual(sorted(ALL_FIVE));
+    const flagged = await scratch`SELECT id FROM users WHERE is_service_account ORDER BY id`;
+    expect(flagged.map((r) => r.id)).toEqual(['service-claude', 'service-glean']);
     const [{ n: unscoped }] = await scratch`SELECT count(*) AS n FROM api_tokens WHERE scopes IS NULL`;
     expect(Number(unscoped)).toBe(0);
     const [cli] = await scratch`SELECT redirect_uris FROM oauth_clients WHERE client_id = 'primer-mcp'`;
@@ -209,6 +242,9 @@ describe('upgrading a database that already holds credentials', () => {
     expect(sorted(await resolvedScopes(paddKey.token))).toEqual(sorted([...PADD, CREATES_ORG]));
     expect(sorted(await resolvedScopes(serviceKey.token))).toEqual(sorted([...SERVICE, CREATES_ORG]));
     expect(sorted(await resolvedScopes(readerKey.token))).toEqual(sorted(READER));
+    expect(sorted(await resolvedScopes(gleanWriterKey.token))).toEqual(sorted([...GLEAN_WRITER, CREATES_ORG]));
+    expect(sorted(await resolvedScopes(gleanReaderKey.token))).toEqual(sorted(READER));
+    expect(sorted(await resolvedScopes(gleanUnscopedKey.token))).toEqual(sorted(ALL_FIVE));
     expect(sorted(await resolvedScopes(access.token))).toEqual(sorted(DEFAULT_BUNDLE));
 
     const a = app();
@@ -216,6 +252,7 @@ describe('upgrading a database that already holds credentials', () => {
       'mock-user-1': pat.token,
       'padd-user': paddKey.token,
       'service-claude': serviceKey.token,
+      'service-glean': gleanWriterKey.token,
       'oauth-user': access.token,
     };
     for (const [uploader, docId] of Object.entries(ids.docs)) {
@@ -285,7 +322,7 @@ describe('upgrading a database that already holds credentials', () => {
     }
   });
 
-  it('re-running 0015 changes nothing', async () => {
+  it('re-running 0016_identity_authorizations changes nothing', async () => {
     // A key and a grant narrowed after the cutover must stay as they are.
     const narrowKey = uuidv7();
     const k = generateToken();
