@@ -1,5 +1,29 @@
 # @polygonlabs/primer-api-types
 
+## 0.6.0
+
+### Minor Changes
+
+- [#204](https://github.com/0xPolygon/primer/pull/204) [`415375f`](https://github.com/0xPolygon/primer/commit/415375f520e2160108afad170f8a7dad4a9ed0ce) Thanks [@donnfelker](https://github.com/donnfelker)! - Service accounts are no longer for Claude only. Admins can now create a
+  service account for each AI tool, such as Claude or Glean, from the "Service
+  accounts" section on `/settings/tokens`. Each account has a name, and that
+  name labels everything the account does in Primer. Each account has its own
+  tokens, and the API attributes every action to the account that owns the
+  token.
+
+  The API replaces `/api/service-tokens` with `GET` and `POST
+/api/service-accounts`, `POST /api/service-accounts/:accountId/tokens` and
+  `DELETE /api/service-accounts/:accountId/tokens/:tokenId`. All of them stay
+  admin-only and session-only. The existing Claude service account
+  (`service-claude`) and its tokens continue to work without change.
+
+  Mention lists, user search and email notifications now skip every service
+  account. Service accounts do not get email.
+
+  `@polygonlabs/primer-api-types` adds `ServiceAccountSummary`,
+  `ServiceAccountsListResponse`, `CreateServiceAccountRequest` and
+  `CreateServiceAccountResponse`.
+
 ## 0.5.1
 
 ### Patch Changes

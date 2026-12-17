@@ -1,5 +1,41 @@
 # @primer/api
 
+## 0.5.0
+
+### Minor Changes
+
+- [#204](https://github.com/0xPolygon/primer/pull/204) [`415375f`](https://github.com/0xPolygon/primer/commit/415375f520e2160108afad170f8a7dad4a9ed0ce) Thanks [@donnfelker](https://github.com/donnfelker)! - Service accounts are no longer for Claude only. Admins can now create a
+  service account for each AI tool, such as Claude or Glean, from the "Service
+  accounts" section on `/settings/tokens`. Each account has a name, and that
+  name labels everything the account does in Primer. Each account has its own
+  tokens, and the API attributes every action to the account that owns the
+  token.
+
+  The API replaces `/api/service-tokens` with `GET` and `POST
+/api/service-accounts`, `POST /api/service-accounts/:accountId/tokens` and
+  `DELETE /api/service-accounts/:accountId/tokens/:tokenId`. All of them stay
+  admin-only and session-only. The existing Claude service account
+  (`service-claude`) and its tokens continue to work without change.
+
+  Mention lists, user search and email notifications now skip every service
+  account. Service accounts do not get email.
+
+  `@polygonlabs/primer-api-types` adds `ServiceAccountSummary`,
+  `ServiceAccountsListResponse`, `CreateServiceAccountRequest` and
+  `CreateServiceAccountResponse`.
+
+- [#205](https://github.com/0xPolygon/primer/pull/205) [`e507ce6`](https://github.com/0xPolygon/primer/commit/e507ce6453f36f0c0542781880235ec17526073e) Thanks [@ScreamingHawk](https://github.com/ScreamingHawk)! - The remote MCP endpoint has a new tool, `primer_create_thread`, that starts a
+  comment thread on the latest version of a document. The comment is anchored
+  on a quote that must appear exactly once in the page text; a quote that is
+  missing or repeated is refused. Scoped API tokens need `comments:write`.
+
+### Patch Changes
+
+- [#204](https://github.com/0xPolygon/primer/pull/204) [`415375f`](https://github.com/0xPolygon/primer/commit/415375f520e2160108afad170f8a7dad4a9ed0ce) Thanks [@donnfelker](https://github.com/donnfelker)! - Security: clear the `pnpm audit` advisories in three dependencies. The web app now uses `react-router-dom` 7.18.7, which fixes six React Router advisories, for example a ReDoS in `matchPath` and an open redirect in `redirect()`. A new override sets `cross-spawn` 7 to 7.1.1 or later, which fixes three command-injection advisories on Windows. Primer does not use the code path that spawns processes. A new override sets `semver` 7 to 7.8.6 or later, which fixes a ReDoS in range parsing.
+
+- Updated dependencies [[`415375f`](https://github.com/0xPolygon/primer/commit/415375f520e2160108afad170f8a7dad4a9ed0ce)]:
+  - @polygonlabs/primer-api-types@0.6.0
+
 ## 0.4.1
 
 ### Patch Changes
