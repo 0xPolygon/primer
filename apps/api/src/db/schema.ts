@@ -26,9 +26,11 @@ export const users = pgTable('users', {
   slackUserId: text('slack_user_id'),                                // nullable; populated in Phase 2
   // True for a service account: a non-human identity (Claude, Glean, another
   // AI tool). An admin-created row (routes/serviceAccounts.ts) has an id that
-  // starts with `service-`, which no Okta sub does, so it cannot sign in; a
-  // principal is also flagged by provision or by the configured identity-provider
-  // claim at sign-in (auth/serviceAccountClaim.ts), and the flag is never cleared.
+  // starts with `service-`, a prefix reserved for those rows: the sign-in callback
+  // and provision refuse a subject that starts with it, so such a row cannot
+  // sign in. A principal is also flagged by provision or by the configured
+  // identity-provider claim at sign-in (auth/serviceAccountClaim.ts), and the
+  // flag is never cleared.
   isServiceAccount: boolean('is_service_account').notNull().default(false),
   // Set when `provision` created the row: 'person' or 'service', the form it
   // was named in. Provision accepts an existing id only when it made the row.

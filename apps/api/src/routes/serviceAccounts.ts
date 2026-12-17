@@ -29,11 +29,13 @@ const MAX_SLUG_LENGTH = 40;
 export const SERVICE_ACCOUNT_ID_PREFIX = 'service-';
 
 /**
- * True for a flagged row that cannot sign in: one an admin created, as opposed
- * to a principal that signs in through the identity provider (flagged by the
- * claim) or that provision named. The id prefix alone decides it, because the
- * sign-in callback and provision refuse a subject in the prefix's id space, so
- * a principal that can sign in never has such an id.
+ * True for an admin-created service account, which cannot sign in. The two
+ * halves decide different things. The id prefix decides "cannot sign in": it is
+ * reserved, and the sign-in callback and provision refuse a subject that starts
+ * with it, so a principal that signs in through the identity provider (flagged
+ * by the claim) or that provision named never has such an id. The flag decides
+ * "is a service account": a row whose flag was cleared by hand is not one, so
+ * the prefix alone does not make it one.
  */
 export function cannotSignIn(row: { id: string; isServiceAccount: boolean }): boolean {
   return row.isServiceAccount && row.id.startsWith(SERVICE_ACCOUNT_ID_PREFIX);
@@ -222,9 +224,9 @@ export function registerServiceAccountRoutes(
 
   app.delete('/api/service-accounts/:accountId/tokens/:tokenId', sessionOnly, adminOnly, async (c) => {
     const accountId = c.req.param('accountId');
-    // The flag check keeps this route from revoking a person's token: a person
-    // is never flagged, so it answers 404. Every flagged principal is reached,
-    // including one that signs in, because revoking only reduces access.
+    // The flag check keeps this route to service accounts: a principal that is not
+    // flagged answers 404. Every flagged principal is reached, including one that
+    // signs in and a person flagged by mistake, because revoking only reduces access.
     if (!(await findUser(accountId))?.isServiceAccount) {
       return c.json({ error: 'not_found' }, 404);
     }
