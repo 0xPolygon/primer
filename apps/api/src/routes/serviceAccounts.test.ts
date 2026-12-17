@@ -13,6 +13,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { parseAdminEmails } from '../auth/admin.ts';
 import { asUserJson } from '../test/harness.ts';
+import { generateToken } from '../auth/tokens.ts';
 import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
 import type {
   ApiTokensListResponse,
@@ -339,6 +340,57 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
       }
       expect(await db.select().from(apiTokens)).toHaveLength(0);
     });
+  });
+});
+
+describe('a principal flagged by the sign-in claim', () => {
+  // It signs in through the identity provider, so its id never starts with the service prefix.
+  const CLAIMED_ID = 'idp-sub-claimed';
+
+  async function seedClaimedPrincipalWithKey(): Promise<string> {
+    await db
+      .insert(users)
+      .values({ id: CLAIMED_ID, email: 'claimed@example.com', displayName: 'Claimed', isServiceAccount: true });
+    const key = generateToken();
+    const id = uuidv7();
+    await db.insert(apiTokens).values({
+      id,
+      userId: CLAIMED_ID,
+      name: 'old key',
+      tokenHash: key.tokenHash,
+      tokenPrefix: key.tokenPrefix,
+      scopes: [...API_TOKEN_SCOPES],
+    });
+    return id;
+  }
+
+  it('cannot be minted a key by an admin, which would act as it without its session', async () => {
+    await seedClaimedPrincipalWithKey();
+    await withApp(async (app) => {
+      const res = await app.request(`/api/service-accounts/${CLAIMED_ID}/tokens`, {
+        method: 'POST',
+        headers: asUserJson(ADMIN_ID),
+        body: JSON.stringify({ name: 'minted-by-admin', scopes: ['documents:read'] }),
+      });
+      expect(res.status).toBe(404);
+    });
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.name, 'minted-by-admin'))).toHaveLength(0);
+  });
+
+  it('is still listed, and an admin can still revoke its key', async () => {
+    const keyId = await seedClaimedPrincipalWithKey();
+    await withApp(async (app) => {
+      const listed = (await listAccounts(app)).find((a) => a.id === CLAIMED_ID);
+      expect(listed?.tokens.map((k) => k.id)).toEqual([keyId]);
+
+      const res = await app.request(`/api/service-accounts/${CLAIMED_ID}/tokens/${keyId}`, {
+        method: 'DELETE',
+        headers: asUserJson(ADMIN_ID),
+      });
+      expect(res.status).toBe(200);
+    });
+    const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, keyId));
+    expect(row?.revokedAt).not.toBeNull();
   });
 });
 
