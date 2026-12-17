@@ -8,11 +8,12 @@ import { documents, versions, threads, comments, users } from '../db/schema.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { parsePrimerUrl } from './urlResolve.ts';
+import { quoteAnchor } from './quoteAnchor.ts';
 import { logger } from '../logger.ts';
 import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import {
-  canRead, canEdit, effectiveRole, loadCollaboratorRole, type Visibility,
+  canRead, canComment, canEdit, effectiveRole, loadCollaboratorRole, type Visibility,
 } from '../lib/permissions.ts';
 import {
   DEFAULT_EVENTS_PAGE_SIZE,
@@ -109,7 +110,11 @@ export const TOOL_NAMES = [
   'primer_get_all_comments',
   'primer_get_events',
   'primer_send_events',
+  'primer_create_thread',
 ] as const;
+
+// Comment body limit, matching POST /api/versions/:versionId/threads.
+const MAX_COMMENT_BODY = 5000;
 
 // Default and maximum page sizes for paginated tools.
 const DEFAULT_PAGE_LIMIT = 25;
@@ -161,6 +166,7 @@ export const TOOL_SCOPES: Record<ToolName, ApiTokenScope | null> = {
   primer_create_document: 'documents:write',
   primer_add_version: 'documents:write',
   primer_send_events: 'events:write',
+  primer_create_thread: 'comments:write',
 };
 
 /** Tools available to a request with the given token scopes (null = all). */
@@ -1020,6 +1026,85 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       publishDocEvents(documentId, rows);
       return ok({ events: rows });
     },
+
+    primer_create_thread: async (args, user) => {
+      // Mirror POST /api/versions/:versionId/threads from routes/threads.ts,
+      // on the latest version, anchored on a quote instead of a browser selection.
+      const documentId = typeof args.documentId === 'string' ? args.documentId : '';
+      const quote = typeof args.quote === 'string' ? args.quote.trim() : '';
+      const body = typeof args.body === 'string' ? args.body.trim() : '';
+      if (!documentId) return err('bad_request', 'documentId is required');
+      if (!quote) return err('bad_request', 'quote is required');
+      if (!body || body.length > MAX_COMMENT_BODY) {
+        return err('bad_request', `body must be 1–${MAX_COMMENT_BODY} chars after trim`);
+      }
+
+      const [doc] = await db
+        .select({
+          title: documents.title,
+          uploaderId: documents.uploaderId,
+          visibility: documents.visibility,
+          deletedAt: documents.deletedAt,
+        })
+        .from(documents)
+        .where(eq(documents.id, documentId));
+      if (!doc || doc.deletedAt !== null) return err('not_found', 'document not found');
+
+      const collabRole = await loadCollaboratorRole(documentId, user.id);
+      const eff = effectiveRole(doc, user.id, collabRole);
+      if (!canComment(doc.visibility, eff)) return err('not_found', 'document not found');
+
+      const [latest] = await db
+        .select({ id: versions.id, versionNumber: versions.versionNumber, storageKey: versions.storageKey })
+        .from(versions)
+        .where(eq(versions.documentId, documentId))
+        .orderBy(desc(versions.versionNumber))
+        .limit(1);
+      if (!latest) return err('not_found', 'document has no versions');
+
+      const html = await new Response(await deps.storage.get(latest.storageKey)).text();
+      const placed = quoteAnchor(html, quote);
+      if (!placed.ok) {
+        return err(
+          'bad_request',
+          placed.reason === 'not_found'
+            ? `quote not found within one block of visible text in v${latest.versionNumber}; copy it exactly from the page`
+            : `quote appears ${placed.occurrences} times in v${latest.versionNumber}; quote more of the surrounding text so it appears once`,
+        );
+      }
+
+      const threadId = uuidv7();
+      const commentId = uuidv7();
+      const createdAt = new Date();
+      const placedOnLatest = await db.transaction(async (tx) => {
+        const [current] = await tx
+          .select({ id: versions.id })
+          .from(versions)
+          .where(eq(versions.documentId, documentId))
+          .orderBy(desc(versions.versionNumber))
+          .limit(1);
+        if (current?.id !== latest.id) return false;
+        await tx.insert(threads).values({ id: threadId, versionId: latest.id, anchor: placed.anchor });
+        await tx.insert(comments).values({ id: commentId, threadId, authorId: user.id, body, mentions: [] });
+        return true;
+      });
+      if (!placedOnLatest) return err('bad_request', 'a new version was published while commenting; retry');
+
+      void deps.notifier
+        .notifyComment({
+          doc: { id: documentId, title: doc.title },
+          version: { id: latest.id, versionNumber: latest.versionNumber },
+          thread: { id: threadId },
+          comment: { id: commentId, body, createdAt },
+          mentionedUserIds: [],
+          participantUserIds: [],
+          uploaderUserId: doc.uploaderId,
+          actorUserId: user.id,
+        })
+        .catch((e) => logger.error({ err: e, commentId }, 'notifier failed'));
+
+      return ok({ thread_id: threadId, comment_id: commentId, versionNumber: latest.versionNumber });
+    },
   };
 }
 
@@ -1240,5 +1325,10 @@ export const TOOL_CONFIGS: Record<ToolName, { description: string; inputSchema: 
         )
         .min(1),
     },
+  },
+  primer_create_thread: {
+    description:
+      'Start a comment thread on the latest version of a document, anchored on a quote. quote is text copied exactly from one paragraph, heading, list item or table cell of the page as a reader sees it (whitespace may differ). It must appear exactly once in the page text, counting text in the page\'s scripts and styles: refused when it is not found, is only in text the page does not show, runs across two blocks, or appears more than once (quote more of the surrounding text). Text that only the page\'s scripts render may not match. Returns { thread_id, comment_id, versionNumber }.',
+    inputSchema: { documentId: z.string(), quote: z.string(), body: z.string() },
   },
 };

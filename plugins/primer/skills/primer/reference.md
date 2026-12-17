@@ -126,6 +126,15 @@ Fetch threads on a version (or the latest version of a document) and format them
 
   **The quoted line is the anchored selection text — the literal text the reviewer pinned the comment to.** Use it as the locator back to your source content. The tool does not emit CSS paths; do not try to parse rendered HTML to map comments back.
 
+### `primer_create_thread`
+
+Start a comment thread on the latest version of a document, anchored on a quote. Remote connector only.
+
+- **Input:** `{ documentId: string, quote: string, body: string }`. `quote` is text copied exactly from the page as a reader sees it; whitespace runs may differ. `body` is 1–5000 characters after trim.
+- **Placement:** the quote must come from one block (a paragraph, heading, list item or table cell) and appear exactly once in the version's page text, counting text in the page's scripts and styles. A quote that isn't there, is only in text the page doesn't show, runs across two blocks, or appears more than once errors with `code: 'bad_request'` and says which; for a repeated quote, quote more of the surrounding text. Text that only the page's own scripts render may not match. A version published during the call errors with `code: 'bad_request'`; retry.
+- **Output:** `{ thread_id, comment_id, versionNumber }`. The comment is written as you, and the document owner is notified as for any comment.
+- **Who may comment:** anyone who can read the document. A document you can't read answers `code: 'not_found'`.
+
 ### `primer_get_events`
 
 Fetch structured document events — the machine channel parallel to human comments (typed JSON payloads written by tooling, humans via interactive artifacts, or agents). Raw JSON, no markdown formatting.
