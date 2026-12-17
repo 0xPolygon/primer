@@ -10,7 +10,7 @@ A principal can be flagged as a service account (`users.is_service_account`) at 
 | `SERVICE_ACCOUNT_CLAIM_VALUE` | `primer-service-accounts` | The value that means "service account". |
 | `OKTA_EXTRA_SCOPES` | `groups` | Extra OAuth scopes, separated by spaces, requested at sign-in in addition to `openid profile email`. |
 
-- **Both or neither.** Set `SERVICE_ACCOUNT_CLAIM` and `SERVICE_ACCOUNT_CLAIM_VALUE` together, or neither. Setting only one, or setting either to an empty string, stops the API from starting. With neither set, nobody is flagged at sign-in.
+- **Both or neither.** Set `SERVICE_ACCOUNT_CLAIM` and `SERVICE_ACCOUNT_CLAIM_VALUE` together, or neither. Setting only one, or setting either to an empty or blank (whitespace-only) string, stops the API from starting. With neither set, nobody is flagged at sign-in.
 - **`OKTA_EXTRA_SCOPES` is optional and only adds.** `openid profile email` is always requested. Each extra must be a valid OAuth scope token (RFC 6749 section 3.3: printable ASCII without space, `"` or `\`); an invalid one stops the API from starting. Use it when the identity provider only puts the claim in the ID token for a scope.
 - The three settings are checked at start-up in every `AUTH_MODE`, so a mistake fails on a development machine too, but they only take effect with `AUTH_MODE=okta`.
 
@@ -35,7 +35,7 @@ A principal flagged by mistake, for example by a wrong group membership or a mis
 
 ## What the identity provider must send
 
-The claim must be in the ID token. Primer does not ask the identity provider for it any other way.
+The claim must be in the ID token. Primer does not ask the identity provider for it any other way. A subject that starts with `service-` is reserved: sign-in refuses it (403 `subject_not_allowed`) and `provision` refuses it, because that prefix belongs to the accounts an admin creates, so no identity provider may issue one.
 
 - **Okta.** Configure the Primer application so its ID token carries a groups claim, and set `SERVICE_ACCOUNT_CLAIM` to that claim's name (for example `groups`) and `SERVICE_ACCOUNT_CLAIM_VALUE` to the name of the group for service accounts. Depending on how the application is set up, Okta may only include the claim when the `groups` scope is requested: then set `OKTA_EXTRA_SCOPES=groups`.
 - **A deployment where AidenHQ is the issuer.** Set `SERVICE_ACCOUNT_CLAIM` to the claim AidenHQ emits and `SERVICE_ACCOUNT_CLAIM_VALUE` to the group name it emits for service accounts.
