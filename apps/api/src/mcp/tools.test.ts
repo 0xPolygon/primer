@@ -7,7 +7,7 @@ import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
-import { documents, documentCollaborators, users, versions, threads, comments } from '../db/schema.ts';
+import { documents, documentCollaborators, users, versions, threads, comments, events } from '../db/schema.ts';
 import { buildMcpToolHandlers, type ToolDeps } from './tools.ts';
 import { keyProvenance } from '../lib/provenance.ts';
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
@@ -1111,6 +1111,39 @@ describe('primer_create_thread', () => {
     });
   });
 
+  it('records the thread with ids only, under the acting key, and stamps the comment with it', async () => {
+    await seedUser('tools-owner');
+    await seedUser('tools-reader');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const documentId = await publish(handlers);
+      const via = keyProvenance('tools-reader', { id: uuidv7(), name: 'padd' });
+
+      const res = await handlers.primer_create_thread(
+        { documentId, quote: 'then report', body: 'a secret question' },
+        { ...reader, via },
+      );
+      const out = JSON.parse(res.content[0].text);
+      const [v2] = await db.select().from(versions).where(eq(versions.versionNumber, 2));
+
+      const recorded = await db.select().from(events).where(eq(events.type, 'thread-created'));
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]).toMatchObject({
+        documentId,
+        versionId: v2.id,
+        authorId: 'tools-reader',
+        namespace: 'primer',
+        audience: 'author',
+        payload: { threadId: out.thread_id, commentId: out.comment_id, anchor: 'text-range' },
+      });
+      expect(JSON.stringify(recorded[0].payload)).not.toMatch(/secret|report/);
+      expect(recorded[0].via).toEqual(via);
+
+      const [comment] = await db.select().from(comments).where(eq(comments.id, out.comment_id));
+      expect(comment.via).toEqual(via);
+    });
+  });
+
   it('refuses a quote that is missing from, or repeated in, the latest version', async () => {
     await seedUser('tools-owner');
     await withDeps(async (deps) => {
@@ -1142,6 +1175,7 @@ describe('primer_create_thread', () => {
       const res = await handlers.primer_create_thread({ documentId, quote: 'Settle daily', body: 'x' }, owner);
       expect(JSON.parse(res.content[0].text)).toMatchObject({ code: 'bad_request', message: expect.stringContaining('new version') });
       expect(await db.select().from(threads)).toHaveLength(0);
+      expect(await db.select().from(events).where(eq(events.type, 'thread-created'))).toHaveLength(0);
     });
   });
 

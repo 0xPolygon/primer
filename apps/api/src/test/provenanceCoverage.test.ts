@@ -219,6 +219,16 @@ const COVERED: Record<string, Step> = {
     const listed = await ok(app.request(`/api/documents/${s.documentId}/events?namespace=padd&type=tool`, { headers: h }));
     return [((await listed.json()) as EventsListResponse).events.find((e) => e.id === events[0].id)?.via];
   },
+  // Matched by the thread the tool returns: the REST thread step left a
+  // thread-created record of its own, which must not stand in for this one.
+  'tool:primer_create_thread': async (app, h, s) => {
+    const { thread_id: threadId } = await mcpCall(app, h, 'primer_create_thread', { documentId: s.documentId, quote: 'y', body: 'tool' });
+    const mine = (await primerEvents(app, h, s.documentId)).filter(
+      (e) => e.type === 'thread-created' && (e.payload as { threadId?: string }).threadId === threadId,
+    );
+    expect(mine).toHaveLength(1);
+    return [mine[0].via];
+  },
 };
 
 /** A bearer may call these only on its own credential. */

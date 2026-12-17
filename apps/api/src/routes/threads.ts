@@ -1,7 +1,6 @@
 import type { Hono } from 'hono';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { v7 as uuidv7 } from 'uuid';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AppDeps } from '../app.ts';
 import { logger } from '../logger.ts';
@@ -13,6 +12,7 @@ import type { Visibility } from '../lib/permissions.ts';
 import { effectiveRole, canRead, canComment, loadCollaboratorRole } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
 import { transactionWithRecord } from '../lib/events.ts';
+import { createThread } from '../lib/threads.ts';
 
 async function loadDocContextForVersion(
   versionId: string,
@@ -356,28 +356,17 @@ export function registerThreadRoutes(
     }
     const cleanedMentions = validated.mentions;
 
-    const threadId = uuidv7();
-    const commentId = uuidv7();
     const insertedAt = new Date();
 
-    const anchor = payload.anchor!;
-    await transactionWithRecord(user, async (tx, record) => {
-      await tx.insert(threads).values({ id: threadId, versionId, anchor });
-      await tx.insert(comments).values({
-        id: commentId,
-        threadId,
-        authorId: user.id,
-        body: bodyValidation.body,
-        mentions: cleanedMentions,
-        via: user.via,
-      });
-      record({
-        documentId: ctx.docId,
-        versionId,
-        type: 'thread-created',
-        payload: { threadId, commentId, anchor: anchor.type },
-      });
+    const created = await createThread(user, {
+      documentId: ctx.docId,
+      versionId,
+      anchor: payload.anchor!,
+      body: bodyValidation.body,
+      mentions: cleanedMentions,
     });
+    if (!created) return c.json({ error: 'internal' }, 500);
+    const { threadId, commentId } = created;
 
     void deps.notifier
       .notifyComment({

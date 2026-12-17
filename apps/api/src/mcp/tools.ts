@@ -31,6 +31,7 @@ import {
   validateVersionFilter,
 } from '../lib/events.ts';
 import { viaDTO } from '../lib/provenance.ts';
+import { createThread } from '../lib/threads.ts';
 
 export type PrimerErrorCode =
   | 'not_authenticated'
@@ -1113,22 +1114,17 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         );
       }
 
-      const threadId = uuidv7();
-      const commentId = uuidv7();
       const createdAt = new Date();
-      const placedOnLatest = await db.transaction(async (tx) => {
-        const [current] = await tx
-          .select({ id: versions.id })
-          .from(versions)
-          .where(eq(versions.documentId, documentId))
-          .orderBy(desc(versions.versionNumber))
-          .limit(1);
-        if (current?.id !== latest.id) return false;
-        await tx.insert(threads).values({ id: threadId, versionId: latest.id, anchor: placed.anchor });
-        await tx.insert(comments).values({ id: commentId, threadId, authorId: user.id, body, mentions: [] });
-        return true;
+      const created = await createThread(user, {
+        documentId,
+        versionId: latest.id,
+        anchor: placed.anchor,
+        body,
+        mentions: [],
+        onlyIfLatest: true,
       });
-      if (!placedOnLatest) return err('bad_request', 'a new version was published while commenting; retry');
+      if (!created) return err('bad_request', 'a new version was published while commenting; retry');
+      const { threadId, commentId } = created;
 
       void deps.notifier
         .notifyComment({
