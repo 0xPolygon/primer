@@ -8,6 +8,7 @@ import {
   jsonb,
   bigint,
   bigserial,
+  boolean,
   uniqueIndex,
   primaryKey,
   index,
@@ -19,6 +20,11 @@ export const users = pgTable('users', {
   email: text('email').notNull(),
   displayName: text('display_name').notNull(),
   slackUserId: text('slack_user_id'),                                // nullable; populated in Phase 2
+  // True for a service account: a non-human identity (Claude, Glean, another
+  // AI tool) that admins create on /settings/tokens and that acts only through
+  // its API tokens. Its id starts with `service-`, which no Okta sub does, so
+  // it can never sign in interactively. See routes/serviceAccounts.ts.
+  isServiceAccount: boolean('is_service_account').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

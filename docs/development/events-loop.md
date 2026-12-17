@@ -25,12 +25,14 @@ The route and cookie exist only under `AUTH_MODE=mock` outside production;
 **Mint a local API token for external tooling.** Sign in as the persona the
 tool should act as, open `http://localhost:5173/settings/tokens`, create a
 token (`primer_pat_…`), and point the tool at `http://localhost:3000` with
-`Authorization: Bearer <token>`. If the tool should act as the shared
-service account instead (`service-claude`), add your persona's email to
-`ADMIN_EMAILS` in `.env` (for `mock-user-1` that's `mock@polygon.technology`)
-and mint a service token from the admin section of the same page.
+`Authorization: Bearer <token>`. If the tool should act as a service
+account instead (for example `service-claude` or `service-glean`), add your
+persona's email to `ADMIN_EMAILS` in `.env` (for `mock-user-1` that's
+`mock@polygon.technology`). Then create the service account, or pick an
+existing one, in the "Service accounts" section of the same page and mint a
+token for it.
 
-**Scoped tokens.** `POST /api/tokens` and `POST /api/service-tokens` accept
+**Scoped tokens.** `POST /api/tokens` and `POST /api/service-accounts/:accountId/tokens` accept
 an optional `scopes` array (see `API_TOKEN_SCOPES` in
 `@polygonlabs/primer-api-types`). A scoped token can call only the REST
 routes and MCP tools its scopes grant — `apps/api/src/auth/scopes.ts` is the

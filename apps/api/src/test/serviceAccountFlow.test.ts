@@ -10,18 +10,21 @@ import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, comments, documents, users } from '../db/schema.ts';
-import { SERVICE_USER_ID } from '../auth/admin.ts';
 import { asUserJson } from './harness.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
 import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
 import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
+import { createServiceAccount, mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
 
 /**
- * End-to-end flow for the Claude service account: an admin mints a token,
- * then EVERYTHING the token does — MCP tool calls (whoami, create, query)
- * and REST commenting — is authenticated purely by the bearer and attributed
- * to the service user. Finally the token is revoked and access dies.
+ * End-to-end flow for a service account: an admin creates one (here "Claude")
+ * and mints a token, then EVERYTHING the token does — MCP tool calls
+ * (whoami, create, query) and REST commenting — is authenticated purely by
+ * the bearer and attributed to that account. Finally the token is revoked
+ * and access dies.
  */
+
+const SERVICE_ACCOUNT_ID = 'service-claude';
 
 const ADMIN_ID = 'admin-user';
 const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;
@@ -108,13 +111,9 @@ async function mcpToolCall(
 }
 
 async function mintServiceToken(app: ReturnType<typeof createApp>): Promise<CreateTokenResponse> {
-  const res = await app.request('/api/service-tokens', {
-    method: 'POST',
-    headers: asUserJson(ADMIN_ID),
-    body: JSON.stringify({ name: 'e2e-flow', scopes: API_TOKEN_SCOPES }),
-  });
-  expect(res.status).toBe(201);
-  return (await res.json()) as CreateTokenResponse;
+  const account = await createServiceAccount(app, ADMIN_ID, 'Claude');
+  expect(account.id).toBe(SERVICE_ACCOUNT_ID);
+  return mintServiceAccountToken(app, ADMIN_ID, account.id, API_TOKEN_SCOPES, 'e2e-flow');
 }
 
 const ANCHOR = {
@@ -129,31 +128,24 @@ beforeEach(async () => {
   await db.delete(apiTokens);
   await db
     .insert(users)
-    .values([
-      {
-        id: SERVICE_USER_ID,
-        email: 'claude-service@polygon.technology',
-        displayName: 'Claude',
-      },
-      { id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID },
-    ])
+    .values({ id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID })
     .onConflictDoNothing();
 });
 
-describe('service token end-to-end flow', () => {
+describe('service account end-to-end flow', () => {
   it('mint → whoami → create document → query it back → comment on a human doc, all as Claude', async () => {
     await withApp(async (app) => {
       const minted = await mintServiceToken(app);
       const token = minted.token;
 
-      // 1. whoami over MCP identifies the service user, not the admin.
+      // 1. whoami over MCP identifies the service account, not the admin.
       const who = await mcpToolCall(app, token, 'primer_whoami', {});
       expect(who.status).toBe(200);
       expect(who.isError).toBeFalsy();
-      expect(who.payload?.id).toBe(SERVICE_USER_ID);
+      expect(who.payload?.id).toBe(SERVICE_ACCOUNT_ID);
       expect(who.payload?.displayName).toBe('Claude');
 
-      // 2. Create a document over MCP; ownership lands on the service user.
+      // 2. Create a document over MCP; ownership lands on the service account.
       const created = await mcpToolCall(app, token, 'primer_create_document', {
         title: 'Claude flow test doc',
         content: '# Hello\n\nWritten by the service account.',
@@ -165,7 +157,7 @@ describe('service token end-to-end flow', () => {
       expect(documentId).toBeTruthy();
 
       const [docRow] = await db.select().from(documents).where(eq(documents.id, documentId));
-      expect(docRow.uploaderId).toBe(SERVICE_USER_ID);
+      expect(docRow.uploaderId).toBe(SERVICE_ACCOUNT_ID);
 
       // 3. Query it back over MCP.
       const fetched = await mcpToolCall(app, token, 'primer_get_document', { documentId });
@@ -173,7 +165,7 @@ describe('service token end-to-end flow', () => {
       expect(fetched.isError).toBeFalsy();
       expect(JSON.stringify(fetched.payload)).toContain('Claude flow test doc');
 
-      // 4. It shows up in the service user's own document list.
+      // 4. It shows up in the service account's own document list.
       const listed = await mcpToolCall(app, token, 'primer_list_documents', { scope: 'mine' });
       expect(listed.status).toBe(200);
       expect(JSON.stringify(listed.payload)).toContain(documentId);
@@ -196,7 +188,7 @@ describe('service token end-to-end flow', () => {
         .select()
         .from(comments)
         .where(eq(comments.id, thread.commentId));
-      expect(commentRow.authorId).toBe(SERVICE_USER_ID);
+      expect(commentRow.authorId).toBe(SERVICE_ACCOUNT_ID);
 
       // 6. Claude replies on the same thread.
       const replyRes = await app.request(`/api/threads/${thread.id}/comments`, {
@@ -209,12 +201,12 @@ describe('service token end-to-end flow', () => {
       });
       expect(replyRes.status).toBe(201);
       const reply = (await replyRes.json()) as { comment: { id: string; authorId: string } };
-      expect(reply.comment.authorId).toBe(SERVICE_USER_ID);
+      expect(reply.comment.authorId).toBe(SERVICE_ACCOUNT_ID);
       const [replyRow] = await db
         .select()
         .from(comments)
         .where(eq(comments.id, reply.comment.id));
-      expect(replyRow.authorId).toBe(SERVICE_USER_ID);
+      expect(replyRow.authorId).toBe(SERVICE_ACCOUNT_ID);
     });
   });
 
@@ -232,12 +224,12 @@ describe('service token end-to-end flow', () => {
     await withBearerOnlyApp(async (app) => {
       const who = await mcpToolCall(app, token, 'primer_whoami', {});
       expect(who.status).toBe(200);
-      expect(who.payload?.id).toBe(SERVICE_USER_ID);
+      expect(who.payload?.id).toBe(SERVICE_ACCOUNT_ID);
     });
 
     // Admin revokes.
     await withApp(async (app) => {
-      const res = await app.request(`/api/service-tokens/${tokenId}`, {
+      const res = await app.request(`/api/service-accounts/${SERVICE_ACCOUNT_ID}/tokens/${tokenId}`, {
         method: 'DELETE',
         headers: asUserJson(ADMIN_ID),
       });

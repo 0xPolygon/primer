@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ApiTokensListResponse,
+  CreateServiceAccountRequest,
+  CreateServiceAccountResponse,
   CreateTokenRequest,
   CreateTokenResponse,
+  ServiceAccountsListResponse,
 } from '@polygonlabs/primer-api-types';
 import { api } from '../lib/fetch.ts';
+import { parseApiError } from '../lib/apiError.ts';
 
 async function createToken(path: string, body: CreateTokenRequest): Promise<CreateTokenResponse> {
   const res = await api(path, {
@@ -59,37 +63,64 @@ export function useRevokeToken() {
   });
 }
 
-// Service-account (Claude) tokens — admin only. Pass `enabled: me.isAdmin`
-// so non-admins never fire a request that would 403.
-export function useServiceTokens(enabled: boolean) {
+// Service accounts (Claude, Glean, other AI tools) and their tokens — admin
+// only. Pass `enabled: me.isAdmin` so non-admins never fire a request that
+// would 403. One query holds every account with its tokens.
+const SERVICE_ACCOUNTS_KEY = ['service-accounts'] as const;
+
+export function useServiceAccounts(enabled: boolean) {
   return useQuery({
-    queryKey: ['service-tokens'],
-    queryFn: async (): Promise<ApiTokensListResponse> => {
-      const res = await api('/api/service-tokens');
-      if (!res.ok) throw new Error(`service tokens fetch failed: ${res.status}`);
-      return (await res.json()) as ApiTokensListResponse;
+    queryKey: SERVICE_ACCOUNTS_KEY,
+    queryFn: async (): Promise<ServiceAccountsListResponse> => {
+      const res = await api('/api/service-accounts');
+      if (!res.ok) throw new Error(`service accounts fetch failed: ${res.status}`);
+      return (await res.json()) as ServiceAccountsListResponse;
     },
     enabled,
     refetchOnWindowFocus: false,
   });
 }
 
-export function useCreateServiceToken() {
+/** Rejects with an ApiError, so the form can explain `service_account_exists`. */
+export function useCreateServiceAccount() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (req: CreateTokenRequest) => createToken('/api/service-tokens', req),
+    mutationFn: async (req: CreateServiceAccountRequest): Promise<CreateServiceAccountResponse> => {
+      const res = await api('/api/service-accounts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(req),
+      });
+      if (!res.ok) throw await parseApiError(res);
+      return (await res.json()) as CreateServiceAccountResponse;
+    },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['service-tokens'] });
+      qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
     },
   });
 }
 
-export function useRevokeServiceToken() {
+function serviceAccountTokensPath(accountId: string): string {
+  return `/api/service-accounts/${encodeURIComponent(accountId)}/tokens`;
+}
+
+export function useCreateServiceAccountToken(accountId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => revokeToken(`/api/service-tokens/${encodeURIComponent(id)}`),
+    mutationFn: (req: CreateTokenRequest) => createToken(serviceAccountTokensPath(accountId), req),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['service-tokens'] });
+      qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
+    },
+  });
+}
+
+export function useRevokeServiceAccountToken(accountId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (tokenId: string) =>
+      revokeToken(`${serviceAccountTokensPath(accountId)}/${encodeURIComponent(tokenId)}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
     },
   });
 }

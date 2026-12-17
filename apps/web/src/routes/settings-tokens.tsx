@@ -5,16 +5,23 @@ import type {
   ApiTokenSummary,
   CreateTokenRequest,
   CreateTokenResponse,
+  ServiceAccountSummary,
 } from '@polygonlabs/primer-api-types';
 import {
   useApiTokens,
-  useCreateServiceToken,
+  useCreateServiceAccount,
+  useCreateServiceAccountToken,
   useCreateToken,
-  useRevokeServiceToken,
+  useRevokeServiceAccountToken,
   useRevokeToken,
-  useServiceTokens,
+  useServiceAccounts,
 } from '../queries/tokens.ts';
 import { useMe } from '../queries/me.ts';
+import {
+  MAX_SERVICE_ACCOUNT_NAME_LENGTH,
+  describeCreateServiceAccountError,
+  serviceAccountNameProblem,
+} from '../lib/serviceAccounts.ts';
 
 const MAX_NAME_LENGTH = 100;
 
@@ -282,6 +289,192 @@ function SecretReveal({ created, onDismiss }: SecretRevealProps) {
   );
 }
 
+interface CreateServiceAccountFormProps {
+  pending: boolean;
+  error: unknown;
+  /** Call `onCreated` once the account exists; the form then clears. */
+  onCreate: (name: string, onCreated: () => void) => void;
+  /** The name changed: a shown error no longer applies to it. */
+  onEdit: () => void;
+}
+
+function CreateServiceAccountForm({ pending, error, onCreate, onEdit }: CreateServiceAccountFormProps) {
+  const [name, setName] = useState('');
+  const trimmed = name.trim();
+  const problem = serviceAccountNameProblem(name);
+  const valid = trimmed.length > 0 && problem === null;
+
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!valid || pending) return;
+        // Keep the name on failure so the admin can fix it.
+        onCreate(trimmed, () => setName(''));
+      }}
+    >
+      <label htmlFor="service-account-name" className="block text-sm font-medium">
+        New service account
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="service-account-name"
+          type="text"
+          value={name}
+          maxLength={MAX_SERVICE_ACCOUNT_NAME_LENGTH}
+          onChange={(e) => {
+            setName(e.target.value);
+            if (error != null) onEdit();
+          }}
+          placeholder="Service account name, e.g. Glean"
+          className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+        />
+        <button
+          type="submit"
+          disabled={!valid || pending}
+          className="shrink-0 rounded-md bg-neutral-900 px-3 py-1.5 text-sm text-white hover:bg-neutral-700 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300"
+        >
+          {pending ? 'Creating…' : 'Create service account'}
+        </button>
+      </div>
+      <p className="text-xs text-neutral-500">
+        The name labels everything the account does in Primer, so use the tool's name.
+      </p>
+      {problem && <p className="text-xs text-red-600 dark:text-red-400">{problem}</p>}
+      {error != null && (
+        <p className="text-xs text-red-600 dark:text-red-400">
+          {describeCreateServiceAccountError(error)}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function ServiceAccountCard({ account }: { account: ServiceAccountSummary }) {
+  const create = useCreateServiceAccountToken(account.id);
+  const revoke = useRevokeServiceAccountToken(account.id);
+  const [createdSecret, setCreatedSecret] = useState<CreateTokenResponse | null>(null);
+  const activeCount = account.tokens.filter((t) => t.revokedAt === null).length;
+  const slug = account.id.replace(/^service-/, '');
+
+  function onRevoke(token: ApiTokenSummary) {
+    const confirmed = window.confirm(
+      `Revoke token "${token.name}" of the ${account.name} service account? Any tool that uses it will lose access immediately.`
+    );
+    if (!confirmed) return;
+    revoke.mutate(token.id);
+  }
+
+  return (
+    <div className="space-y-3 rounded border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+            {account.name}
+          </h3>
+          <div className="font-mono text-xs text-neutral-600 dark:text-neutral-400">{account.id}</div>
+        </div>
+        <span className="shrink-0 text-xs text-neutral-500">
+          {activeCount === 1 ? '1 active token' : `${activeCount} active tokens`}
+        </span>
+      </div>
+
+      <CreateTokenForm
+        placeholder={`Token name, e.g. ${slug}-production`}
+        pending={create.isPending}
+        error={(create.error as Error) ?? null}
+        scopesRequired
+        onCreate={(req) => create.mutate(req, { onSuccess: setCreatedSecret })}
+      />
+
+      {createdSecret && (
+        <SecretReveal created={createdSecret} onDismiss={() => setCreatedSecret(null)} />
+      )}
+
+      {revoke.error && (
+        <div className="rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+          Revoke failed — {(revoke.error as Error).message}.
+        </div>
+      )}
+
+      {account.tokens.length === 0 ? (
+        <div className="rounded border border-dashed border-neutral-300 px-4 py-4 text-center text-sm text-neutral-500 dark:border-neutral-700">
+          No tokens yet. Create one to connect {account.name}.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {account.tokens.map((t) => (
+            <TokenRow
+              key={t.id}
+              token={t}
+              onRevoke={onRevoke}
+              revoking={revoke.isPending && revoke.variables === t.id}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Admin-only. Render it only for admins: its query would 403 for anyone else. */
+function ServiceAccountsSection() {
+  const accountsQ = useServiceAccounts(true);
+  const createAccount = useCreateServiceAccount();
+
+  return (
+    <section className="space-y-4 border-t border-neutral-200 pt-6 dark:border-neutral-800">
+      <header>
+        <h2 className="text-lg font-semibold">Service accounts</h2>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400">
+          A service account lets an AI tool or integration, such as Claude or Glean, act in
+          Primer under its own name. Actions performed with its tokens are attributed to that
+          account, not to you. Visible to admins only. Grant only the permissions the
+          integration needs; tokens marked Full access predate permissions and should be
+          replaced with a limited one.
+        </p>
+      </header>
+
+      <CreateServiceAccountForm
+        pending={createAccount.isPending}
+        error={createAccount.error}
+        onCreate={(name, onCreated) => createAccount.mutate({ name }, { onSuccess: onCreated })}
+        onEdit={() => createAccount.reset()}
+      />
+
+      {accountsQ.isLoading && <div className="text-sm text-neutral-500">Loading…</div>}
+
+      {accountsQ.error && (
+        <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+          Couldn't load service accounts — {(accountsQ.error as Error).message}.{' '}
+          <button
+            type="button"
+            onClick={() => accountsQ.refetch()}
+            className="underline hover:no-underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {accountsQ.data && accountsQ.data.serviceAccounts.length === 0 && (
+        <div className="rounded border border-dashed border-neutral-300 px-4 py-8 text-center text-sm text-neutral-500 dark:border-neutral-700">
+          No service accounts yet. Create one for each tool, for example Claude or Glean.
+        </div>
+      )}
+
+      {accountsQ.data && accountsQ.data.serviceAccounts.length > 0 && (
+        <div className="space-y-4">
+          {accountsQ.data.serviceAccounts.map((a) => (
+            <ServiceAccountCard key={a.id} account={a} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function TokenSettingsPage() {
   const me = useMe();
   const q = useApiTokens();
@@ -290,12 +483,6 @@ export function TokenSettingsPage() {
   const [createdSecret, setCreatedSecret] = useState<CreateTokenResponse | null>(null);
 
   const isAdmin = me.data?.isAdmin === true;
-  const serviceQ = useServiceTokens(isAdmin);
-  const serviceRevoke = useRevokeServiceToken();
-  const serviceCreate = useCreateServiceToken();
-  const [createdServiceSecret, setCreatedServiceSecret] = useState<CreateTokenResponse | null>(
-    null,
-  );
 
   function onRevoke(token: ApiTokenSummary) {
     const confirmed = window.confirm(
@@ -303,14 +490,6 @@ export function TokenSettingsPage() {
     );
     if (!confirmed) return;
     revoke.mutate(token.id);
-  }
-
-  function onRevokeService(token: ApiTokenSummary) {
-    const confirmed = window.confirm(
-      `Revoke service token "${token.name}"? Any tool acting as Claude with it will lose access immediately.`
-    );
-    if (!confirmed) return;
-    serviceRevoke.mutate(token.id);
   }
 
   return (
@@ -375,67 +554,7 @@ export function TokenSettingsPage() {
         </div>
       )}
 
-      {isAdmin && (
-        <section className="space-y-4 border-t border-neutral-200 pt-6 dark:border-neutral-800">
-          <header>
-            <h2 className="text-lg font-semibold">Service account (Claude)</h2>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400">
-              Tokens here authenticate as the Claude service user — actions performed
-              with them are attributed to Claude, not to you. Visible to admins only.
-              Grant only the permissions the integration needs; tokens marked Full access
-              predate permissions and should be replaced with a limited one.
-            </p>
-          </header>
-
-          <CreateTokenForm
-            placeholder="Token name, e.g. claude-slack-workspace"
-            pending={serviceCreate.isPending}
-            error={(serviceCreate.error as Error) ?? null}
-            scopesRequired
-            onCreate={(req) => serviceCreate.mutate(req, { onSuccess: setCreatedServiceSecret })}
-          />
-
-          {createdServiceSecret && (
-            <SecretReveal
-              created={createdServiceSecret}
-              onDismiss={() => setCreatedServiceSecret(null)}
-            />
-          )}
-
-          {serviceQ.isLoading && <div className="text-sm text-neutral-500">Loading…</div>}
-
-          {serviceQ.error && (
-            <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
-              Couldn't load service tokens — {(serviceQ.error as Error).message}.
-            </div>
-          )}
-
-          {serviceRevoke.error && (
-            <div className="rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
-              Revoke failed — {(serviceRevoke.error as Error).message}.
-            </div>
-          )}
-
-          {serviceQ.data && serviceQ.data.tokens.length === 0 && (
-            <div className="rounded border border-dashed border-neutral-300 px-4 py-8 text-center text-sm text-neutral-500 dark:border-neutral-700">
-              No service tokens yet.
-            </div>
-          )}
-
-          {serviceQ.data && serviceQ.data.tokens.length > 0 && (
-            <div className="space-y-3">
-              {serviceQ.data.tokens.map((t) => (
-                <TokenRow
-                  key={t.id}
-                  token={t}
-                  onRevoke={onRevokeService}
-                  revoking={serviceRevoke.isPending && serviceRevoke.variables === t.id}
-                />
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      {isAdmin && <ServiceAccountsSection />}
     </div>
   );
 }

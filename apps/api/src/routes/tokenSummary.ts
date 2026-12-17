@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { desc, inArray, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { db } from '../db/client.ts';
 import { apiTokens } from '../db/schema.ts';
@@ -60,6 +60,32 @@ export async function listTokensForUser(userId: string): Promise<ApiTokenSummary
     ORDER BY created_at DESC
   `)) as unknown as TokenRow[];
   return rows.map(toSummary);
+}
+
+/**
+ * The tokens of several users in one query, grouped by user id, newest first.
+ * Every id in `userIds` gets an entry, empty when the user has no tokens.
+ */
+export async function listTokensForUsers(userIds: string[]): Promise<Map<string, ApiTokenSummary[]>> {
+  const byUser = new Map<string, ApiTokenSummary[]>(userIds.map((id) => [id, []]));
+  if (userIds.length === 0) return byUser;
+  const rows = await db
+    .select({
+      userId: apiTokens.userId,
+      id: apiTokens.id,
+      name: apiTokens.name,
+      tokenPrefix: apiTokens.tokenPrefix,
+      scopes: apiTokens.scopes,
+      createdAt: apiTokens.createdAt,
+      lastUsedAt: apiTokens.lastUsedAt,
+      expiresAt: apiTokens.expiresAt,
+      revokedAt: apiTokens.revokedAt,
+    })
+    .from(apiTokens)
+    .where(inArray(apiTokens.userId, userIds))
+    .orderBy(desc(apiTokens.createdAt));
+  for (const row of rows) byUser.get(row.userId)?.push(toSummary(row));
+  return byUser;
 }
 
 /** Trims and validates a token name from an untrusted request body. */

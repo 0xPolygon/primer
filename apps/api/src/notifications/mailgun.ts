@@ -23,7 +23,15 @@ interface UserRow {
   id: string;
   displayName: string;
   email: string;
+  isServiceAccount: boolean;
 }
+
+const userRowColumns = {
+  id: users.id,
+  displayName: users.displayName,
+  email: users.email,
+  isServiceAccount: users.isServiceAccount,
+};
 
 const SUBJECT_TITLE_LIMIT = 50;
 const BODY_EXCERPT_LIMIT = 280;
@@ -198,7 +206,7 @@ export class MailgunNotifier implements Notifier {
     if (recipientIds.size === 0) return;
 
     const rows = (await db
-      .select({ id: users.id, displayName: users.displayName, email: users.email })
+      .select(userRowColumns)
       .from(users)
       .where(inArray(users.id, [...recipientIds, args.actorUserId]))) as UserRow[];
     const actor = rows.find((u) => u.id === args.actorUserId);
@@ -214,6 +222,8 @@ export class MailgunNotifier implements Notifier {
         logger.warn({ recipientId }, 'recipient not found in users table, skipping');
         continue;
       }
+      // Service accounts have no mailbox; they act only through API tokens.
+      if (recipient.isServiceAccount) continue;
       const mention = mentionSet.has(recipientId);
       const reply = participantSet.has(recipientId);
       const uploaded = args.uploaderUserId !== null && recipientId === args.uploaderUserId;
@@ -227,7 +237,7 @@ export class MailgunNotifier implements Notifier {
     if (args.addedUserId === args.addedByUserId) return;
 
     const rows = (await db
-      .select({ id: users.id, displayName: users.displayName, email: users.email })
+      .select(userRowColumns)
       .from(users)
       .where(inArray(users.id, [args.addedUserId, args.addedByUserId]))) as UserRow[];
     const recipient = rows.find((u) => u.id === args.addedUserId);
@@ -235,6 +245,7 @@ export class MailgunNotifier implements Notifier {
       logger.warn({ addedUserId: args.addedUserId }, 'collab: added user not in users table, skipping');
       return;
     }
+    if (recipient.isServiceAccount) return;
     const actor = rows.find((u) => u.id === args.addedByUserId);
     const actorName = actor?.displayName ?? 'Someone';
 
@@ -273,7 +284,7 @@ export class MailgunNotifier implements Notifier {
 
   async notifyExternalFirstView(args: NotifyExternalFirstViewArgs): Promise<void> {
     const rows = (await db
-      .select({ id: users.id, displayName: users.displayName, email: users.email })
+      .select(userRowColumns)
       .from(users)
       .where(inArray(users.id, [args.sharerUserId]))) as UserRow[];
     const sharer = rows[0];
@@ -281,6 +292,7 @@ export class MailgunNotifier implements Notifier {
       logger.warn({ sharerUserId: args.sharerUserId }, 'first-view: sharer not found, skipping');
       return;
     }
+    if (sharer.isServiceAccount) return;
     const url = `${this.cfg.appBaseUrl.replace(/\/$/, '')}/d/${args.docId}`;
     const subject = `${args.viewerEmail} viewed '${truncate(args.docTitle, SUBJECT_TITLE_LIMIT)}'`;
     const text = [

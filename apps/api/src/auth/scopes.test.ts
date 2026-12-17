@@ -10,15 +10,16 @@ import { mockMultiResolver } from './resolver.ts';
 import { PUBLIC_PATHS } from '../middleware/auth.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
-import { SERVICE_USER_ID } from './admin.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { NOT_GRANTABLE, ROUTE_SCOPES, findScopedRoute, parseRequestedScopes } from './scopes.ts';
 import { TOOL_NAMES, toolsForScopes } from '../mcp/tools.ts';
 import type { ApiTokenScope, CreateTokenResponse } from '@polygonlabs/primer-api-types';
+import { mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
 
 const ADMIN_ID = 'admin-user';
 const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;
 const HUMAN_ID = 'human-1';
+const SERVICE_ACCOUNT_ID = 'service-claude';
 
 type App = ReturnType<typeof createApp>;
 
@@ -39,14 +40,9 @@ async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   }
 }
 
+/** A scoped token for the seeded Claude service account. */
 async function mintServiceToken(app: App, scopes: ApiTokenScope[]): Promise<CreateTokenResponse> {
-  const res = await app.request('/api/service-tokens', {
-    method: 'POST',
-    headers: asUserJson(ADMIN_ID),
-    body: JSON.stringify({ name: 'scoped', scopes }),
-  });
-  expect(res.status).toBe(201);
-  return (await res.json()) as CreateTokenResponse;
+  return mintServiceAccountToken(app, ADMIN_ID, SERVICE_ACCOUNT_ID, scopes, 'scoped');
 }
 
 /** Personal tokens may still be unrestricted (scopes omitted). */
@@ -92,7 +88,13 @@ beforeEach(async () => {
   await db
     .insert(users)
     .values([
-      { id: SERVICE_USER_ID, email: 'claude-service@polygon.technology', displayName: 'Claude' },
+      // The Claude service account, as migrations 0011 and 0015 seed it.
+      {
+        id: SERVICE_ACCOUNT_ID,
+        email: 'claude-service@polygon.technology',
+        displayName: 'Claude',
+        isServiceAccount: true,
+      },
       { id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID },
       { id: HUMAN_ID, email: `${HUMAN_ID}@polygon.technology`, displayName: 'Human' },
     ])
@@ -182,7 +184,7 @@ describe('minting scoped tokens', () => {
       const unrestricted = await mintUnrestrictedToken(app);
       expect(unrestricted.summary.scopes).toBeNull();
 
-      const unscopedService = await app.request('/api/service-tokens', {
+      const unscopedService = await app.request(`/api/service-accounts/${SERVICE_ACCOUNT_ID}/tokens`, {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
         body: JSON.stringify({ name: 'no-scopes' }),
@@ -190,11 +192,14 @@ describe('minting scoped tokens', () => {
       expect(unscopedService.status).toBe(400);
       expect(((await unscopedService.json()) as { error: string }).error).toBe('scopes_required');
 
-      const list = await app.request('/api/service-tokens', { headers: asUserJson(ADMIN_ID) });
-      const { tokens } = (await list.json()) as { tokens: { id: string; scopes: unknown }[] };
+      const list = await app.request('/api/service-accounts', { headers: asUserJson(ADMIN_ID) });
+      const { serviceAccounts } = (await list.json()) as {
+        serviceAccounts: { id: string; tokens: { id: string; scopes: unknown }[] }[];
+      };
+      const tokens = serviceAccounts.find((a) => a.id === SERVICE_ACCOUNT_ID)?.tokens ?? [];
       expect(tokens.find((t) => t.id === summary.id)?.scopes).toEqual(['documents:read', 'users:read']);
 
-      for (const path of ['/api/service-tokens', '/api/tokens']) {
+      for (const path of [`/api/service-accounts/${SERVICE_ACCOUNT_ID}/tokens`, '/api/tokens']) {
         const bad = await app.request(path, {
           method: 'POST',
           headers: asUserJson(ADMIN_ID),
@@ -374,7 +379,7 @@ describe('visibility with a scoped token', () => {
   it('still needs the user to manage the document', async () => {
     await withApp(async (app) => {
       const docId = await uploadAs(app, HUMAN_ID);
-      await addCollaborator(app, HUMAN_ID, docId, SERVICE_USER_ID, 'editor');
+      await addCollaborator(app, HUMAN_ID, docId, SERVICE_ACCOUNT_ID, 'editor');
       const { token } = await mintServiceToken(app, ['documents:write']);
 
       const res = await setVisibility(app, token, docId, 'private');
@@ -406,7 +411,7 @@ describe('a scope only narrows the document role', () => {
   it('denies an editor whose token lacks events:write', async () => {
     await withApp(async (app) => {
       const docId = await uploadAs(app, HUMAN_ID);
-      await addCollaborator(app, HUMAN_ID, docId, SERVICE_USER_ID, 'editor');
+      await addCollaborator(app, HUMAN_ID, docId, SERVICE_ACCOUNT_ID, 'editor');
       const { token } = await mintServiceToken(app, ['documents:read', 'documents:write']);
 
       const rest = await sendEvents(app, token, docId);

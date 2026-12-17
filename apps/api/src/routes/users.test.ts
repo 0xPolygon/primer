@@ -13,7 +13,6 @@ import type { MentionableUsersResponse } from '@polygonlabs/primer-api-types';
 import type { UserSearchResponse } from '@polygonlabs/primer-api-types';
 import { asUser } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
-import { SERVICE_USER_ID } from '../auth/admin.ts';
 
 async function withApp<T>(
   fn: (app: ReturnType<typeof createApp>) => Promise<T>,
@@ -56,6 +55,23 @@ async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Pr
   }
 }
 
+
+/** Two service accounts, as admins create them (see routes/serviceAccounts.ts). */
+const SERVICE_ACCOUNT_ROWS = [
+  {
+    id: 'service-claude',
+    email: 'claude-service@polygon.technology',
+    displayName: 'Claude',
+    isServiceAccount: true,
+  },
+  {
+    id: 'service-glean',
+    email: 'service-glean@service-accounts.invalid',
+    displayName: 'Glean',
+    isServiceAccount: true,
+  },
+];
+
 describe('GET /api/users/mentionable', () => {
   it('returns all users except the caller', async () => {
     await withApp(async (app) => {
@@ -91,24 +107,21 @@ describe('GET /api/users/mentionable', () => {
     });
   });
 
-  it('excludes the Claude service account', async () => {
+  it('excludes every service account', async () => {
     await withApp(async (app) => {
       await db
         .insert(users)
         .values([
           { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-          {
-            id: SERVICE_USER_ID,
-            email: 'claude-service@polygon.technology',
-            displayName: 'Claude',
-          },
+          ...SERVICE_ACCOUNT_ROWS,
         ])
         .onConflictDoNothing();
       const res = await app.request('/api/users/mentionable');
       const body = (await res.json()) as MentionableUsersResponse;
       const ids = body.users.map((u) => u.id);
       expect(ids).toContain('mock-user-2');
-      expect(ids).not.toContain(SERVICE_USER_ID);
+      expect(ids).not.toContain('service-claude');
+      expect(ids).not.toContain('service-glean');
     });
   });
 
@@ -174,20 +187,23 @@ describe('GET /api/users (typeahead)', () => {
     });
   });
 
-  it('excludes the Claude service account from search results', async () => {
+  it('excludes every service account from search results', async () => {
     await withMultiUserApp(async (app) => {
       await db
         .insert(users)
-        .values({
-          id: SERVICE_USER_ID,
-          email: 'claude-service@polygon.technology',
-          displayName: 'Claude',
-        })
+        .values([
+          ...SERVICE_ACCOUNT_ROWS,
+          { id: 'human-clara', email: 'clara@p.t', displayName: 'Clara' },
+        ])
         .onConflictDoNothing();
-      const res = await app.request('/api/users?q=Cla', { headers: asUser('mock-user-1') });
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as UserSearchResponse;
-      expect(body.users.map((u) => u.id)).not.toContain(SERVICE_USER_ID);
+      const cla = await app.request('/api/users?q=Cla', { headers: asUser('mock-user-1') });
+      expect(cla.status).toBe(200);
+      const claBody = (await cla.json()) as UserSearchResponse;
+      // A person whose name shares the prefix still shows up.
+      expect(claBody.users.map((u) => u.id)).toEqual(['human-clara']);
+
+      const gle = await app.request('/api/users?q=Gle', { headers: asUser('mock-user-1') });
+      expect(((await gle.json()) as UserSearchResponse).users).toEqual([]);
     });
   });
 
