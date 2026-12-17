@@ -45,6 +45,7 @@ export async function issueTokens(
   const access = generateAccessToken();
   const refresh = generateRefreshToken();
   const { grant } = input;
+  const familyId = input.familyId ?? uuidv7();
   const now = Date.now();
   await tx.insert(oauthAccessTokens).values({
     id: uuidv7(),
@@ -53,12 +54,13 @@ export async function issueTokens(
     clientId: grant.clientId,
     scopes: input.scopes,
     grantId: grant.id,
+    familyId,
     resourcePath: grant.resourcePath,
     expiresAt: new Date(now + ACCESS_TOKEN_TTL_MS),
   });
   await tx.insert(oauthRefreshTokens).values({
     id: uuidv7(),
-    familyId: input.familyId ?? uuidv7(),
+    familyId,
     tokenHash: refresh.tokenHash,
     userId: grant.userId,
     clientId: grant.clientId,

@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { eq, desc, sql } from 'drizzle-orm';
+import { and, eq, desc, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { AppVariables, AppDeps } from '../app.ts';
 import type {
@@ -275,18 +275,23 @@ export function registerDocumentRoutes(
     }
     if (!canManage(eff)) return c.json({ error: 'forbidden' }, 403);
 
-    let deletedAt: Date;
-    if (existing.deletedAt !== null) {
-      deletedAt = existing.deletedAt;
-    } else {
-      deletedAt = new Date();
-      await transactionWithRecord(user, async (tx, record) => {
+    let deletedAt = existing.deletedAt;
+    if (deletedAt === null) {
+      // Only the delete that flips the row records it; a concurrent one
+      // finds it already deleted and returns that time.
+      deletedAt = await transactionWithRecord(user, async (tx, record) => {
+        const now = new Date();
         const [row] = await tx
           .update(documents)
-          .set({ deletedAt })
-          .where(eq(documents.id, docId))
+          .set({ deletedAt: now })
+          .where(and(eq(documents.id, docId), isNull(documents.deletedAt)))
           .returning({ title: documents.title });
-        record({ documentId: docId, type: 'document-deleted', payload: { title: row.title } });
+        if (row) {
+          record({ documentId: docId, type: 'document-deleted', payload: { title: row.title } });
+          return now;
+        }
+        const [current] = await tx.select({ deletedAt: documents.deletedAt }).from(documents).where(eq(documents.id, docId));
+        return current?.deletedAt ?? now;
       });
     }
 

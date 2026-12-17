@@ -11,6 +11,9 @@ export interface TokenStoreEntry {
   /** Entries written before OAuth have no kind and are PATs. */
   kind?: 'pat' | 'oauth';
   refreshToken?: string;
+  /** A refresh token sent without an answer: never refreshed with again (the
+   *  server may have rotated it), but still revocable, which ends its login. */
+  spentRefreshToken?: string;
   accessExpiresAt?: string;
   clientId?: string;
 }
@@ -162,7 +165,13 @@ export async function resolveToken(opts: {
 
 // ───────────────────────────── Refresh lock ─────────────────────────────
 
-const LOCK_STALE_MS = 10_000;
+/** A refresh gives up after this long, so a live holder never keeps the lock
+ *  longer. */
+export const REFRESH_TIMEOUT_MS = 30_000;
+/** Only a holder that died mid-refresh leaves a lock this old: a live one
+ *  finishes or times out well before. Breaking a live holder's lock would let
+ *  a second process replay the refresh token it is spending. */
+const LOCK_STALE_MS = 2 * REFRESH_TIMEOUT_MS;
 const LOCK_RETRY_MS = 50;
 
 async function withLock<T>(lockPath: string, fn: () => Promise<T>): Promise<T> {
@@ -189,10 +198,12 @@ async function withLock<T>(lockPath: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Refreshes the entry under `<store>.lock`. The entry is re-read once the lock
- * is held, so a caller that waited sees the winner's tokens and `stale`
+ * Refreshes the entry under `<store>.lock`, held for the whole refresh. The
+ * entry is re-read once the lock is held, so a caller that waited (in this
+ * process or another sharing the file) sees the winner's tokens and `stale`
  * returns false: one refresh serves every concurrent caller. A refresh token
- * rotates on use, so two racing refreshes would revoke the grant.
+ * rotates on use, so two racing refreshes would revoke the grant. `refresh`
+ * must finish within REFRESH_TIMEOUT_MS.
  */
 export async function refreshStoredToken(
   baseUrl: string,

@@ -109,4 +109,59 @@ describe('refresh', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect((await loadToken(BASE, { path: storePath }))?.refreshToken).toBe('rt-2');
   });
+
+  it('a refresh in flight keeps the lock however long it has held it, and has a timeout', async () => {
+    const storePath = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'primer-rf-')), 'tokens.json');
+    await saveToken(
+      {
+        baseUrl: BASE, token: 'old', prefix: 'old', kind: 'oauth', refreshToken: 'rt-1', clientId: 'cid',
+        accessExpiresAt: new Date(Date.now() + 5_000).toISOString(),
+      },
+      { path: storePath },
+    );
+    const spent: string[] = [];
+    const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      spent.push(new URLSearchParams(String(init?.body)).get('refresh_token')!);
+      // While this refresh is in flight its lock looks 20 s old: past the old
+      // 10 s staleness, which let a second process break it.
+      const old = new Date(Date.now() - 20_000);
+      await fsp.utimes(`${storePath}.lock`, old, old);
+      await new Promise((r) => setTimeout(r, 300));
+      return jsonResponse({ access_token: 'new', refresh_token: 'rt-2', expires_in: 3600 });
+    });
+    const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
+    const first = resolveFreshToken(opts);
+    await new Promise((r) => setTimeout(r, 50));
+    const second = resolveFreshToken(opts);
+    expect(await Promise.all([first, second])).toEqual(['new', 'new']);
+    // One refresh token spent once: the second refresher used the first's result.
+    expect(spent).toEqual(['rt-1']);
+  });
+
+  it('a refresh with no answer in time drops the refresh token instead of sending it again', async () => {
+    const storePath = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'primer-rf-')), 'tokens.json');
+    await saveToken(
+      {
+        baseUrl: BASE, token: 'old', prefix: 'old', kind: 'oauth', refreshToken: 'rt-1', clientId: 'cid',
+        accessExpiresAt: new Date(Date.now() + 5_000).toISOString(),
+      },
+      { path: storePath },
+    );
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+    try {
+      const mockFetch = vi.fn(async () => {
+        throw new DOMException('timed out', 'TimeoutError');
+      });
+      const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
+      expect(await resolveFreshToken(opts)).toBe('old');
+      const stored = await loadToken(BASE, { path: storePath });
+      expect([stored?.refreshToken, stored?.spentRefreshToken]).toEqual([undefined, 'rt-1']);
+      // The next call does not try the spent token again.
+      await resolveFreshToken(opts);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
 });

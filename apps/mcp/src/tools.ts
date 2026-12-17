@@ -208,9 +208,10 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
         pending = null;
         const entry = await deps.store.loadToken(deps.baseUrl);
         if (entry?.kind === 'oauth') {
-          // /oauth/revoke ends only the presented token (a refresh token
-          // takes its rotation family), so revoke both of ours.
-          for (const token of [entry.refreshToken, entry.token]) {
+          // Revoking the refresh token ends this login and the access tokens
+          // issued to it; the access token is revoked too, since one issued
+          // before access tokens were tied to their login is not covered.
+          for (const token of [entry.refreshToken, entry.spentRefreshToken, entry.token]) {
             if (token) await revokeOAuthToken({ baseUrl: deps.baseUrl, token, clientId: entry.clientId });
           }
         } else if (entry && entry.tokenId) {

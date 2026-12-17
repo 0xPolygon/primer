@@ -1,15 +1,17 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { ApiTokenScope, ConsentScope } from '@polygonlabs/primer-api-types';
-import { expandBundles, FULL_ACCESS, isConsentScope } from '@polygonlabs/primer-api-types';
+import { expandBundles, FULL_ACCESS, isConsentScope, isFullAccess } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
 
 /** Ensures a principal (an identity-provider account or a named service
  *  account) and optionally one scoped key exist; safe to repeat. The secret
- *  never reaches Primer: the caller mints it and sends its sha256. An existing
- *  principal is never changed: the spec must match its email and name. */
+ *  never reaches Primer: the caller mints it and sends its sha256. Provision
+ *  only names principals it created itself: any other existing id (a person
+ *  who signed in, the seeded service row) is refused, and a principal it made
+ *  is never changed: the spec must repeat its form, email and name. */
 export interface ProvisionSpec {
   principal:
     | { issuer: string; subject: string; email: string; name: string }
@@ -32,18 +34,20 @@ export interface ProvisionResult {
 const trimSlash = (s: string) => s.replace(/\/+$/, '');
 const isString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
-function resolvePrincipal(p: ProvisionSpec['principal']): { id: string; email: string; name: string } {
+type PrincipalForm = 'person' | 'service';
+
+function resolvePrincipal(p: ProvisionSpec['principal']): { id: string; email: string; name: string; form: PrincipalForm } {
   if (!isString(p.email) || !isString(p.name)) throw new Error('principal needs email and name');
   if ('service' in p) {
     if (!isString(p.service)) throw new Error('principal.service must be a non-empty string');
-    return { id: p.service, email: p.email, name: p.name };
+    return { id: p.service, email: p.email, name: p.name, form: 'service' };
   }
   if (!isString(p.issuer) || !isString(p.subject)) throw new Error('principal needs issuer and subject');
   const expected = process.env.OKTA_ISSUER;
   if (!expected || trimSlash(p.issuer) !== trimSlash(expected)) {
     throw new Error(`issuer ${p.issuer} is not this deployment's OIDC issuer`);
   }
-  return { id: p.subject, email: p.email, name: p.name };
+  return { id: p.subject, email: p.email, name: p.name, form: 'person' };
 }
 
 function resolveKey(k: NonNullable<ProvisionSpec['key']>) {
@@ -65,7 +69,7 @@ function resolveKey(k: NonNullable<ProvisionSpec['key']>) {
 
 /** A service principal gets fewer than all the scopes, never all of them. */
 function refuseFullService(principal: ProvisionSpec['principal'], scopes: readonly ApiTokenScope[]) {
-  if ('service' in principal && FULL_ACCESS.every((s) => scopes.includes(s))) {
+  if ('service' in principal && isFullAccess(scopes)) {
     throw new Error('a service principal cannot hold full access; list fewer scopes');
   }
 }
@@ -80,14 +84,17 @@ export async function provision(spec: ProvisionSpec): Promise<ProvisionResult> {
 
     const inserted = await tx
       .insert(users)
-      .values({ id: principal.id, email: principal.email, displayName: principal.name })
+      .values({ id: principal.id, email: principal.email, displayName: principal.name, provisionedAs: principal.form })
       .onConflictDoNothing()
       .returning({ id: users.id });
     if (inserted.length > 0) changed = true;
     else {
       const [person] = await tx.select().from(users).where(eq(users.id, principal.id));
+      if (person!.provisionedAs !== principal.form) {
+        throw new Error(`${principal.id} is an existing account provision did not create as a ${principal.form}: provision never names one`);
+      }
       if (person!.email !== principal.email || person!.displayName !== principal.name) {
-        throw new Error(`${principal.id} is an existing person: provision never changes an email or name`);
+        throw new Error(`${principal.id} was provisioned with another email or name: provision never changes them`);
       }
     }
 

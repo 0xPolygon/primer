@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -12,6 +12,8 @@ const network = `primer-image-test-${run}`;
 const dbHost = `primer-image-test-db-${run}`;
 const repoRoot = resolve(import.meta.dirname, '../../..');
 const specDir = mkdtempSync(join(tmpdir(), 'primer-provision-spec-'));
+// The image runs as its own user, not the runner's: it must be able to read the spec.
+chmodSync(specDir, 0o755);
 let image = process.env.PRIMER_TEST_IMAGE ?? '';
 const ISSUER = 'https://idp.example.test';
 
@@ -33,7 +35,7 @@ function provision(...args: string[]): { ok: boolean; out: any } {
 }
 
 function ensure(spec: unknown) {
-  writeFileSync(join(specDir, 'spec.json'), JSON.stringify(spec));
+  writeFileSync(join(specDir, 'spec.json'), JSON.stringify(spec), { mode: 0o644 });
   return provision('ensure', '--spec', '/spec/spec.json');
 }
 
@@ -59,7 +61,8 @@ beforeAll(() => {
   ]);
   for (let i = 0; ; i++) {
     try {
-      docker(['exec', dbHost, 'pg_isready', '-U', 'primer', '-d', 'primer_test']);
+      // Over TCP: the server the image runs while it initialises listens only on its socket.
+      docker(['exec', dbHost, 'pg_isready', '-h', '127.0.0.1', '-U', 'primer', '-d', 'primer_test']);
       break;
     } catch (err) {
       if (i > 30) throw err;
@@ -100,10 +103,15 @@ describe('provision in the release image', () => {
     expect(provision('list', '--principal', 'image-sub-1').out[0].revokedAt).not.toBeNull();
   });
 
-  it('refuses an existing person and full access for a service principal', () => {
+  it('refuses an account it did not create, a changed email, and full access for a service principal', () => {
+    const seeded = { service: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude' };
+    const existing = ensure({ principal: seeded, key: key(['read']) });
+    expect(existing.ok).toBe(false);
+    expect(existing.out.error).toMatch(/existing account/);
+
     const other = ensure({ principal: { ...person, email: 'other@polygon.technology' }, key: key(['read']) });
     expect(other.ok).toBe(false);
-    expect(other.out.error).toMatch(/existing person/);
+    expect(other.out.error).toMatch(/another email or name/);
 
     const full = ensure({ principal: { service: 'image-bot', email: 'bot@polygon.technology', name: 'Bot' }, key: key('full') });
     expect(full.ok).toBe(false);

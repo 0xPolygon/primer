@@ -12,9 +12,11 @@ import { db } from '../db/client.ts';
 import { apiTokens, comments, documents, users } from '../db/schema.ts';
 import { asUserJson } from './harness.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
-import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
 import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
 import { createServiceAccount, mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
+
+// A service token holds fewer than all the scopes.
+const SERVICE_SCOPES = ['read', 'write', 'share'];
 
 /**
  * End-to-end flow for a service account: an admin creates one (here "Claude")
@@ -113,7 +115,7 @@ async function mcpToolCall(
 async function mintServiceToken(app: ReturnType<typeof createApp>): Promise<CreateTokenResponse> {
   const account = await createServiceAccount(app, ADMIN_ID, 'Claude');
   expect(account.id).toBe(SERVICE_ACCOUNT_ID);
-  return mintServiceAccountToken(app, ADMIN_ID, account.id, API_TOKEN_SCOPES, 'e2e-flow');
+  return mintServiceAccountToken(app, ADMIN_ID, account.id, SERVICE_SCOPES, 'e2e-flow');
 }
 
 const ANCHOR = {
