@@ -8,7 +8,7 @@ one at a time, the admin service-account routes stay until the last flagged row 
 refuse full access in every form, a sign-in that carries the configured service-account claim flags the principal, and
 the full-access keys the cutover gives existing accounts are listed and fixed by hand after the migration; D12: a
 principal is named by its identity-provider issuer and subject, one named as a service account is flagged, and
-`provision` refuses full access for a service principal in every form, including fine scopes adding up to it.
+`provision` refuses full access for a service principal in every form.
 
 Rev 6: creating a thread, replying and resolving are record events, and a write that changes nothing records nothing
 (D7); `/oauth/revoke` ends a login's access tokens with it (D4); `provision` names only principals it created (D12);
@@ -210,7 +210,7 @@ A session edits and deletes its principal's comments. An authorization edits and
 - It names only principals it created itself: the row records whether it was created as a service account, and a
   repeat must name it the same way, with the same email and name. Any other existing id is refused, even when the email
   and name match: a person who signed in, a principal from before `provision`, the seeded service account.
-- It refuses full access for a service principal in every form (`full`, all five bundles, or fine scopes adding up to it).
+- It refuses full access for a service principal in every form (`full`, or all five bundles).
 - It has `list` and `revoke`.
 - The runbook says who runs it and with what access.
 - A container test runs it inside the built image.
