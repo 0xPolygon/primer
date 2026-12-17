@@ -10,6 +10,7 @@ import type { Notifier } from './notifications/notifier.ts';
 import { startPurgeInterval } from './jobs/purge.ts';
 import { mockResolver, makeOktaResolver, type UserResolver } from './auth/resolver.ts';
 import { OpenIdClientAdapter, makeDisabledOktaAdapter, type OktaAdapter } from './auth/okta.ts';
+import { buildOktaScope, parseServiceAccountClaimSetting } from './auth/serviceAccountClaim.ts';
 import { makeBearerResolver, composeResolvers } from './auth/bearer.ts';
 import { makeOAuthBearerResolver } from './auth/oauth/bearer.ts';
 
@@ -68,6 +69,11 @@ if (authMode === 'mock') {
 
 const sessionCookieName = process.env.SESSION_COOKIE_NAME ?? 'primer_sid';
 
+// Parsed in every auth mode, so a typo fails on a developer's machine before it reaches
+// a deployment. Inert under AUTH_MODE=mock, where nobody signs in through the identity provider.
+const serviceAccountClaim = parseServiceAccountClaimSetting(process.env);
+const oktaScope = buildOktaScope(process.env.OKTA_EXTRA_SCOPES);
+
 let userResolver: UserResolver;
 let oktaAdapter: OktaAdapter;
 
@@ -87,7 +93,8 @@ if (authMode === 'okta') {
     clientId,
     clientSecret,
     redirectUri: `${authBaseUrl.replace(/\/$/, '')}/auth/callback`,
-    scope: 'openid profile email',
+    scope: oktaScope,
+    ...(serviceAccountClaim ? { serviceAccountClaimName: serviceAccountClaim.claim } : {}),
   });
 } else {
   userResolver = mockResolver;
@@ -110,6 +117,7 @@ const app = createApp({
   oktaAdapter,
   authCookieName: sessionCookieName,
   authBaseUrl: process.env.AUTH_BASE_URL,
+  serviceAccountClaim,
   adminEmails,
 });
 

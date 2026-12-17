@@ -11,6 +11,12 @@ export interface OktaClaims {
   sub: string;
   email: string;
   name: string;
+  /**
+   * The raw value of the configured service-account claim in the verified ID token
+   * (any type; absent when no claim is configured or the token lacks it). The sign-in
+   * callback decides what it means.
+   */
+  serviceAccountClaim?: unknown;
 }
 
 export interface OktaAdapter {
@@ -32,6 +38,8 @@ export interface OktaConfig {
   clientSecret: string;
   redirectUri: string;
   scope: string;
+  /** Name of the ID token claim to hand back as `serviceAccountClaim`; unset reads none. */
+  serviceAccountClaimName?: string;
 }
 
 /**
@@ -103,7 +111,13 @@ export class OpenIdClientAdapter implements OktaAdapter {
     if (!sub || !email || !name) {
       throw new Error('missing required claims (sub/email/name)');
     }
-    return { sub, email, name };
+    // Only the verified ID token: never userinfo or the access token.
+    const serviceAccountClaim = this.cfg.serviceAccountClaimName
+      ? (claims as Record<string, unknown>)[this.cfg.serviceAccountClaimName]
+      : undefined;
+    return serviceAccountClaim === undefined
+      ? { sub, email, name }
+      : { sub, email, name, serviceAccountClaim };
   }
 }
 

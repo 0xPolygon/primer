@@ -1,0 +1,113 @@
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { OpenIdClientAdapter } from './okta.ts';
+
+// The identity provider is an external system: its three HTTP endpoints are stubbed at
+// fetch, and everything inside the adapter runs for real.
+const ISSUER = 'https://idp.example.test';
+const CLIENT_ID = 'primer-client';
+const REDIRECT_URI = 'https://primer.example.test/auth/callback';
+
+function jwt(payload: Record<string, unknown>): string {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${part({ alg: 'RS256', typ: 'JWT' })}.${part(payload)}.signature`;
+}
+
+function stubIdentityProvider(tokenResponse: (nonce: string) => Record<string, unknown>, nonce: () => string) {
+  const requested: string[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(new Request(input, init).url);
+    requested.push(url.pathname);
+    if (url.pathname === '/.well-known/openid-configuration') {
+      return Response.json({
+        issuer: ISSUER,
+        authorization_endpoint: `${ISSUER}/authorize`,
+        token_endpoint: `${ISSUER}/token`,
+        userinfo_endpoint: `${ISSUER}/userinfo`,
+        jwks_uri: `${ISSUER}/keys`,
+      });
+    }
+    if (url.pathname === '/token') return Response.json(tokenResponse(nonce()));
+    if (url.pathname === '/userinfo') return Response.json({ groups: ['primer-service-accounts'] });
+    return new Response('unexpected', { status: 404 });
+  });
+  return requested;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function adapter(overrides: { scope?: string; serviceAccountClaimName?: string } = {}) {
+  return new OpenIdClientAdapter({
+    issuer: ISSUER,
+    clientId: CLIENT_ID,
+    clientSecret: 'secret',
+    redirectUri: REDIRECT_URI,
+    scope: overrides.scope ?? 'openid profile email',
+    ...(overrides.serviceAccountClaimName ? { serviceAccountClaimName: overrides.serviceAccountClaimName } : {}),
+  });
+}
+
+async function signIn(a: OpenIdClientAdapter, idTokenExtra: Record<string, unknown>, tokenResponseExtra: Record<string, unknown> = {}) {
+  let nonce = '';
+  const requested = stubIdentityProvider(
+    (n) => ({
+      access_token: jwt({ groups: ['primer-service-accounts'] }),
+      token_type: 'Bearer',
+      expires_in: 3600,
+      id_token: jwt({
+        iss: ISSUER,
+        aud: CLIENT_ID,
+        sub: 'sub-1',
+        email: 'svc@example.test',
+        name: 'Svc',
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 600,
+        nonce: n,
+        ...idTokenExtra,
+      }),
+      ...tokenResponseExtra,
+    }),
+    () => nonce,
+  );
+  const start = await a.buildAuthorizationUrl();
+  nonce = start.nonce;
+  const claims = await a.exchangeCode({
+    code: 'code',
+    state: start.state,
+    nonce: start.nonce,
+    codeVerifier: start.codeVerifier,
+    receivedState: start.state,
+  });
+  return { claims, requested };
+}
+
+describe('OpenIdClientAdapter', () => {
+  it('requests the configured scope, extras included, in the authorization URL', async () => {
+    stubIdentityProvider(() => ({}), () => '');
+    const { url } = await adapter({ scope: 'openid profile email groups' }).buildAuthorizationUrl();
+    expect(new URL(url).searchParams.get('scope')).to.equal('openid profile email groups');
+  });
+
+  it('returns the raw value of the configured claim from the ID token', async () => {
+    const { claims } = await signIn(adapter({ serviceAccountClaimName: 'groups' }), {
+      groups: ['staff', 'primer-service-accounts'],
+    });
+    expect(claims.serviceAccountClaim).to.deep.equal(['staff', 'primer-service-accounts']);
+  });
+
+  it('does not take the claim from the access token, the token response or userinfo', async () => {
+    const { claims, requested } = await signIn(
+      adapter({ serviceAccountClaimName: 'groups' }),
+      {},
+      { groups: ['primer-service-accounts'] },
+    );
+    expect(claims).to.not.have.property('serviceAccountClaim');
+    expect(requested).to.not.include('/userinfo');
+  });
+
+  it('returns no claim when none is configured, even if the ID token carries it', async () => {
+    const { claims } = await signIn(adapter(), { groups: ['primer-service-accounts'] });
+    expect(claims).to.not.have.property('serviceAccountClaim');
+  });
+});

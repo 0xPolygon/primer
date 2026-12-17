@@ -39,6 +39,7 @@ import { registerHealthRoutes, type DatabaseCheck } from './routes/health.ts';
 import type { Storage } from './storage/types.ts';
 import type { Notifier } from './notifications/notifier.ts';
 import type { OktaAdapter } from './auth/okta.ts';
+import type { ServiceAccountClaimSetting } from './auth/serviceAccountClaim.ts';
 import { registerAuthorizationRoutes } from './routes/authorizations.ts';
 import { agentHeaderMiddleware } from './middleware/agentHeader.ts';
 import type { ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
@@ -74,6 +75,7 @@ export interface AppDeps {
   authCookieName?: string;              // NEW; defaults to 'primer_sid'
   authStateCookieName?: string;         // NEW; defaults to 'primer_auth_state'
   authBaseUrl?: string;                 // base URL; also the OAuth issuer
+  serviceAccountClaim?: ServiceAccountClaimSetting; // flags a principal at sign-in; unset flags nobody
   adminEmails?: string[];               // normalized allowlist; defaults to ADMIN_EMAILS env
   checkDatabase?: DatabaseCheck;        // /api/ready probe; defaults to `select 1`
 }

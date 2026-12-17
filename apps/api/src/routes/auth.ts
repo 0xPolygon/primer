@@ -6,6 +6,7 @@ import { logger } from '../logger.ts';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { createSession, deleteSession } from '../auth/session.ts';
+import { claimMarksServiceAccount } from '../auth/serviceAccountClaim.ts';
 
 const STATE_COOKIE_MAX_AGE_SEC = 10 * 60;            // 10 minutes
 const DEFAULT_SESSION_COOKIE = 'primer_sid';
@@ -99,13 +100,34 @@ export function registerAuthRoutes(
       return c.json({ error: 'oidc_failure', message: (err as Error).message }, 400);
     }
 
-    // Upsert user
-    await db.execute(sql`
-      INSERT INTO users (id, email, display_name)
-      VALUES (${claims.sub}, ${claims.email}, ${claims.name})
-      ON CONFLICT (id)
-      DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name
-    `);
+    // Upsert user. The claim only ever sets is_service_account: a sign-in without it, or
+    // after the setting is removed, leaves an existing flag alone. `prior` reads the row as
+    // it was before this statement, so the false-to-true change is known without a second query.
+    const markAsServiceAccount = claimMarksServiceAccount(
+      claims.serviceAccountClaim,
+      deps.serviceAccountClaim,
+    );
+    const upserted = (await db.execute(sql`
+      WITH prior AS (
+        SELECT is_service_account FROM users WHERE id = ${claims.sub}
+      ),
+      upserted AS (
+        INSERT INTO users (id, email, display_name, is_service_account)
+        VALUES (${claims.sub}, ${claims.email}, ${claims.name}, ${markAsServiceAccount})
+        ON CONFLICT (id)
+        DO UPDATE SET
+          email = EXCLUDED.email,
+          display_name = EXCLUDED.display_name,
+          is_service_account = users.is_service_account OR EXCLUDED.is_service_account
+        RETURNING is_service_account
+      )
+      SELECT upserted.is_service_account AS is_service_account,
+             COALESCE((SELECT is_service_account FROM prior), false) AS was_service_account
+      FROM upserted
+    `)) as unknown as Array<{ is_service_account: boolean; was_service_account: boolean }>;
+    if (upserted[0]?.is_service_account && !upserted[0].was_service_account) {
+      logger.info({ userId: claims.sub }, 'sign-in flagged the user as a service account');
+    }
 
     const userAgent = c.req.header('user-agent') ?? null;
     const { id: sid, expiresAt } = await createSession({ userId: claims.sub, userAgent });
