@@ -548,13 +548,15 @@ function ServiceAccountCard({ account }: { account: ServiceAccountSummary }) {
         </span>
       </div>
 
-      <CreateTokenForm
-        placeholder={`Token name, e.g. ${slug}-production`}
-        pending={create.isPending}
-        error={(create.error as Error) ?? null}
-        mode="service"
-        onCreate={(req) => create.mutate(req, { onSuccess: setCreatedSecret })}
-      />
+      {account.canMintKeys && (
+        <CreateTokenForm
+          placeholder={`Token name, e.g. ${slug}-production`}
+          pending={create.isPending}
+          error={(create.error as Error) ?? null}
+          mode="service"
+          onCreate={(req) => create.mutate(req, { onSuccess: setCreatedSecret })}
+        />
+      )}
 
       {createdSecret && (
         <SecretReveal created={createdSecret} onDismiss={() => setCreatedSecret(null)} />
@@ -568,7 +570,9 @@ function ServiceAccountCard({ account }: { account: ServiceAccountSummary }) {
 
       {account.tokens.length === 0 ? (
         <div className="rounded border border-dashed border-neutral-300 px-4 py-4 text-center text-sm text-neutral-500 dark:border-neutral-700">
-          No tokens yet. Create one to connect {account.name}.
+          {account.canMintKeys
+            ? `No tokens yet. Create one to connect ${account.name}.`
+            : 'No tokens yet. This account makes its keys in its own session.'}
         </div>
       ) : (
         <div className="space-y-3">

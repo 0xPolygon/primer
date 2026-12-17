@@ -377,6 +377,18 @@ describe('a principal flagged by the sign-in claim', () => {
     expect(await db.select().from(apiTokens).where(eq(apiTokens.name, 'minted-by-admin'))).toHaveLength(0);
   });
 
+  it('is listed as one whose keys an admin cannot mint, unlike an admin-created account', async () => {
+    await seedClaimedPrincipalWithKey();
+    await withApp(async (app) => {
+      await createServiceAccount(app, ADMIN_ID, 'Glean');
+      const accounts = await listAccounts(app);
+      expect(accounts.map((a) => [a.id, a.canMintKeys])).toEqual([
+        [CLAIMED_ID, false],
+        ['service-glean', true],
+      ]);
+    });
+  });
+
   it('is still listed, and an admin can still revoke its key', async () => {
     const keyId = await seedClaimedPrincipalWithKey();
     await withApp(async (app) => {

@@ -413,6 +413,12 @@ export interface ServiceAccountSummary {
   name: string;
   email: string;
   createdAt: string;
+  /**
+   * The server's own answer to whether an admin may mint a key for this
+   * account. False for a principal that signs in through the identity
+   * provider: it makes its keys in its own session.
+   */
+  canMintKeys: boolean;
   /** Every token of the account, revoked ones included, newest first. */
   tokens: ApiTokenSummary[];
 }

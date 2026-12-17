@@ -95,6 +95,7 @@ async function listServiceAccounts(): Promise<ServiceAccountSummary[]> {
     name: r.name,
     email: r.email,
     createdAt: r.createdAt.toISOString(),
+    canMintKeys: cannotSignIn({ id: r.id, isServiceAccount: true }),
     tokens: tokens.get(r.id) ?? [],
   }));
 }
@@ -179,6 +180,7 @@ export function registerServiceAccountRoutes(
         name: row.name,
         email: row.email,
         createdAt: row.createdAt.toISOString(),
+        canMintKeys: cannotSignIn({ id: row.id, isServiceAccount: true }),
         tokens: [],
       },
     };
