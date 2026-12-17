@@ -69,6 +69,21 @@ describe('parseServiceAccountClaimSetting', () => {
   });
 });
 
+describe('parseServiceAccountClaimSetting with blank settings', () => {
+  it.each([
+    ['the claim', { SERVICE_ACCOUNT_CLAIM: ' ', SERVICE_ACCOUNT_CLAIM_VALUE: 'svc' }],
+    ['the value', { SERVICE_ACCOUNT_CLAIM: 'groups', SERVICE_ACCOUNT_CLAIM_VALUE: ' \t ' }],
+  ])('fails when %s is only whitespace', (_label, env) => {
+    expect(() => parseServiceAccountClaimSetting(env)).to.throw(/empty or blank/);
+  });
+
+  it('keeps a value that has spaces around text exactly as given', () => {
+    expect(
+      parseServiceAccountClaimSetting({ SERVICE_ACCOUNT_CLAIM: 'groups', SERVICE_ACCOUNT_CLAIM_VALUE: ' svc ' }),
+    ).to.deep.equal({ claim: 'groups', value: ' svc ' });
+  });
+});
+
 describe('buildOktaScope', () => {
   it('requests openid, profile and email when there are no extras', () => {
     expect(buildOktaScope(undefined)).to.equal('openid profile email');

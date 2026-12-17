@@ -29,8 +29,10 @@ export function claimMarksServiceAccount(
 /**
  * SERVICE_ACCOUNT_CLAIM and SERVICE_ACCOUNT_CLAIM_VALUE are set together or not at all.
  * A half-set pair would silently flag nobody (or, worse, be read as a different intent),
- * so it fails at startup. An empty string counts as set, because an empty value
- * would match an empty claim.
+ * so it fails at startup. An empty or whitespace-only name or value fails too: an empty value
+ * would match an empty claim, and a name or value of spaces can match nothing an identity
+ * provider sends, which would flag nobody without saying so. The value that passes is kept as
+ * given, and later matched exactly.
  */
 export function parseServiceAccountClaimSetting(env: {
   SERVICE_ACCOUNT_CLAIM?: string | undefined;
@@ -44,9 +46,9 @@ export function parseServiceAccountClaimSetting(env: {
       'SERVICE_ACCOUNT_CLAIM and SERVICE_ACCOUNT_CLAIM_VALUE must be set together: set both or neither.',
     );
   }
-  if (claim === '' || value === '') {
+  if (claim.trim() === '' || value.trim() === '') {
     throw new Error(
-      'SERVICE_ACCOUNT_CLAIM and SERVICE_ACCOUNT_CLAIM_VALUE must not be empty: unset both to flag nobody at sign-in.',
+      'SERVICE_ACCOUNT_CLAIM and SERVICE_ACCOUNT_CLAIM_VALUE must not be empty or blank: unset both to flag nobody at sign-in.',
     );
   }
   return { claim, value };
