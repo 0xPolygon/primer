@@ -590,13 +590,11 @@ export interface PrimerEventPayloads {
   'external-share-published': { shareId: string; versionNumber: number };
   'external-recipient-added': { shareId: string; recipientId: string; email: string };
   'external-recipient-removed': { shareId: string; recipientId: string; email: string };
-  /** `quote` is the anchored document text the thread opens on, when the
-   *  anchor captured it; `commentId` names the opening comment. */
+  /** `commentId` names the opening comment. */
   'thread-created': {
     threadId: string;
     commentId: string;
     anchor: AnchorData['type'];
-    quote: string | null;
   };
   'comment-created': { threadId: string; commentId: string };
   'thread-resolved': { threadId: string };

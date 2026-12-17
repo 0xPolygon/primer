@@ -137,7 +137,7 @@ Access ends on revoke, on the inactivity limits above, or when the principal lea
 | `external-share-revoked` | an external share is revoked | `shareId` |
 | `external-recipient-added` | a recipient is added | `shareId`, `recipientId`, `email` |
 | `external-recipient-removed` | a recipient is removed | `shareId`, `recipientId`, `email` |
-| `thread-created` | a thread is opened | `threadId`, `commentId` (its first comment), `anchor` (the anchor type), `quote` (the anchored text, or null) |
+| `thread-created` | a thread is opened | `threadId`, `commentId` (its first comment), `anchor` (the anchor type) |
 | `comment-created` | a reply is added | `threadId`, `commentId` |
 | `thread-resolved` | an open thread is resolved | `threadId` |
 | `thread-reopened` | a resolved thread is reopened (or a reply reopens it) | `threadId` |

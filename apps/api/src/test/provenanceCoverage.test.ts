@@ -421,7 +421,7 @@ describe('write record coverage (D7)', () => {
       expect(JSON.stringify(events)).not.toContain('secret');
       expect(events.map((e) => [e.type, e.payload])).toEqual([
         ['document-created', { title: 'Doc', visibility: 'org' }],
-        ['thread-created', { threadId, commentId, anchor: 'text-range', quote: 't' }],
+        ['thread-created', { threadId, commentId, anchor: 'text-range' }],
         ['comment-created', { threadId, commentId: replyId }],
         ['thread-resolved', { threadId }],
         ['thread-reopened', { threadId }],

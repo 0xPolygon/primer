@@ -371,13 +371,11 @@ export function registerThreadRoutes(
         mentions: cleanedMentions,
         via: user.via,
       });
-      const text = anchor.type === 'text-range' ? anchor.selectorText : anchor.innerText;
-      const quote = typeof text === 'string' ? text : null;
       record({
         documentId: ctx.docId,
         versionId,
         type: 'thread-created',
-        payload: { threadId, commentId, anchor: anchor.type, quote },
+        payload: { threadId, commentId, anchor: anchor.type },
       });
     });
 
