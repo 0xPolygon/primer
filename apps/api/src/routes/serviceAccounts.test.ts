@@ -261,7 +261,7 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
     let plaintext = '';
     await withApp(async (app) => {
       const glean = await createServiceAccount(app, ADMIN_ID, 'Glean');
-      // D11: every scope is full access, which a service account never holds.
+      // D11: every scope is full access, which no single key of a service account holds.
       const refused = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),

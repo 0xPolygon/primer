@@ -1,6 +1,6 @@
 # Service accounts from the sign-in claim
 
-A principal can be flagged as a service account (`users.is_service_account`) at sign-in, from a claim in the verified ID token that the identity provider sends. The flag keeps the principal out of people search and notification email, and it is how the rule that a service account never holds full access finds it. This page configures which claim and value mean "service account". Without it, nobody is flagged at sign-in; `provision` with `"serviceAccount": true` and the admin "Service accounts" section flag principals by other routes, see [provisioning](provision.md).
+A principal can be flagged as a service account (`users.is_service_account`) at sign-in, from a claim in the ID token from the token endpoint (issuer, audience, expiry and nonce checked) that the identity provider sends. The flag keeps the principal out of people search and notification email, and it is how the rule that no single key or grant of a service account holds full access finds it. This page configures which claim and value mean "service account". Without it, nobody is flagged at sign-in; `provision` with `"serviceAccount": true` and the admin "Service accounts" section flag principals by other routes, see [provisioning](provision.md).
 
 ## Configuration
 
@@ -16,7 +16,7 @@ A principal can be flagged as a service account (`users.is_service_account`) at 
 
 ## What matches
 
-The claim is read from the verified ID token only: not from the access token, the token response or the userinfo endpoint. The match is exact and case-sensitive:
+The claim is read from the ID token from the token endpoint (issuer, audience, expiry and nonce checked) only: not from the access token, the token response or the userinfo endpoint. The match is exact and case-sensitive:
 
 - a string claim marks the principal when it equals the value;
 - a list claim marks the principal when one of its items equals the value.
@@ -28,6 +28,10 @@ Anything else does not mark it: a different case, surrounding spaces, part of a 
 The sign-in callback sets `users.is_service_account` when the claim matches, for a new account or an existing one. It only ever sets the flag: a later sign-in without the claim, or after the settings are removed, leaves the flag set. Clearing it is not done by sign-in. The first sign-in that changes the flag from unset to set is logged with the user id.
 
 Flagging a principal does not change keys it already holds. A key or OAuth grant of that principal with full access keeps it until it is fixed by hand; see [After the migration: service-account keys with full access](provision.md#after-the-migration-service-account-keys-with-full-access), whose query can be run at any time. From the sign-in that flags it, the principal cannot create a key or approve a consent with full access, and Settings offers it no full access.
+
+## If the flag is wrong
+
+A principal flagged by mistake, for example by a wrong group membership or a mis-set `SERVICE_ACCOUNT_CLAIM_VALUE`, pays for it in three ways: it is left out of people search and notification email, no single key or grant of it holds full access, and the admin service-account routes list it and revoke its keys (they mint no key for a principal that can sign in). Sign-in never clears the flag, by design. The fix is by hand, and only someone with access to the database can make it: `UPDATE users SET is_service_account = false WHERE id = '<id>';`. Fix the group or the setting first, because a later sign-in whose claim still matches sets the flag again.
 
 ## What the identity provider must send
 

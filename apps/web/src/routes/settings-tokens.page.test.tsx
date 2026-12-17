@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // The personal key form offers a Full access switch to a person and none to a
-// service account, whose keys never hold full access (D11; the server refuses
+// service account, where no single key holds full access (D11; the server refuses
 // one regardless). The page learns which it is from /api/me.
 import { describe, it, expect, afterEach } from 'vitest';
 import { act, createElement } from 'react';

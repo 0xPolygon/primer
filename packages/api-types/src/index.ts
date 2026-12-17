@@ -138,7 +138,7 @@ export interface UserDTO {
 
 export interface MeResponse extends UserDTO {
   isAdmin: boolean;
-  /** users.is_service_account: a principal that never holds full access (D11). */
+  /** users.is_service_account: a principal of which no single key or grant holds full access (D11). */
   isServiceAccount: boolean;
 }
 

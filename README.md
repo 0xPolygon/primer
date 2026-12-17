@@ -119,7 +119,7 @@ key at <http://localhost:5173/settings/tokens> and send it as
 A key holds the scope bundles you tick: `read`, `write` (including folders),
 `share` (collaborators and making documents visible to the organization),
 `share_external` and `delete`. The "Full access" switch ticks all of them,
-except for a service account, which never holds full access. New
+except for a service account, where no single key or grant holds full access. New
 keys expire after 90 days unless you pick another expiry, or none. OAuth
 clients (the remote MCP connector, the stdio MCP server's browser sign-in) get the same five
 bundles on a consent page (`read`, `write` and `share` ticked) and show up in

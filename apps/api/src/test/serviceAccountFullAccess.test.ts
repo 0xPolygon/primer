@@ -22,7 +22,7 @@ import { createServiceAccount } from '../routes/serviceAccounts.testlib.ts';
 import { asUserJson } from './harness.ts';
 
 /**
- * D11: a principal flagged users.is_service_account never holds full access,
+ * D11: for a principal flagged users.is_service_account, no single key or grant holds full access,
  * wherever a credential can be created for it. One row per place a credential
  * is created; each is tried with every form of full access it accepts, with a
  * request below full access (which must still work), and for a person (who is
@@ -221,7 +221,7 @@ beforeEach(async () => {
   await db.insert(users).values({ id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID });
 });
 
-describe('a service account never holds full access (D11)', () => {
+describe('no single key or grant of a service account holds full access (D11)', () => {
   for (const path of PATHS) {
     describe(path.name, () => {
       for (const form of path.fullForms) {

@@ -11,7 +11,7 @@ import { SERVICE_ACCOUNT_ID_PREFIX } from '../routes/serviceAccounts.ts';
 /** Ensures a principal and optionally one scoped key exist; safe to repeat.
  *  The principal is always named by its identity-provider issuer and subject;
  *  `serviceAccount: true` also flags it `users.is_service_account`, and a
- *  service account never holds full access (D11). The secret never reaches
+ *  no single key of a service account holds full access (D11). The secret never reaches
  *  Primer: the caller mints it and sends its sha256. Provision only names
  *  principals it created itself: any other existing id (a person who signed
  *  in, the seeded service row) is refused, and a principal it made is never

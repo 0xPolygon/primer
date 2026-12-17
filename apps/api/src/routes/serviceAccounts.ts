@@ -210,7 +210,7 @@ export function registerServiceAccountRoutes(
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
     }
-    // D11: a service account never holds full access, in any form.
+    // D11: no single key of a service account holds full access, in any form.
     if (result === 'full_access_refused') {
       return c.json({ error: 'invalid_scopes' }, 400);
     }
