@@ -1060,8 +1060,8 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
 });
 
 describe('primer_create_thread', () => {
-  const owner = { id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' };
-  const reader = { id: 'tools-reader', email: 'tools-reader@x.test', displayName: 'tools-reader' };
+  const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
+  const reader = sessionUser({ id: 'tools-reader', email: 'tools-reader@x.test', displayName: 'tools-reader' });
 
   async function publish(handlers: ReturnType<typeof buildMcpToolHandlers>): Promise<string> {
     const created = await handlers.primer_create_document(

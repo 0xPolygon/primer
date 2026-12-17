@@ -12,11 +12,11 @@ import { db } from '../db/client.ts';
 import { apiTokens, comments, documents, users } from '../db/schema.ts';
 import { asUserJson } from './harness.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
-import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
+import { expandBundles, type CreateTokenResponse } from '@polygonlabs/primer-api-types';
 import { createServiceAccount, mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
 
 // A service token holds fewer than all the scopes.
-const SERVICE_SCOPES = ['read', 'write', 'share'];
+const SERVICE_SCOPES = expandBundles(['read', 'write', 'share']);
 
 /**
  * End-to-end flow for a service account: an admin creates one (here "Claude")

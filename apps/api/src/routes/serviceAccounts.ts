@@ -177,7 +177,7 @@ export function registerServiceAccountRoutes(
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw);
+    const parsed = parseCreateTokenBody(raw, { allowFull: false, defaultExpiry: false });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }
@@ -185,7 +185,7 @@ export function registerServiceAccountRoutes(
       return c.json({ error: 'scopes_required' }, 400);
     }
 
-    const result = await mintTokenForUser(accountId, parsed.name, parsed.scopes);
+    const result = await mintTokenForUser(accountId, parsed.name, parsed.scopes, parsed.expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
     }

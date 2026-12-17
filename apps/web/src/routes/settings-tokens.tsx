@@ -545,7 +545,7 @@ function ServiceAccountCard({ account }: { account: ServiceAccountSummary }) {
         placeholder={`Token name, e.g. ${slug}-production`}
         pending={create.isPending}
         error={(create.error as Error) ?? null}
-        scopesRequired
+        mode="service"
         onCreate={(req) => create.mutate(req, { onSuccess: setCreatedSecret })}
       />
 
@@ -565,14 +565,22 @@ function ServiceAccountCard({ account }: { account: ServiceAccountSummary }) {
         </div>
       ) : (
         <div className="space-y-3">
-          {account.tokens.map((t) => (
-            <TokenRow
-              key={t.id}
-              token={t}
-              onRevoke={onRevoke}
-              revoking={revoke.isPending && revoke.variables === t.id}
-            />
-          ))}
+          {account.tokens
+            .filter((t) => t.revokedAt === null)
+            .map((t) => (
+              <AuthorizationRow
+                key={t.id}
+                label={t.name}
+                badge="Service token"
+                detail={`primer_pat_${t.tokenPrefix}…`}
+                scopes={t.scopes}
+                createdAt={t.createdAt}
+                lastUsedAt={t.lastUsedAt}
+                expiresAt={t.expiresAt}
+                revoking={revoke.isPending && revoke.variables === t.id}
+                onRevoke={() => onRevoke(t)}
+              />
+            ))}
         </div>
       )}
     </div>
