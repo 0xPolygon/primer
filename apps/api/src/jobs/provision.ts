@@ -6,6 +6,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
 import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
+import { SERVICE_ACCOUNT_ID_PREFIX } from '../routes/serviceAccounts.ts';
 
 /** Ensures a principal and optionally one scoped key exist; safe to repeat.
  *  The principal is always named by its identity-provider issuer and subject;
@@ -43,6 +44,10 @@ function resolvePrincipal(p: ProvisionSpec['principal']): { id: string; email: s
     throw new Error('principal.serviceAccount must be true or false');
   }
   if (!isString(p.issuer) || !isString(p.subject)) throw new Error('principal needs issuer and subject');
+  // That id space is the admin-created accounts that cannot sign in; see cannotSignIn.
+  if (p.subject.startsWith(SERVICE_ACCOUNT_ID_PREFIX)) {
+    throw new Error(`subject ${p.subject} is in the service-account id space (it starts with "${SERVICE_ACCOUNT_ID_PREFIX}")`);
+  }
   const expected = process.env.OKTA_ISSUER;
   if (!expected || trimSlash(p.issuer) !== trimSlash(expected)) {
     throw new Error(`issuer ${p.issuer} is not this deployment's OIDC issuer`);

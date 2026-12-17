@@ -7,6 +7,7 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { createSession, deleteSession } from '../auth/session.ts';
 import { claimMarksServiceAccount } from '../auth/serviceAccountClaim.ts';
+import { SERVICE_ACCOUNT_ID_PREFIX } from './serviceAccounts.ts';
 
 const STATE_COOKIE_MAX_AGE_SEC = 10 * 60;            // 10 minutes
 const DEFAULT_SESSION_COOKIE = 'primer_sid';
@@ -98,6 +99,17 @@ export function registerAuthRoutes(
     } catch (err) {
       logger.error({ err }, '/auth/callback exchange failed');
       return c.json({ error: 'oidc_failure', message: (err as Error).message }, 400);
+    }
+
+    // Ids with the service-account prefix belong to the accounts an admin creates, which cannot
+    // sign in. Refusing the prefix here is what makes that true for any identity provider, so a
+    // subject that matches one can neither start a session as it nor overwrite its email.
+    if (claims.sub.startsWith(SERVICE_ACCOUNT_ID_PREFIX)) {
+      logger.warn({ subject: claims.sub }, '/auth/callback refused a subject in the service-account id space');
+      return c.json(
+        { error: 'subject_not_allowed', message: 'This subject is reserved for service accounts' },
+        403,
+      );
     }
 
     // Upsert user. The claim only ever sets is_service_account: a sign-in without it, or

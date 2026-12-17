@@ -104,7 +104,8 @@ describe('provision', () => {
       { issuer: ISSUER, subject: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude' },
       { issuer: ISSUER, subject: 'service-claude', email: 'claude-service@polygon.technology', name: 'Claude', serviceAccount: true },
     ]) {
-      await expect(provision({ principal: p, key: keySpec(t) })).rejects.toThrow(/existing account/);
+      // The seeded service row is refused earlier still: its id is in the service-account id space.
+      await expect(provision({ principal: p, key: keySpec(t) })).rejects.toThrow(/existing account|service-account id space/);
     }
     expect(await db.select().from(apiTokens)).toEqual([]);
 
@@ -116,6 +117,15 @@ describe('provision', () => {
     await expect(provision({ principal: { ...svc, name: 'Other' } })).rejects.toThrow(/another email or name/);
     const [bot] = await db.select().from(users).where(eq(users.id, 'svc-bot'));
     expect([bot!.email, bot!.displayName]).toEqual(['bot@polygon.technology', 'Bot']);
+  });
+
+  it('refuses a subject in the service-account id space, in either form', async () => {
+    for (const serviceAccount of [false, true]) {
+      await expect(
+        provision({ principal: { ...principal, subject: 'service-glean', serviceAccount } }),
+      ).rejects.toThrow(/service-account id space/);
+    }
+    expect(await db.select().from(users).where(eq(users.id, 'service-glean'))).toEqual([]);
   });
 
   it('flags a principal named as a service account, and only that one', async () => {

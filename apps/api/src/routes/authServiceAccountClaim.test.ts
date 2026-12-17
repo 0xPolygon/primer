@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
+import { sessions, users } from '../db/schema.ts';
 import { createApp } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
@@ -20,6 +20,8 @@ const SUB = 'okta-sub-svc';
 async function signIn(input: {
   setting: ServiceAccountClaimSetting | undefined;
   rawClaim: unknown;
+  sub?: string;
+  expectedStatus?: number;
 }): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-claim-'));
   try {
@@ -29,7 +31,7 @@ async function signIn(input: {
       userResolver: mockResolver,
       oktaAdapter: makeMockOktaAdapter({
         claims: {
-          sub: SUB,
+          sub: input.sub ?? SUB,
           email: 'svc@polygon.technology',
           name: 'Svc',
           ...(input.rawClaim === undefined ? {} : { serviceAccountClaim: input.rawClaim }),
@@ -45,7 +47,7 @@ async function signIn(input: {
       redirect: 'manual',
       headers: { cookie },
     });
-    expect(res.status).to.equal(302);
+    expect(res.status).to.equal(input.expectedStatus ?? 302);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -55,6 +57,22 @@ async function flag(): Promise<boolean | undefined> {
   const [row] = await db.select().from(users).where(eq(users.id, SUB));
   return row?.isServiceAccount;
 }
+
+describe('/auth/callback service-account id space', () => {
+  it('refuses a subject that starts with the service-account prefix: no session, row untouched', async () => {
+    const ID = 'service-glean';
+    await db.insert(users).values({
+      id: ID,
+      email: 'service-glean@service-accounts.invalid',
+      displayName: 'Glean',
+      isServiceAccount: true,
+    });
+    await signIn({ setting: SETTING, rawClaim: undefined, sub: ID, expectedStatus: 403 });
+    expect(await db.select().from(sessions).where(eq(sessions.userId, ID))).to.have.lengthOf(0);
+    const [row] = await db.select().from(users).where(eq(users.id, ID));
+    expect(row).to.have.property('email', 'service-glean@service-accounts.invalid');
+  });
+});
 
 describe('/auth/callback service-account claim', () => {
   it('flags a new user whose sign-in carries the configured claim', async () => {
