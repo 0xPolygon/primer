@@ -179,6 +179,8 @@ describe('POST /api/service-accounts', () => {
         name: 'Glean',
         email: 'service-glean@service-accounts.invalid',
         tokens: [],
+        // An admin-created account is one whose keys an admin can mint; a client reads it from this response.
+        canMintKeys: true,
       });
       expect(Number.isNaN(Date.parse(serviceAccount.createdAt))).toBe(false);
 
