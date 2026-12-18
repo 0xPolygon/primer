@@ -1,9 +1,13 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { v7 as uuidv7 } from 'uuid';
+
 import { eq, sql } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect } from 'vitest';
+
+import { seedSession } from '../auth/oauth/testlib.ts';
+import { generateToken } from '../auth/tokens.ts';
 import { db } from '../db/client.ts';
 import {
   documents,
@@ -19,8 +23,6 @@ import {
   purgeRevokedTokens,
   purgeExpiredAuthState,
 } from './purge.ts';
-import { seedSession } from '../auth/oauth/testlib.ts';
-import { generateToken } from '../auth/tokens.ts';
 
 async function seedExpiredDoc(daysOld: number, storage: FilesystemStorage) {
   const documentId = uuidv7();

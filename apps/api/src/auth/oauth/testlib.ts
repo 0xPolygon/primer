@@ -1,13 +1,15 @@
-import { afterEach, beforeEach, expect } from 'vitest';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+
+import { afterEach, beforeEach, expect } from 'vitest';
+
 import { createApp } from '../../app.ts';
-import { FilesystemStorage } from '../../storage/filesystem.ts';
-import { NoopNotifier } from '../../notifications/notifier.ts';
 import { db } from '../../db/client.ts';
 import { sessions, users } from '../../db/schema.ts';
+import { NoopNotifier } from '../../notifications/notifier.ts';
+import { FilesystemStorage } from '../../storage/filesystem.ts';
 import { composeResolvers, makeBearerResolver } from '../bearer.ts';
 import { makeOktaResolver } from '../resolver.ts';
 import { makeOAuthBearerResolver } from './bearer.ts';

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
+
 import { isPlausibleEmail, isCompleteCode, contentUrl, shareApi } from '../lib/shareViewer.ts';
+import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 
 type Step =
   | { kind: 'checking' }

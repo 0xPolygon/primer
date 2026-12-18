@@ -1,18 +1,24 @@
 import type { Hono } from 'hono';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+
 import { createHash } from 'node:crypto';
-import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
-import type { AppVariables, AppDeps } from '../app.ts';
-import { logger } from '../logger.ts';
+
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+
 import type { CommentDTO, CreateThreadRequest, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
-import { threads, comments, users } from '../db/schema.ts';
-import { db } from '../db/client.ts';
-import { validateAndCleanMentions } from '../notifications/mentions.ts';
+
+import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
+
+import type { AppVariables, AppDeps } from '../app.ts';
 import type { Visibility } from '../lib/permissions.ts';
+
+import { db } from '../db/client.ts';
+import { threads, comments, users } from '../db/schema.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 import { effectiveRole, canRead, canComment, loadCollaboratorRole } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
-import { transactionWithRecord } from '../lib/events.ts';
 import { createThread } from '../lib/threads.ts';
+import { logger } from '../logger.ts';
+import { validateAndCleanMentions } from '../notifications/mentions.ts';
 
 async function loadDocContextForVersion(
   versionId: string,

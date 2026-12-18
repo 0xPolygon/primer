@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { quoteAnchor } from './quoteAnchor.ts';
 
 const page = (body: string) => `<!doctype html><html><head><title>Repeated words</title></head><body>${body}</body></html>`;

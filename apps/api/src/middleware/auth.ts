@@ -1,6 +1,8 @@
 import type { MiddlewareHandler } from 'hono';
+
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
+
 import { sessionProvenance } from '../lib/provenance.ts';
 
 export const PUBLIC_PATHS = new Set([

@@ -1,5 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import { db } from '../db/client.ts';
 import { externalOtps } from '../db/schema.ts';
 import { generateOtpCode, hashOtpCode, otpHashesEqual } from './tokens.ts';

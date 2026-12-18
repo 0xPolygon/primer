@@ -1,7 +1,11 @@
 import type { Hono } from 'hono';
+
 import { eq } from 'drizzle-orm';
-import type { AppVariables } from '../app.ts';
+
 import type { MeResponse } from '@polygonlabs/primer-api-types';
+
+import type { AppVariables } from '../app.ts';
+
 import { isAdmin } from '../auth/admin.ts';
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';

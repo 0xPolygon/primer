@@ -1,3 +1,8 @@
+import type {Root} from 'react-dom/client';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, createElement } from 'react';
+import { createRoot  } from 'react-dom/client';
 // @vitest-environment jsdom
 //
 // The personal key form offers a Full access switch to a person and none to a
@@ -10,10 +15,9 @@
 // A service account card offers the create-key form only where the list response
 // says an admin may mint a key for it (canMintKeys); the page does not decide that.
 import { describe, it, expect, afterEach } from 'vitest';
-import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
 import type { MeResponse, ServiceAccountSummary } from '@polygonlabs/primer-api-types';
+
 import { TokenSettingsPage } from './settings-tokens.tsx';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -1,4 +1,5 @@
 import { count, isNull, gt, and, sql } from 'drizzle-orm';
+
 import type {
   AdminStatsBucket,
   AdminAdoptionBlock,
@@ -9,7 +10,10 @@ import type {
   DailyPoint,
   DailyStackPoint,
 } from '@polygonlabs/primer-api-types';
-import { db as defaultDb, type Db } from '../db/client.ts';
+
+import type {Db} from '../db/client.ts';
+
+import { db as defaultDb  } from '../db/client.ts';
 import {
   users,
   documents,

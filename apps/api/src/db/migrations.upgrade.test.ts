@@ -1,24 +1,29 @@
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { v7 as uuidv7 } from 'uuid';
 // The upgrade of a database that already holds credentials: master's last
 // migration (0015_service_accounts) with every kind of credential master
 // minted, then every later migration. Runs on a scratch database, so the shared test database is
 // untouched; app-level checks copy the migrated rows into the test database.
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { Hono } from 'hono';
-import { v7 as uuidv7 } from 'uuid';
-import { drizzle } from 'drizzle-orm/postgres-js';
-import { migrate } from 'drizzle-orm/postgres-js/migrator';
-import postgres from 'postgres';
+
 import { FULL_ACCESS } from '@polygonlabs/primer-api-types';
-import { createApp, type AppVariables } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
+
+import type {AppVariables} from '../app.ts';
+
+import { createApp  } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
-import { generateToken } from '../auth/tokens.ts';
 import { generateAccessToken, generateRefreshToken } from '../auth/oauth/tokens.ts';
+import { generateToken } from '../auth/tokens.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { sql as testSql } from './client.ts';
 
 const MASTER_LAST_MIGRATION = '0015_service_accounts';

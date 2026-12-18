@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { GcsStorage, makeMetadataTokenProvider } from './gcs.ts';
-import { storageFromEnv } from './fromEnv.ts';
+
 import { FilesystemStorage } from './filesystem.ts';
+import { storageFromEnv } from './fromEnv.ts';
+import { GcsStorage, makeMetadataTokenProvider } from './gcs.ts';
 
 type Call = { url: string; init: RequestInit };
 

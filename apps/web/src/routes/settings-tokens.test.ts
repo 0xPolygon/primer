@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { authorizationDetail } from './settings-tokens.tsx';
 
 describe('authorizationDetail', () => {

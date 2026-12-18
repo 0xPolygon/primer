@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { buildMenuItems, type MenuItemId } from './documentActionsMenu.ts';
+
+import type {MenuItemId} from './documentActionsMenu.ts';
+
+import { buildMenuItems  } from './documentActionsMenu.ts';
 
 const ids = (items: { id: MenuItemId }[]) => items.map((i) => i.id);
 

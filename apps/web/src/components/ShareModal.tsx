@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+
 import type { Collaborator, CollaboratorRole } from '@polygonlabs/primer-api-types';
-import { useDocument } from '../queries/documents.ts';
+
+import { copyText } from '../lib/clipboardCopy.ts';
+import { internalDocUrl } from '../lib/internalDocUrl.ts';
+import { roleOptions } from '../lib/share.ts';
 import {
   useCollaborators,
   useUserSearch,
@@ -9,9 +13,7 @@ import {
   useRemoveCollaborator,
   useSetVisibility,
 } from '../queries/collaborators.ts';
-import { roleOptions } from '../lib/share.ts';
-import { copyText } from '../lib/clipboardCopy.ts';
-import { internalDocUrl } from '../lib/internalDocUrl.ts';
+import { useDocument } from '../queries/documents.ts';
 import { ExternalSharePanel } from './ExternalSharePanel.tsx';
 import { CopyIcon, CheckIcon } from './icons.tsx';
 

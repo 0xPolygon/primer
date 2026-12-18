@@ -1,5 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type {KeyboardEvent} from 'react';
+
+import { useEffect, useMemo, useRef, useState  } from 'react';
+
 import type { MentionableUser } from '@polygonlabs/primer-api-types';
+
 import { useMentionableUsers } from '../queries/users.ts';
 import { reconcileMentions } from './reconcileMentions.ts';
 

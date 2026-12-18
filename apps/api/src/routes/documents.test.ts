@@ -1,20 +1,24 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect } from 'vitest';
+
+import type { DocumentDetailResponse, UploadResponse, DocumentPatchRequest, AddVersionResponse, VersionsListResponse } from '@polygonlabs/primer-api-types';
+
+import type {App} from '../test/credentials.ts';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { documents, documentViews, versions, users, documentCollaborators, externalShares } from '../db/schema.ts';
-import type { DocumentDetailResponse, UploadResponse } from '@polygonlabs/primer-api-types';
-import type { DocumentPatchRequest } from '@polygonlabs/primer-api-types';
-import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
 import { generateShareToken } from '../external/tokens.ts';
-import { bearer, seedGrant, seedKey, withCredentialApp, type App } from '../test/credentials.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { bearer, seedGrant, seedKey, withCredentialApp  } from '../test/credentials.ts';
+import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
 
 async function uploadFixture(app: ReturnType<typeof createApp>): Promise<UploadResponse> {
   const fd = new FormData();
@@ -337,7 +341,6 @@ describe('DELETE /api/documents/:docId', () => {
   });
 });
 
-import type { AddVersionResponse, VersionsListResponse } from '@polygonlabs/primer-api-types';
 
 function buildVersionFormData(html: string, versionNote?: string): FormData {
   const fd = new FormData();

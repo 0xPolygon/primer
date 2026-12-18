@@ -1,9 +1,8 @@
 import { desc, inArray, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { db } from '../db/client.ts';
-import { apiTokens } from '../db/schema.ts';
-import { generateToken } from '../auth/tokens.ts';
+
 import type { ApiTokenScope, ApiTokenSummary, CreateTokenResponse } from '@polygonlabs/primer-api-types';
+
 import {
   canonicalScopes,
   expandBundles,
@@ -11,9 +10,13 @@ import {
   isApiTokenScope,
   isConsentScope,
 } from '@polygonlabs/primer-api-types';
+
+import { recheckAccess } from '../auth/revocation.ts';
 import { parseStoredScopes } from '../auth/scopes.ts';
 import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
-import { recheckAccess } from '../auth/revocation.ts';
+import { generateToken } from '../auth/tokens.ts';
+import { db } from '../db/client.ts';
+import { apiTokens } from '../db/schema.ts';
 
 export const MAX_ACTIVE_TOKENS_PER_USER = 25;
 export const MAX_TOKEN_NAME_LENGTH = 100;

@@ -1,19 +1,22 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect, beforeEach } from 'vitest';
+
+import { FULL_ACCESS } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { composeResolvers } from '../auth/bearer.ts';
 import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
-import { db } from '../db/client.ts';
-import { oauthAccessTokens, oauthClients, users } from '../db/schema.ts';
 import { createClient } from '../auth/oauth/clients.ts';
 import { createGrant } from '../auth/oauth/grants.ts';
-import { FULL_ACCESS } from '@polygonlabs/primer-api-types';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
+import { db } from '../db/client.ts';
+import { oauthAccessTokens, oauthClients, users } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-mcp-transport-'));

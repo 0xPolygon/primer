@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { describe, it, expect } from 'vitest';
+
 import { db } from '../db/client.ts';
 import { sessions, users } from '../db/schema.ts';
 import {

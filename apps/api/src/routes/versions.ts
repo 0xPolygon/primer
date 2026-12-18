@@ -1,14 +1,19 @@
 import type { Hono } from 'hono';
+
 import { and, eq, sql } from 'drizzle-orm';
-import type { AppVariables } from '../app.ts';
+
 import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
-import { documents, versions } from '../db/schema.ts';
+
+import type { AppVariables } from '../app.ts';
+import type {Visibility} from '../lib/permissions.ts';
+
 import { db } from '../db/client.ts';
-import {
-  canRead, canEdit, effectiveRole, loadCollaboratorRole,
-  type Visibility,
-} from '../lib/permissions.ts';
+import { documents, versions } from '../db/schema.ts';
 import { transactionWithRecord } from '../lib/events.ts';
+import {
+  canRead, canEdit, effectiveRole, loadCollaboratorRole
+  
+} from '../lib/permissions.ts';
 
 export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.patch('/api/versions/:versionId', async (c) => {

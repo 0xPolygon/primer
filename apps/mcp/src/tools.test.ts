@@ -1,12 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
-import { PrimerApiError, type PrimerClient } from './client.ts';
-import * as login from './login.ts';
-import { buildToolHandlers, registerTools, type ToolDeps, type ToolResult } from './tools.ts';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+
+import type {PrimerClient} from './client.ts';
+import type {ToolDeps, ToolResult} from './tools.ts';
+
+import { PrimerApiError  } from './client.ts';
+import * as login from './login.ts';
+import { buildToolHandlers, registerTools   } from './tools.ts';
 
 // ─────────────────── Test helpers ───────────────────
 

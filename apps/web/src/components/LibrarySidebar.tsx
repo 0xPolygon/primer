@@ -1,12 +1,13 @@
 import { useState } from 'react';
+
 import type { FolderDTO } from '@polygonlabs/primer-api-types';
-import { FOLDER_UNCATEGORIZED } from '../lib/library.ts';
+
+import { FOLDER_UNCATEGORIZED, normalizeFolderNameClient } from '../lib/library.ts';
 import {
   useCreateFolder,
   useRenameFolder,
   useDeleteFolder,
 } from '../queries/library.ts';
-import { normalizeFolderNameClient } from '../lib/library.ts';
 
 export interface LibrarySidebarProps {
   folders: FolderDTO[];

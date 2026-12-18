@@ -1,8 +1,11 @@
 import type { Hono } from 'hono';
+
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import type { AppVariables } from '../app.ts';
+
 import { MERMAID_VERSION } from '../companion/mermaidVersion.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { validateAndCleanMentions, MAX_MENTIONS } from './mentions.ts';
 
 const KNOWN_USERS = new Set(['mock-user-1', 'mock-user-2', 'mock-user-3']);

@@ -1,16 +1,18 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect } from 'vitest';
+
+import type { MentionableUsersResponse, UserSearchResponse } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { mockResolver, mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { documentCollaborators, users } from '../db/schema.ts';
-import type { MentionableUsersResponse } from '@polygonlabs/primer-api-types';
-import type { UserSearchResponse } from '@polygonlabs/primer-api-types';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { asUser } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
 

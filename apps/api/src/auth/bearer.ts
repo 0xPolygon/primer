@@ -1,9 +1,11 @@
 import { sql } from 'drizzle-orm';
-import { db } from '../db/client.ts';
-import { hashToken, TOKEN_PREFIX } from './tokens.ts';
+
 import type { UserResolver } from './resolver.ts';
-import { parseStoredScopes } from './scopes.ts';
+
+import { db } from '../db/client.ts';
 import { keyProvenance } from '../lib/provenance.ts';
+import { parseStoredScopes } from './scopes.ts';
+import { hashToken, TOKEN_PREFIX } from './tokens.ts';
 
 interface BearerLookupRow {
   id: string;

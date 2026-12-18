@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { nextLatch, resolveViewedVersion, composerPendingFrom, type VersionLatch } from './viewedVersion.ts';
+
+import type {VersionLatch} from './viewedVersion.ts';
+
+import { nextLatch, resolveViewedVersion, composerPendingFrom  } from './viewedVersion.ts';
 
 const v = (n: number) => ({ id: `id-${n}`, versionNumber: n });
 

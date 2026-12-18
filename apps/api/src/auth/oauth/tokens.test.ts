@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
+
+import { describe, it, expect } from 'vitest';
+
 import {
   hashHex,
   generateAuthCode,

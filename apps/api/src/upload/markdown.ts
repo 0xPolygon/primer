@@ -1,6 +1,7 @@
-import MarkdownIt from 'markdown-it';
 import matter from 'gray-matter';
+import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
+
 import { MARKDOWN_STYLESHEET } from './markdownStylesheet.ts';
 
 export interface MarkdownConversionResult {

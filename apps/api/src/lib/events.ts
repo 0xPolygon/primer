@@ -16,10 +16,14 @@
 // Primer never reads a role, grant or permission out of a payload, so no page
 // can widen its own or anyone's access by submitting one.
 import { sql } from 'drizzle-orm';
-import { db } from '../db/client.ts';
-import type { AuthUser } from '../app.ts';
-import type { Provenance } from '@polygonlabs/primer-api-types';
-import { viaDTO } from './provenance.ts';
+
+import type { Provenance,
+  EventAudience,
+  EventRowDTO,
+  PrimerEventPayloads,
+  PrimerEventType,
+  RecordPerson } from '@polygonlabs/primer-api-types';
+
 import {
   EVENT_NAMESPACE_RE,
   EVENT_TYPE_RE,
@@ -29,19 +33,20 @@ import {
   MAX_EVENTS_PER_BATCH,
   isEventAudience,
   PRIMER_EVENT_NAMESPACE,
-  type EventAudience,
-  type EventRowDTO,
-  type PrimerEventPayloads,
-  type PrimerEventType,
-  type RecordPerson,
 } from '@polygonlabs/primer-api-types';
+
+import type { AuthUser } from '../app.ts';
+import type {EffectiveRole, Visibility} from './permissions.ts';
+
+import { db } from '../db/client.ts';
 import {
   canRead,
   effectiveRole,
-  loadCollaboratorRole,
-  type EffectiveRole,
-  type Visibility,
+  loadCollaboratorRole
+  
+  
 } from './permissions.ts';
+import { viaDTO } from './provenance.ts';
 
 export const DEFAULT_EVENTS_PAGE_SIZE = 100;
 export const MAX_EVENTS_PAGE_SIZE = 500;

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { markdownToHtml } from './markdown.ts';
 import { MARKDOWN_STYLESHEET } from './markdownStylesheet.ts';
 

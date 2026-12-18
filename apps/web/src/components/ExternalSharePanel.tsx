@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+
+import { copyText } from '../lib/clipboardCopy.ts';
 import {
   useExternalShare, useCreateExternalShare, useRevokeExternalShare,
   useAddExternalRecipient, useRevokeExternalRecipient, usePublishExternalShare,
 } from '../queries/externalShare.ts';
 import { useVersionsQuery } from '../queries/versions.ts';
-import { copyText } from '../lib/clipboardCopy.ts';
-import { ViewActivityModal } from './ViewActivityModal.tsx';
 import { CopyIcon, CheckIcon } from './icons.tsx';
+import { ViewActivityModal } from './ViewActivityModal.tsx';
 
 interface Props {
   docId: string;

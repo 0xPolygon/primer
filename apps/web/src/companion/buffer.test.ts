@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+
 import { createMessageBuffer } from './buffer.ts';
 
 describe('createMessageBuffer', () => {

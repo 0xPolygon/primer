@@ -1,12 +1,18 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { PrimerApiError, type PrimerClient, type PrimerErrorCode } from './client.ts';
-import { LOGIN_TTL_MS, openBrowser, revokeOAuthToken, startLogin, type Login, type LoginOutcome } from './login.ts';
-import { formatComments } from './format.ts';
+
+import type {PrimerClient, PrimerErrorCode} from './client.ts';
+import type {Login, LoginOutcome} from './login.ts';
 import type { TokenStoreEntry } from './tokenStore.ts';
+
+import { PrimerApiError   } from './client.ts';
+import { formatComments } from './format.ts';
+import { LOGIN_TTL_MS, openBrowser, revokeOAuthToken, startLogin   } from './login.ts';
 
 /**
  * Public surface of the MCP server. Every tool returns either:

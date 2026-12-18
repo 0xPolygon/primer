@@ -14,6 +14,7 @@
 // what's displayed — the light/dark flip bug this fixes.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import { describe, it, expect, beforeEach } from 'vitest';
 
 // ── Mirror of v1.js ──────────────────────────────────────────────────

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { parsePrimerUrl } from './urlResolve.ts';
 
 describe('parsePrimerUrl', () => {

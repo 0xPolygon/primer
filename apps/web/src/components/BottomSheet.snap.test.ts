@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { resolveSnap, type SnapDef } from './BottomSheet.snap';
+
+import type {SnapDef} from './BottomSheet.snap';
+
+import { resolveSnap  } from './BottomSheet.snap';
 
 const SNAPS: SnapDef[] = [
   { name: 'handle', height: 48 },

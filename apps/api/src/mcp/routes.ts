@@ -1,6 +1,9 @@
 import type { Hono } from 'hono';
+
 import type { AppVariables } from '../app.ts';
-import { handleMcpRequest, type McpTransportDeps } from './transport.ts';
+import type {McpTransportDeps} from './transport.ts';
+
+import { handleMcpRequest  } from './transport.ts';
 
 export function registerMcpRoute(
   app: Hono<{ Variables: AppVariables }>,

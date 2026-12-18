@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
+
 import type { FolderDTO } from '@polygonlabs/primer-api-types';
-import { BottomSheet, type SnapPoint } from './BottomSheet.tsx';
+
+import type {SnapPoint} from './BottomSheet.tsx';
+
 import { FOLDER_UNCATEGORIZED, normalizeFolderNameClient } from '../lib/library.ts';
 import { useCreateFolder } from '../queries/library.ts';
+import { BottomSheet  } from './BottomSheet.tsx';
 
 export interface MobileFoldersSheetProps {
   open: boolean;

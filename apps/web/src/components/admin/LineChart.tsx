@@ -1,6 +1,7 @@
 import type { DailyPoint } from '@polygonlabs/primer-api-types';
-import { linearScale, niceTicks, formatTickDate } from './chartGeom.ts';
+
 import { EmptyChart } from './AreaChart.tsx';
+import { linearScale, niceTicks, formatTickDate } from './chartGeom.ts';
 
 interface Props {
   data: DailyPoint[];

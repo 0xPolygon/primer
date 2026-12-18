@@ -1,17 +1,22 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { sessionUser } from '../test/harness.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq, sql } from 'drizzle-orm';
-import { db } from '../db/client.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { documents, documentCollaborators, users, versions, threads, comments, events } from '../db/schema.ts';
-import { buildMcpToolHandlers, type ToolDeps } from './tools.ts';
-import { keyProvenance } from '../lib/provenance.ts';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+
+import type {ToolDeps} from './tools.ts';
+
+import { db } from '../db/client.ts';
+import { documents, documentCollaborators, users, versions, threads, comments, events } from '../db/schema.ts';
+import { keyProvenance } from '../lib/provenance.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { sessionUser } from '../test/harness.ts';
+import { buildMcpToolHandlers  } from './tools.ts';
 
 async function seedUser(id: string): Promise<void> {
   await db.insert(users).values({ id, email: `${id}@x.test`, displayName: id });

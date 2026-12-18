@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
 import { parse, serialize } from 'parse5';
+import { describe, it, expect } from 'vitest';
+
 import {
   injectCompanionScript,
   injectStoragePolyfill,

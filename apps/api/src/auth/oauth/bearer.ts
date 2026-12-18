@@ -1,7 +1,9 @@
 import { sql } from 'drizzle-orm';
+
+import type { UserResolver } from '../resolver.ts';
+
 import { db } from '../../db/client.ts';
 import { grantProvenance } from '../../lib/provenance.ts';
-import type { UserResolver } from '../resolver.ts';
 import { parseStoredScopes } from '../scopes.ts';
 import { grantLabel, touchGrant } from './grants.ts';
 import { ACCESS_TOKEN_PREFIX, hashHex } from './tokens.ts';

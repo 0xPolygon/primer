@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+
 import { PrimerApiError, PrimerClient } from './client.ts';
 
 /** Convenience: pulls the first call's `[url, init]` tuple out of a vi.fn()

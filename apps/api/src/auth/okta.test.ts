@@ -1,4 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
+
 import { OpenIdClientAdapter } from './okta.ts';
 
 // The identity provider is an external system: its three HTTP endpoints are stubbed at

@@ -1,12 +1,16 @@
-// apps/api/src/test/externalShareFlow.test.ts
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// apps/api/src/test/externalShareFlow.test.ts
+import { describe, it, expect, beforeEach } from 'vitest';
+
+import type {NotifyExternalOtpArgs, NotifyExternalFirstViewArgs} from '../notifications/notifier.ts';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier, type NotifyExternalOtpArgs, type NotifyExternalFirstViewArgs } from '../notifications/notifier.ts';
 import { _resetRateLimiterForTests } from '../lib/rateLimiter.ts';
+import { NoopNotifier   } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { CSRF_HEADERS, asUserJson, asUser } from './harness.ts';
 
 class CaptureNotifier extends NoopNotifier {

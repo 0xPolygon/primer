@@ -1,7 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
-import { sql } from 'drizzle-orm';
+import { describe, it, expect, beforeEach } from 'vitest';
+
+import { expandBundles } from '@polygonlabs/primer-api-types';
+
 import { db } from '../../db/client.ts';
 import {
   oauthAuthorizationCodes,
@@ -10,11 +13,10 @@ import {
   sessions,
   users,
 } from '../../db/schema.ts';
+import { csrfMiddleware } from '../csrf.ts';
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
 import { createClient } from './clients.ts';
 import { PLATFORM_ENV, withHostedPlatform } from './testlib.ts';
-import { csrfMiddleware } from '../csrf.ts';
-import { expandBundles } from '@polygonlabs/primer-api-types';
 
 const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 

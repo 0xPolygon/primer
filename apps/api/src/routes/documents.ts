@@ -1,7 +1,8 @@
 import type { Hono } from 'hono';
+
 import { and, eq, desc, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import type { AppVariables, AppDeps } from '../app.ts';
+
 import type {
   DocumentDetailResponse,
   DocumentDetail,
@@ -9,18 +10,22 @@ import type {
   DocumentSummary,
   PrimerEventPayloads,
 } from '@polygonlabs/primer-api-types';
-import { documents, versions, users } from '../db/schema.ts';
+
+import type { AppVariables, AppDeps } from '../app.ts';
+import type {Visibility} from '../lib/permissions.ts';
+
+import { hasScope, insufficientScope } from '../auth/scopes.ts';
 import { db } from '../db/client.ts';
+import { documents, versions, users } from '../db/schema.ts';
+import { transactionWithRecord } from '../lib/events.ts';
+import {
+  canRead, canEdit, canManage, effectiveRole, loadCollaboratorRole
+  
+} from '../lib/permissions.ts';
 import { logger } from '../logger.ts';
-import { validateUpload } from '../upload/validate.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
-import {
-  canRead, canEdit, canManage, effectiveRole, loadCollaboratorRole,
-  type Visibility,
-} from '../lib/permissions.ts';
-import { hasScope, insufficientScope } from '../auth/scopes.ts';
-import { transactionWithRecord } from '../lib/events.ts';
+import { validateUpload } from '../upload/validate.ts';
 
 export function registerDocumentRoutes(
   app: Hono<{ Variables: AppVariables }>,

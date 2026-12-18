@@ -1,6 +1,7 @@
 import { parse, serialize } from 'parse5';
+
 import type { UploadErrorCode } from '@polygonlabs/primer-api-types';
-import { sanitizeUploadedHtml } from './sanitize.ts';
+
 import {
   injectCompanionScript,
   injectEventGuardShim,
@@ -8,6 +9,7 @@ import {
   injectThemeOwnershipMarker,
   injectViewportMeta,
 } from './inject.ts';
+import { sanitizeUploadedHtml } from './sanitize.ts';
 
 export type TransformResult =
   | { ok: true; html: string }

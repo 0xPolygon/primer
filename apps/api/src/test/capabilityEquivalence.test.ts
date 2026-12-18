@@ -1,10 +1,16 @@
-import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { DEFAULT_CONSENT, FULL_ACCESS, expandBundles, type UploadResponse } from '@polygonlabs/primer-api-types';
+import { describe, it, expect } from 'vitest';
+
+import type {UploadResponse} from '@polygonlabs/primer-api-types';
+
+import { DEFAULT_CONSENT, FULL_ACCESS, expandBundles  } from '@polygonlabs/primer-api-types';
+
+import type {App} from './credentials.ts';
+
 import { db } from '../db/client.ts';
 import { comments, documents, threads, users, versions } from '../db/schema.ts';
-import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './credentials.ts';
+import { bearer, seedGrant, seedKey, withCredentialApp  } from './credentials.ts';
 
 /**
  * The spec's cutover: each existing credential type, as migration 0015 leaves

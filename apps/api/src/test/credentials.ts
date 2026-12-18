@@ -1,20 +1,26 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { v7 as uuidv7 } from 'uuid';
+
 import type { ApiTokenScope, ConsentScope } from '@polygonlabs/primer-api-types';
+
 import { expandBundles } from '@polygonlabs/primer-api-types';
-import { createApp, type AppDeps } from '../app.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, oauthAccessTokens, oauthClients } from '../db/schema.ts';
-import { generateToken } from '../auth/tokens.ts';
-import { generateAccessToken } from '../auth/oauth/tokens.ts';
+
+import type {AppDeps} from '../app.ts';
+
+import { createApp  } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
 import { createGrant } from '../auth/oauth/grants.ts';
+import { generateAccessToken } from '../auth/oauth/tokens.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
+import { generateToken } from '../auth/tokens.ts';
+import { db } from '../db/client.ts';
+import { apiTokens, oauthAccessTokens, oauthClients } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 
 export type App = ReturnType<typeof createApp>;
 

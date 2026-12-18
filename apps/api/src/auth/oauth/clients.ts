@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';

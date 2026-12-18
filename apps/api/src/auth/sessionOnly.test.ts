@@ -1,17 +1,20 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
+import { describe, it, expect, beforeEach } from 'vitest';
+
+import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { composeResolvers, makeBearerResolver } from './bearer.ts';
-import { mockMultiResolver } from './resolver.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { asUserJson } from '../test/harness.ts';
-import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
+import { composeResolvers, makeBearerResolver } from './bearer.ts';
+import { mockMultiResolver } from './resolver.ts';
 
 /**
  * Credential-management routes refuse bearer auth: a token — even an admin's

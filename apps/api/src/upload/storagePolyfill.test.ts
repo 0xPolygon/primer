@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
+
 import { STORAGE_POLYFILL_JS } from './storagePolyfill.ts';
 
 // Execute the polyfill source against the current jsdom window. After this

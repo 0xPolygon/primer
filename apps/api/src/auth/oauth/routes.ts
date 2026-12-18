@@ -1,10 +1,11 @@
 import type { Hono } from 'hono';
-import { registerOAuthMetadataRoutes } from './metadata.ts';
-import { registerOAuthRegistrationRoute } from './register.ts';
+
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
-import { registerOAuthTokenRoute } from './token.ts';
-import { registerOAuthRevocationRoute } from './revoke.ts';
+import { registerOAuthMetadataRoutes } from './metadata.ts';
 import { oauthRateLimitMiddleware } from './rateLimit.ts';
+import { registerOAuthRegistrationRoute } from './register.ts';
+import { registerOAuthRevocationRoute } from './revoke.ts';
+import { registerOAuthTokenRoute } from './token.ts';
 
 export interface OAuthRoutesDeps {
   issuer: string;

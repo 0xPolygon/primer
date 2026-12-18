@@ -1,13 +1,17 @@
 import type { Hono } from 'hono';
+
 import { and, eq, ilike, ne, notInArray, sql } from 'drizzle-orm';
-import type { AppVariables } from '../app.ts';
-import { documents, documentCollaborators, users } from '../db/schema.ts';
-import { db } from '../db/client.ts';
+
 import type {
   MentionableUsersResponse,
   UserLookupResponse,
   UserSearchResponse,
 } from '@polygonlabs/primer-api-types';
+
+import type { AppVariables } from '../app.ts';
+
+import { db } from '../db/client.ts';
+import { documents, documentCollaborators, users } from '../db/schema.ts';
 
 const TYPEAHEAD_LIMIT = 20;
 

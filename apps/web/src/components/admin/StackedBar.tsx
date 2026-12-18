@@ -1,6 +1,7 @@
 import type { ThreadFlowPoint } from '@polygonlabs/primer-api-types';
-import { linearScale, formatTickDate, niceTicks } from './chartGeom.ts';
+
 import { EmptyChart } from './AreaChart.tsx';
+import { linearScale, formatTickDate, niceTicks } from './chartGeom.ts';
 
 interface Props {
   data: ThreadFlowPoint[];

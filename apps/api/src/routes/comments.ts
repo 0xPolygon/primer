@@ -1,23 +1,29 @@
 import type { Hono } from 'hono';
-import { v7 as uuidv7 } from 'uuid';
+
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
-import type { AppVariables, AppDeps } from '../app.ts';
-import { logger } from '../logger.ts';
+import { v7 as uuidv7 } from 'uuid';
+
 import type { CommentBodyRequest, CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
+
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
-import { threads, comments, users } from '../db/schema.ts';
+
+import type { AppVariables, AppDeps } from '../app.ts';
+import type {Visibility} from '../lib/permissions.ts';
+
 import { db } from '../db/client.ts';
-import { validateAndCleanMentions } from '../notifications/mentions.ts';
+import { threads, comments, users } from '../db/schema.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 import {
-  type Visibility,
+  
   effectiveRole,
   canRead,
   canComment,
   loadCollaboratorRole,
-  mayEditComment,
+  mayEditComment
 } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
-import { transactionWithRecord } from '../lib/events.ts';
+import { logger } from '../logger.ts';
+import { validateAndCleanMentions } from '../notifications/mentions.ts';
 
 async function loadDocContextForThread(
   threadId: string,

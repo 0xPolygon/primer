@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMe } from '../queries/me.ts';
+
 import { api } from '../lib/fetch.ts';
+import { useMe } from '../queries/me.ts';
 
 export function UserMenu() {
   const me = useMe();

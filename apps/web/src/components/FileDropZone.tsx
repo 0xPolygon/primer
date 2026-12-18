@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import type {DragEvent} from 'react';
+
+import { useEffect, useRef, useState  } from 'react';
 
 interface Props {
   file: File | null;

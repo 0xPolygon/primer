@@ -1,9 +1,11 @@
 import type { Hono } from 'hono';
+
 import { sql } from 'drizzle-orm';
+
 import { db } from '../../db/client.ts';
 import { recheckAccess } from '../revocation.ts';
-import { ACCESS_TOKEN_PREFIX, REFRESH_TOKEN_PREFIX, hashHex } from './tokens.ts';
 import { lockGrant } from './token.ts';
+import { ACCESS_TOKEN_PREFIX, REFRESH_TOKEN_PREFIX, hashHex } from './tokens.ts';
 
 /** RFC 7009. Revokes only the presented token's login: a refresh token takes
  *  its rotation family with it, and the access tokens issued to that family.

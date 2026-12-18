@@ -17,7 +17,7 @@ export function isSafeExternalUrl(
 
 export function handleOpenExternal(msg: MsgOpenExternal): void {
   if (!isSafeExternalUrl(msg.url)) {
-    // eslint-disable-next-line no-console
+     
     console.warn('[primer] rejected open_external', msg.url);
     return;
   }

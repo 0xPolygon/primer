@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { Hono } from 'hono';
+import { describe, it, expect, beforeEach } from 'vitest';
+
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
 import { registerOAuthRegistrationRoute } from './register.ts';

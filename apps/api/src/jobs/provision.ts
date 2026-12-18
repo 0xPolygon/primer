@@ -1,11 +1,14 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import type { ApiTokenScope, ConsentScope } from '@polygonlabs/primer-api-types';
+
 import { expandBundles, FULL_ACCESS, isConsentScope } from '@polygonlabs/primer-api-types';
+
+import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
-import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
 import { SERVICE_ACCOUNT_ID_PREFIX } from '../routes/serviceAccounts.ts';
 
 /** Ensures a principal and optionally one scoped key exist; safe to repeat.

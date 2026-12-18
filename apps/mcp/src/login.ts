@@ -1,8 +1,11 @@
-import * as http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import * as http from 'node:http';
+
+import type {TokenStoreEntry} from './tokenStore.ts';
+
 import { PrimerApiError } from './client.ts';
-import { loadToken, refreshStoredToken, REFRESH_TIMEOUT_MS, type TokenStoreEntry } from './tokenStore.ts';
+import { loadToken, refreshStoredToken, REFRESH_TIMEOUT_MS  } from './tokenStore.ts';
 
 /**
  * Sign-in for the stdio MCP server and the `primer-mcp login` CLI: OAuth

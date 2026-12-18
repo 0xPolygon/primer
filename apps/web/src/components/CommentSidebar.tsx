@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
+
 import type { AnchorData, ThreadDTO } from '@polygonlabs/primer-api-types';
-import { useThreadsQuery } from '../queries/threads.ts';
-import { ThreadCard } from './ThreadCard.tsx';
-import { NewThreadComposer } from './NewThreadComposer.tsx';
-import { hasAnyComments, hasLiveComments } from '../lib/liveComments.ts';
+
 import { describeApiError, isNonLatestVersionError } from '../lib/apiError.ts';
+import { hasAnyComments, hasLiveComments } from '../lib/liveComments.ts';
+import { useThreadsQuery } from '../queries/threads.ts';
+import { NewThreadComposer } from './NewThreadComposer.tsx';
+import { ThreadCard } from './ThreadCard.tsx';
 
 interface PendingAnchor {
   anchor: AnchorData;

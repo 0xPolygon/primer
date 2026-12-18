@@ -1,19 +1,24 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
+import { describe, it, expect, beforeEach } from 'vitest';
+
+import type {CreateTokenResponse} from '@polygonlabs/primer-api-types';
+
+import { expandBundles  } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, comments, documents, users } from '../db/schema.ts';
-import { asUserJson } from './harness.ts';
-import { uploadFixture } from '../routes/upload.testlib.ts';
-import { expandBundles, type CreateTokenResponse } from '@polygonlabs/primer-api-types';
+import { NoopNotifier } from '../notifications/notifier.ts';
 import { createServiceAccount, mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
+import { uploadFixture } from '../routes/upload.testlib.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { asUserJson } from './harness.ts';
 
 // A service token holds fewer than all the scopes.
 const SERVICE_SCOPES = expandBundles(['read', 'write', 'share']);

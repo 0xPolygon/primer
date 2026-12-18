@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
 // The migration journal's own consistency, with no database. Drizzle's migrator
 // applies an entry only when its "when" is newer than the newest migration
 // already applied, and it reports "Migrations applied." either way. A migration
@@ -5,8 +8,6 @@
 // a rebased cutover would have been skipped in production. Nothing else in the
 // suite notices, because a fresh test database applies every entry in order.
 import { describe, it, expect } from 'vitest';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
 
 const drizzleDir = resolve(import.meta.dirname, '../../drizzle');
 const metaDir = join(drizzleDir, 'meta');

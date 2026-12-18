@@ -1,9 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
+
+import type {CopyAdapter, DeferredCopyAdapter} from './clipboardCopy.ts';
+
 import {
   copyDeferredText,
-  copyText,
-  type CopyAdapter,
-  type DeferredCopyAdapter,
+  copyText
+  
+  
 } from './clipboardCopy.ts';
 
 function makeAdapter(overrides: Partial<CopyAdapter> = {}): CopyAdapter {

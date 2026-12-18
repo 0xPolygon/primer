@@ -71,6 +71,7 @@ export function resolveCreateVisibility(
 }
 
 import { and, eq, inArray } from 'drizzle-orm';
+
 import { db } from '../db/client.ts';
 import { documentCollaborators } from '../db/schema.ts';
 

@@ -1,16 +1,19 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { v7 as uuidv7 } from 'uuid';
+
 import { eq } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect } from 'vitest';
+
+import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { documents, versions, users, documentCollaborators } from '../db/schema.ts';
-import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
 
 async function seedDocAndVersion(uploaderId: string = 'mock-user-1') {

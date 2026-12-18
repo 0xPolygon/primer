@@ -1,9 +1,10 @@
 import '../env.ts';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const isTest = process.argv.includes('test');
 const url = isTest ? process.env.DATABASE_URL_TEST : process.env.DATABASE_URL;

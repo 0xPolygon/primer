@@ -1,20 +1,19 @@
-import { z, type ZodTypeAny } from 'zod';
-import { v7 as uuidv7 } from 'uuid';
+import type {ZodTypeAny} from 'zod';
+
 import { and, desc, eq, sql } from 'drizzle-orm';
-import type { Storage } from '../storage/types.ts';
+import { v7 as uuidv7 } from 'uuid';
+import { z  } from 'zod';
+
+import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance, ProvenanceDTO } from '@polygonlabs/primer-api-types';
+
+import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
+
+import type {Visibility} from '../lib/permissions.ts';
 import type { Notifier } from '../notifications/notifier.ts';
+import type { Storage } from '../storage/types.ts';
+
 import { db } from '../db/client.ts';
 import { documents, versions, threads, comments, users } from '../db/schema.ts';
-import { markdownToHtml } from '../upload/markdown.ts';
-import { transformHtml } from '../upload/htmlPipeline.ts';
-import { parsePrimerUrl } from './urlResolve.ts';
-import { quoteAnchor } from './quoteAnchor.ts';
-import { logger } from '../logger.ts';
-import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance, ProvenanceDTO } from '@polygonlabs/primer-api-types';
-import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
-import {
-  canRead, canComment, canEdit, effectiveRole, loadCollaboratorRole, resolveCreateVisibility, type Visibility,
-} from '../lib/permissions.ts';
 import {
   DEFAULT_EVENTS_PAGE_SIZE,
   MAX_EVENTS_PAGE_SIZE,
@@ -30,8 +29,16 @@ import {
   validateEventFilters,
   validateVersionFilter,
 } from '../lib/events.ts';
+import {
+  canRead, canComment, canEdit, effectiveRole, loadCollaboratorRole, resolveCreateVisibility 
+} from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
 import { createThread } from '../lib/threads.ts';
+import { logger } from '../logger.ts';
+import { transformHtml } from '../upload/htmlPipeline.ts';
+import { markdownToHtml } from '../upload/markdown.ts';
+import { quoteAnchor } from './quoteAnchor.ts';
+import { parsePrimerUrl } from './urlResolve.ts';
 
 export type PrimerErrorCode =
   | 'not_authenticated'

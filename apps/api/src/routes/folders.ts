@@ -1,10 +1,14 @@
 import type { Hono } from 'hono';
+
 import { and, eq, sql as drizzleSql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import type { AppVariables } from '../app.ts';
+
 import type { FolderDTO } from '@polygonlabs/primer-api-types';
-import { folders, documentFolders } from '../db/schema.ts';
+
+import type { AppVariables } from '../app.ts';
+
 import { db } from '../db/client.ts';
+import { folders, documentFolders } from '../db/schema.ts';
 
 const MAX_NAME_LEN = 60;
 

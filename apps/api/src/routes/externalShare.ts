@@ -1,18 +1,21 @@
 import type { Hono, Context } from 'hono';
+
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import type { AppVariables, AppDeps } from '../app.ts';
+
+import { parseCookie, serializeCookie } from '../auth/cookies.ts';
 import { db } from '../db/client.ts';
 import { externalViews } from '../db/schema.ts';
-import { checkRateLimit } from '../lib/rateLimiter.ts';
-import { parseCookie, serializeCookie } from '../auth/cookies.ts';
 import { issueOtp, verifyOtp } from '../external/otp.ts';
 import {
   createViewerSession, lookupViewerSession,
   VIEWER_COOKIE_NAME, VIEWER_SESSION_TTL_MS,
 } from '../external/session.ts';
-import { ARTIFACT_CSP } from './versionContent.ts';
+import { checkRateLimit } from '../lib/rateLimiter.ts';
 import { logger } from '../logger.ts';
+import { ARTIFACT_CSP } from './versionContent.ts';
 
 const GENERIC_OK = { ok: true } as const;
 

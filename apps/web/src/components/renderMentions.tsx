@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+
 import type { MentionableUser } from '@polygonlabs/primer-api-types';
 
 function escapeRegex(s: string): string {

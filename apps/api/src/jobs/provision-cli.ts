@@ -1,7 +1,10 @@
 import '../env.ts';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { listKeys, provision, revokeKey, type ProvisionSpec } from './provision.ts';
+
+import type {ProvisionSpec} from './provision.ts';
+
+import { listKeys, provision, revokeKey  } from './provision.ts';
 
 const usage = `usage:
   provision ensure --spec <file.json>

@@ -3,8 +3,12 @@
 // stream coalescing, dedupe by id, and the overlap re-fetch on reconnect /
 // visibility regain. All I/O is injected — no browser needed.
 import { describe, it, expect } from 'vitest';
+
 import type { EventRowDTO } from '@polygonlabs/primer-api-types';
-import { createEventsFeed, type EventSourceLike } from './eventsFeed.ts';
+
+import type {EventSourceLike} from './eventsFeed.ts';
+
+import { createEventsFeed  } from './eventsFeed.ts';
 
 function row(id: number, over: Partial<EventRowDTO> = {}): EventRowDTO {
   return {

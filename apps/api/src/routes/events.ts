@@ -37,18 +37,26 @@
 // stream is the durable record. Keeping replay cheap is the consumers' job
 // (embed derived state in published versions; replay only the newer tail).
 import type { Hono } from 'hono';
-import { streamSSE } from 'hono/streaming';
+
 import { bodyLimit } from 'hono/body-limit';
+import { streamSSE } from 'hono/streaming';
+
+import type {EventRowDTO, EventsListResponse, SendEventsResponse} from '@polygonlabs/primer-api-types';
+
+import {
+  
+  
+  
+  MAX_EVENT_PAYLOAD_BYTES,
+  MAX_EVENTS_PER_BATCH
+} from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
-import { credentialHashOf, stillResolves, watchAccess, type OpenedWith } from '../auth/revocation.ts';
-import {
-  type EventRowDTO,
-  type EventsListResponse,
-  type SendEventsResponse,
-  MAX_EVENT_PAYLOAD_BYTES,
-  MAX_EVENTS_PER_BATCH,
-} from '@polygonlabs/primer-api-types';
+import type {OpenedWith} from '../auth/revocation.ts';
+import type {EventReadIdentity} from '../lib/events.ts';
+
+import { credentialHashOf, stillResolves, watchAccess  } from '../auth/revocation.ts';
 import {
   DEFAULT_EVENTS_PAGE_SIZE,
   MAX_EVENTS_PAGE_SIZE,
@@ -64,8 +72,8 @@ import {
   subscribeDocEvents,
   validateEventBatch,
   validateEventFilters,
-  validateVersionFilter,
-  type EventReadIdentity,
+  validateVersionFilter
+  
 } from '../lib/events.ts';
 
 // Coarse request-body cap so an authenticated collaborator cannot make the

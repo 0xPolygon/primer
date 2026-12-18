@@ -1,5 +1,9 @@
 import { useState } from 'react';
+
 import type { CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
+
+import { describeApiError } from '../lib/apiError.ts';
+import { commentRowModels } from '../lib/commentRows.ts';
 import {
   useReply,
   useResolveThread,
@@ -8,13 +12,11 @@ import {
   useDeleteComment,
   useRestoreComment,
 } from '../queries/mutations.ts';
-import { MentionTextarea } from './MentionTextarea.tsx';
-import { AuthorName } from './AuthorName.tsx';
-import { renderMentions } from './renderMentions.tsx';
 import { useMentionableUsers } from '../queries/users.ts';
-import { commentRowModels } from '../lib/commentRows.ts';
+import { AuthorName } from './AuthorName.tsx';
 import { useBottomSheet } from './BottomSheet.tsx';
-import { describeApiError } from '../lib/apiError.ts';
+import { MentionTextarea } from './MentionTextarea.tsx';
+import { renderMentions } from './renderMentions.tsx';
 
 interface Props {
   versionId: string;

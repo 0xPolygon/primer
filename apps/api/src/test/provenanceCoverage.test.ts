@@ -1,19 +1,25 @@
+import { eq } from 'drizzle-orm';
 import { describe, it, expect } from 'vitest';
+
+import type {EventRowDTO, EventsListResponse, PrimerEventType, UploadResponse} from '@polygonlabs/primer-api-types';
+
 import {
   expandBundles,
-  PRIMER_EVENT_NAMESPACE,
-  type EventRowDTO,
-  type EventsListResponse,
-  type PrimerEventType,
-  type UploadResponse,
+  PRIMER_EVENT_NAMESPACE
+  
+  
+  
+  
 } from '@polygonlabs/primer-api-types';
-import { eq } from 'drizzle-orm';
+
+import type {App} from './credentials.ts';
+
+import { ROUTE_SCOPES } from '../auth/scopes.ts';
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
-import { ROUTE_SCOPES } from '../auth/scopes.ts';
 import { TOOL_NAMES } from '../mcp/tools.ts';
+import { bearer, seedGrant, seedKey, withCredentialApp  } from './credentials.ts';
 import { asUser, asUserJson } from './harness.ts';
-import { bearer, seedGrant, seedKey, withCredentialApp, type App } from './credentials.ts';
 
 /**
  * D7: every write a token can make leaves a record of which authorization

@@ -1,16 +1,19 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { inArray } from 'drizzle-orm';
+import { describe, it, expect } from 'vitest';
+
+import type { MeResponse } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { mockResolver, mockMultiResolver } from '../auth/resolver.ts';
 import { parseAdminEmails } from '../auth/admin.ts';
+import { mockResolver, mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
-import type { MeResponse } from '@polygonlabs/primer-api-types';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 
 describe('GET /api/me', () => {
   it('returns the current user as MeResponse with isAdmin false by default', async () => {

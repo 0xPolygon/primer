@@ -1,8 +1,12 @@
-import { describe, it, expect } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
+
 import { sql } from 'drizzle-orm';
+import { describe, it, expect } from 'vitest';
+
+import type {App} from './testlib.ts';
+
 import { db } from '../../db/client.ts';
-import { ISSUER, REDIRECT_URI, consent, register, seedSession, token, withApp, type App } from './testlib.ts';
+import { ISSUER, REDIRECT_URI, consent, register, seedSession, token, withApp  } from './testlib.ts';
 
 async function authCodeFlow(
   app: App,

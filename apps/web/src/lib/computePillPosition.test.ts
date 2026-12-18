@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { computePillPosition } from './computePillPosition.ts';
 
 // Standard "lots of space everywhere" viewport. Tests override what they

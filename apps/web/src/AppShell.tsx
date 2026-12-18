@@ -1,7 +1,8 @@
 import { Outlet, Link } from 'react-router-dom';
-import { UserMenu } from './components/UserMenu.tsx';
-import { ThemeToggle } from './components/ThemeToggle.tsx';
+
 import { PrimerIcon } from './components/PrimerIcon.tsx';
+import { ThemeToggle } from './components/ThemeToggle.tsx';
+import { UserMenu } from './components/UserMenu.tsx';
 
 export function AppShell() {
   return (

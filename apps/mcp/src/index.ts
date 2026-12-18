@@ -22,6 +22,7 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+
 import { PrimerApiError, PrimerClient } from './client.ts';
 import { openBrowser, resolveFreshToken, startLogin } from './login.ts';
 import { clearToken, loadToken, resolveToken, saveToken } from './tokenStore.ts';

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { reconcileMentions } from './reconcileMentions.ts';
 
 const USERS = [

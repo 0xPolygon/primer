@@ -1,6 +1,7 @@
+import type { Storage } from './types.ts';
+
 import { FilesystemStorage } from './filesystem.ts';
 import { GcsStorage } from './gcs.ts';
-import type { Storage } from './types.ts';
 
 export type StorageDescription =
   | { backend: 'filesystem'; root: string }

@@ -1,4 +1,6 @@
-import { useTheme, type Preference } from '../lib/useTheme.ts';
+import type {Preference} from '../lib/useTheme.ts';
+
+import { useTheme  } from '../lib/useTheme.ts';
 
 const NEXT: Record<Preference, Preference> = {
   light: 'dark',

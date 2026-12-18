@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
+
 import type { LibraryDocument, FolderDTO } from '@polygonlabs/primer-api-types';
-import { FolderPickerMenu } from './FolderPickerMenu.tsx';
+
 import { useAssignFolder, useCreateFolder } from '../queries/library.ts';
+import { FolderPickerMenu } from './FolderPickerMenu.tsx';
 
 export interface DocKebabMenuProps {
   doc: LibraryDocument;

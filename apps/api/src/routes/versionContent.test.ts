@@ -1,17 +1,19 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect } from 'vitest';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { ARTIFACT_CSP } from './versionContent.ts';
 import { db } from '../db/client.ts';
 import { documents, versions as versionsTable, users, documentCollaborators } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { CSRF_HEADERS, asUser } from '../test/harness.ts';
+import { ARTIFACT_CSP } from './versionContent.ts';
 
 async function upload(app: ReturnType<typeof createApp>): Promise<string> {
   const fd = new FormData();

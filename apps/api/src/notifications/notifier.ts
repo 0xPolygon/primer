@@ -1,5 +1,6 @@
-import { logger } from '../logger.ts';
 import type { CollaboratorRole } from '../lib/permissions.ts';
+
+import { logger } from '../logger.ts';
 
 export interface NotifyCollaboratorAddedArgs {
   docId: string;

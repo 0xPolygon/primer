@@ -1,14 +1,17 @@
 import { useCallback, useRef, useState } from 'react';
+
+import type { TextRangeAnchor, ElementPathAnchor } from '@polygonlabs/primer-api-types';
+
 import type {
   Anchor,
   InboundProtocolMessage,
   OutboundProtocolMessage,
   SerializableRect,
 } from '../companion/protocol.ts';
-import type { TextRangeAnchor, ElementPathAnchor } from '@polygonlabs/primer-api-types';
+
+import { handleOpenExternal, isSafeExternalUrl } from '../companion/client.ts';
 import { ArtifactIframe } from '../components/ArtifactIframe.tsx';
 import { DesktopOnly } from '../components/DesktopOnly.tsx';
-import { handleOpenExternal, isSafeExternalUrl } from '../companion/client.ts';
 import { useTheme } from '../lib/useTheme.ts';
 
 interface LogEntry {

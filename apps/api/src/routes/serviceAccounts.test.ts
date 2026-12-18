@@ -1,20 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
-import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
-import { parseAdminEmails } from '../auth/admin.ts';
-import { asUserJson } from '../test/harness.ts';
-import { generateToken } from '../auth/tokens.ts';
-import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
+import { describe, it, expect, beforeEach } from 'vitest';
+
 import type {
   ApiTokensListResponse,
   CreateServiceAccountResponse,
@@ -22,12 +13,25 @@ import type {
   MeResponse,
   ServiceAccountsListResponse,
 } from '@polygonlabs/primer-api-types';
+
+import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
+
+import { createApp } from '../app.ts';
+import { parseAdminEmails } from '../auth/admin.ts';
+import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
+import { mockMultiResolver } from '../auth/resolver.ts';
+import { generateToken } from '../auth/tokens.ts';
+import { db } from '../db/client.ts';
+import { apiTokens, users } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { asUserJson } from '../test/harness.ts';
+import { createServiceAccount, mintServiceAccountToken } from './serviceAccounts.testlib.ts';
 import {
   MAX_SERVICE_ACCOUNT_NAME_LENGTH,
   parseServiceAccountName,
   serviceAccountSlug,
 } from './serviceAccounts.ts';
-import { createServiceAccount, mintServiceAccountToken } from './serviceAccounts.testlib.ts';
 
 // mockMultiResolver synthesizes emails as `${id}@polygon.technology`.
 const ADMIN_ID = 'admin-user';

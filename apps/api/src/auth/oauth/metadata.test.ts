@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
 import { Hono } from 'hono';
+import { describe, it, expect } from 'vitest';
+
 import { registerOAuthMetadataRoutes } from './metadata.ts';
 
 const ISSUER = 'https://primer.example.com';

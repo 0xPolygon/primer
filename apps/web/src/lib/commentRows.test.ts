@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
+
 import type { ThreadDTO, CommentDTO } from '@polygonlabs/primer-api-types';
+
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
+
 import { canUndoDelete, commentRowModels } from './commentRows.ts';
 
 const NOW = Date.parse('2026-05-20T12:00:00.000Z');

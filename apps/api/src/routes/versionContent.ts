@@ -1,10 +1,14 @@
 import type { Hono } from 'hono';
+
 import { sql } from 'drizzle-orm';
+
 import type { AppVariables, AppDeps } from '../app.ts';
+import type {Visibility} from '../lib/permissions.ts';
+
 import { db } from '../db/client.ts';
 import {
-  canRead, effectiveRole, loadCollaboratorRole,
-  type Visibility,
+  canRead, effectiveRole, loadCollaboratorRole
+  
 } from '../lib/permissions.ts';
 
 export const ARTIFACT_CSP = [

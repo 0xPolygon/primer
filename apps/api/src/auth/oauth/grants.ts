@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+
 import { db } from '../../db/client.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
-import { parseStoredScopes } from '../scopes.ts';
 import { recheckAccess } from '../revocation.ts';
+import { parseStoredScopes } from '../scopes.ts';
 
 export type ResourcePath = '/' | '/mcp';
 

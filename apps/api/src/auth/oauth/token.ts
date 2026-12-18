@@ -1,14 +1,20 @@
 import type { Context, Hono } from 'hono';
-import { v7 as uuidv7 } from 'uuid';
+
 import { sql } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
+
+import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+
+import { describeScopes } from '@polygonlabs/primer-api-types';
+
+import type {GrantRow} from './grants.ts';
+
 import { db } from '../../db/client.ts';
 import { oauthAccessTokens, oauthRefreshTokens } from '../../db/schema.ts';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
-import { describeScopes } from '@polygonlabs/primer-api-types';
+import { recheckAccess } from '../revocation.ts';
 import { parseStoredScopes } from '../scopes.ts';
 import { getClient } from './clients.ts';
-import { deleteGrant, getGrant, type GrantRow } from './grants.ts';
-import { recheckAccess } from '../revocation.ts';
+import { deleteGrant, getGrant  } from './grants.ts';
 import { resourcePath } from './resource.ts';
 import { generateAccessToken, generateRefreshToken, hashHex, verifyPkceS256 } from './tokens.ts';
 

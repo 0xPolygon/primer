@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+
 import type { ThreadDTO, CommentDTO } from '@polygonlabs/primer-api-types';
+
 import { liveComments, hasLiveComments, hasAnyComments } from './liveComments.ts';
 
 function comment(over: Partial<CommentDTO> = {}): CommentDTO {

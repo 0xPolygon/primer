@@ -1,14 +1,17 @@
 import type { Context, Hono } from 'hono';
+
 import { v7 as uuidv7 } from 'uuid';
+
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+
 import { expandBundles } from '@polygonlabs/primer-api-types';
+
+import type {ResourcePath} from './grants.ts';
+
 import { db } from '../../db/client.ts';
 import { oauthAuthorizationCodes } from '../../db/schema.ts';
 import { refusesFullAccess } from '../serviceAccountRule.ts';
-import { generateAuthCode } from './tokens.ts';
 import { getClient, isRedirectUriAllowed, redirectMatches, verifiedName } from './clients.ts';
-import { createGrant, findCoveringGrant, type ResourcePath } from './grants.ts';
-import { resourcePath } from './resource.ts';
 import {
   approvedBundles,
   approvedLabel,
@@ -21,6 +24,9 @@ import {
   renderConsent,
   requestedBundles,
 } from './consentPage.ts';
+import { createGrant, findCoveringGrant  } from './grants.ts';
+import { resourcePath } from './resource.ts';
+import { generateAuthCode } from './tokens.ts';
 
 const CODE_TTL_MS = 5 * 60 * 1000;
 

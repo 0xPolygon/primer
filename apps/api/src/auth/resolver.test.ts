@@ -1,20 +1,24 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Hono } from 'hono';
+
 import { eq } from 'drizzle-orm';
-import { createApp, type AppVariables } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { mockMultiResolver, makeOktaResolver, MOCK_USER } from './resolver.ts';
-import { createSession, SESSION_TTL_MS } from './session.ts';
+import { Hono } from 'hono';
+import { describe, it, expect } from 'vitest';
+
+import type {AppVariables} from '../app.ts';
+
+import { createApp  } from '../app.ts';
 import { db } from '../db/client.ts';
 import { sessions, users } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { mockMultiResolver, makeOktaResolver, MOCK_USER } from './resolver.ts';
+import { createSession, SESSION_TTL_MS } from './session.ts';
 
 function makeReq(cookieHeader?: string) {
   const app = new Hono<{ Variables: AppVariables }>();
-  let captured: { user: string | null } = { user: null };
+  const captured: { user: string | null } = { user: null };
   let resolverUnderTest: ReturnType<typeof makeOktaResolver>;
   app.get('/test', async (c) => {
     const user = await resolverUnderTest(c);

@@ -1,19 +1,24 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect, beforeEach } from 'vitest';
+
+import type {ApiTokenSummary, ApiTokensListResponse, CreateTokenResponse} from '@polygonlabs/primer-api-types';
+
+import { FULL_ACCESS    } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
+import { generateToken } from '../auth/tokens.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
-import { generateToken } from '../auth/tokens.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { asUserJson } from '../test/harness.ts';
-import { FULL_ACCESS, type ApiTokenSummary, type ApiTokensListResponse, type CreateTokenResponse } from '@polygonlabs/primer-api-types';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-tokens-test-'));

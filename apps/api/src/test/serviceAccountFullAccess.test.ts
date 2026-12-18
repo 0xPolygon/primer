@@ -1,24 +1,27 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Hono } from 'hono';
+
 import { eq, like, sql } from 'drizzle-orm';
+import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect, beforeEach } from 'vitest';
+
 import { API_TOKEN_SCOPES, CONSENT_SCOPES, expandBundles } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
-import { mockMultiResolver } from '../auth/resolver.ts';
 import { csrfMiddleware } from '../auth/csrf.ts';
 import { registerOAuthAuthorizationRoutes } from '../auth/oauth/authorize.ts';
 import { createClient } from '../auth/oauth/clients.ts';
+import { mockMultiResolver } from '../auth/resolver.ts';
+import { generateToken } from '../auth/tokens.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, oauthGrants, sessions, users } from '../db/schema.ts';
 import { provision } from '../jobs/provision.ts';
-import { generateToken } from '../auth/tokens.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
 import { createServiceAccount } from '../routes/serviceAccounts.testlib.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { asUserJson } from './harness.ts';
 
 /**

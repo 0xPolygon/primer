@@ -1,6 +1,7 @@
 import type { DefaultTreeAdapterMap } from 'parse5';
-import { STORAGE_POLYFILL_JS } from './storagePolyfill.ts';
+
 import { EVENT_GUARD_SHIM_JS } from './eventGuardShim.ts';
+import { STORAGE_POLYFILL_JS } from './storagePolyfill.ts';
 
 type Document = DefaultTreeAdapterMap['document'];
 type Element = DefaultTreeAdapterMap['element'];
