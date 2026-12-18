@@ -357,7 +357,8 @@ export interface CreateTokenRequest {
   /** Required. Consent bundles or fine scopes; personal keys may also send
    *  'full' for every scope. */
   scopes: (ApiTokenScope | ConsentScope)[] | 'full';
-  /** ISO time; absent = 90 days from now; null = never expires. */
+  /** ISO time; absent = the server's default: 90 days for a person, no expiry for a service account;
+   *  null = never expires. */
   expiresAt?: string | null;
 }
 
