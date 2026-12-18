@@ -7,6 +7,7 @@ import { oauthAccessTokens, oauthClients, users } from '../../db/schema.ts';
 import { makeOAuthBearerResolver } from './bearer.ts';
 import { generateAccessToken } from './tokens.ts';
 import { createClient } from './clients.ts';
+import { createGrant } from './grants.ts';
 
 async function seedUser(id: string): Promise<void> {
   await db.insert(users).values({ id, email: `${id}@x.test`, displayName: id });
@@ -17,7 +18,7 @@ async function withApp<T>(fn: (app: Hono<{ Variables: AppVariables }>) => Promis
   const resolver = makeOAuthBearerResolver();
   app.use('*', async (c, next) => {
     const user = await resolver(c);
-    if (user) c.set('user', user);
+    if (user) c.set('user', { ...user, via: user.via! });
     await next();
   });
   app.get('/probe', (c) => {
@@ -40,20 +41,39 @@ describe('makeOAuthBearerResolver', () => {
       redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
       grantTypes: ['authorization_code'],
     });
-    const { token, tokenHash } = generateAccessToken();
-    await db.insert(oauthAccessTokens).values({
-      id: uuidv7(),
-      tokenHash,
+    const grant = await createGrant({
       userId: 'user-1',
       clientId: client.clientId,
-      scopes: ['primer'],
-      expiresAt: new Date(Date.now() + 3600 * 1000),
+      label: 'test',
+      scopes: ['documents:read'],
+      resourcePath: '/mcp',
     });
+    const seed = async (scopes: string[], grantId: string = grant.id) => {
+      const { token, tokenHash } = generateAccessToken();
+      await db.insert(oauthAccessTokens).values({
+        id: uuidv7(),
+        tokenHash,
+        userId: 'user-1',
+        clientId: client.clientId,
+        scopes,
+        grantId,
+        expiresAt: new Date(Date.now() + 3600 * 1000),
+      });
+      return token;
+    };
+    const valid = await seed(['documents:read']);
+    // Refused, never read as access: a token whose stored scopes are
+    // unrecognised, or that shares none with its grant.
+    const unrecognised = await seed(['primer']);
+    const disjoint = await seed(['users:read']);
 
     await withApp(async (app) => {
-      const res = await app.request('/probe', { headers: { authorization: `Bearer ${token}` } });
+      const probe = (token: string) => app.request('/probe', { headers: { authorization: `Bearer ${token}` } });
+      const res = await probe(valid);
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ id: 'user-1' });
+      expect((await probe(unrecognised)).status).toBe(401);
+      expect((await probe(disjoint)).status).toBe(401);
     });
   });
 

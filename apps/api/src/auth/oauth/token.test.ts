@@ -14,12 +14,14 @@ import {
 import { registerOAuthTokenRoute } from './token.ts';
 import { createClient, type OAuthClientRow } from './clients.ts';
 import { hashHex } from './tokens.ts';
+import { createGrant, narrowGrant } from './grants.ts';
+import { expandConsent } from '@polygonlabs/primer-api-types';
 
 const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 
 function makeApp(): Hono {
   const app = new Hono();
-  registerOAuthTokenRoute(app);
+  registerOAuthTokenRoute(app, { issuer: 'http://localhost:5173' });
   return app;
 }
 
@@ -49,6 +51,8 @@ async function seedAuthCode(
   overrides: { challenge: string; redirectUri?: string; expiresAt?: Date },
 ): Promise<{ code: string }> {
   const code = randomBytes(32).toString('base64url');
+  const scopes = expandConsent('primer')!;
+  const grant = await createGrant({ userId, clientId, label: 'Claude', scopes, resourcePath: '/mcp' });
   await db.insert(oauthAuthorizationCodes).values({
     id: uuidv7(),
     codeHash: hashHex(code),
@@ -57,7 +61,8 @@ async function seedAuthCode(
     redirectUri: overrides.redirectUri ?? REDIRECT_URI,
     codeChallenge: overrides.challenge,
     codeChallengeMethod: 'S256',
-    scopes: ['primer'],
+    scopes,
+    grantId: grant.id,
     expiresAt: overrides.expiresAt ?? new Date(Date.now() + 5 * 60 * 1000),
   });
   return { code };
@@ -96,7 +101,7 @@ describe('POST /oauth/token — grant_type=authorization_code', () => {
     expect(typeof json.access_token).toBe('string');
     expect(typeof json.refresh_token).toBe('string');
     expect(json.expires_in).toBe(3600);
-    expect(json.scope).toBe('primer');
+    expect(json.scope).toBe('read write share');
 
     const consumed = (await db.execute(sql`
       SELECT consumed_at FROM oauth_authorization_codes WHERE code_hash = ${hashHex(code)}
@@ -236,6 +241,21 @@ describe('POST /oauth/token — grant_type=refresh_token', () => {
     return { client, userId, refresh: json.refresh_token };
   }
 
+  it('reports the fine scopes a narrowed grant kept on a refresh', async () => {
+    const { client, userId, refresh } = await issueInitialTokens();
+    const [{ id }] = (await db.execute(
+      sql`SELECT id FROM oauth_consents WHERE user_id = ${userId} AND client_id = ${client.clientId}`,
+    )) as unknown as { id: string }[];
+    expect(await narrowGrant(userId, id, ['documents:read'])).toBe('ok');
+    const res = await makeApp().request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refresh, client_id: client.clientId }).toString(),
+    });
+    expect(res.status).toBe(200);
+    expect((await res.json()).scope).toBe('documents:read');
+  });
+
   it('rotates the refresh token on successful refresh', async () => {
     const { client, refresh } = await issueInitialTokens();
     const res = await makeApp().request('/oauth/token', {
@@ -254,35 +274,30 @@ describe('POST /oauth/token — grant_type=refresh_token', () => {
     expect(json.refresh_token).not.toBe(refresh);
   });
 
-  it('revokes the whole family on reuse of a rotated refresh token', async () => {
-    const { client, refresh } = await issueInitialTokens();
+  it('revokes the whole grant on reuse of a rotated refresh token', async () => {
+    const { client, userId, refresh } = await issueInitialTokens();
+    const refreshWith = (token: string) =>
+      makeApp().request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: token, client_id: client.clientId }).toString(),
+      });
+    const count = async (table: 'oauth_consents' | 'oauth_access_tokens' | 'oauth_refresh_tokens') =>
+      ((await db.execute(sql`SELECT COUNT(*)::int AS n FROM ${sql.identifier(table)} WHERE user_id = ${userId}`)) as unknown as { n: number }[])[0].n;
     // First refresh — rotates the presented token.
-    await makeApp().request('/oauth/token', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: refresh,
-        client_id: client.clientId,
-      }).toString(),
-    });
+    const first = await refreshWith(refresh);
+    expect(first.status).toBe(200);
+    const rotated = (await first.json()).refresh_token as string;
+    expect([await count('oauth_consents'), await count('oauth_access_tokens'), await count('oauth_refresh_tokens')]).toEqual([1, 2, 2]);
+
     // Replay the original refresh — must trip reuse detection.
-    const replay = await makeApp().request('/oauth/token', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: refresh,
-        client_id: client.clientId,
-      }).toString(),
-    });
+    const replay = await refreshWith(refresh);
     expect(replay.status).toBe(400);
     expect((await replay.json()).error).toBe('invalid_grant');
 
-    const rows = (await db.execute(sql`
-      SELECT revoked_at FROM oauth_refresh_tokens
-    `)) as unknown as { revoked_at: Date | null }[];
-    expect(rows.every((r) => r.revoked_at !== null)).toBe(true);
+    // The grant and every token under it are gone, and the rotated token no longer works.
+    expect([await count('oauth_consents'), await count('oauth_access_tokens'), await count('oauth_refresh_tokens')]).toEqual([0, 0, 0]);
+    expect((await refreshWith(rotated)).status).toBe(400);
   });
 
   it('returns unsupported_grant_type for unknown grants', async () => {

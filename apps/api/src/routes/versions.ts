@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { AppVariables } from '../app.ts';
 import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
 import { documents, versions } from '../db/schema.ts';
@@ -8,6 +8,7 @@ import {
   canRead, canEdit, effectiveRole, loadCollaboratorRole,
   type Visibility,
 } from '../lib/permissions.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 
 export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.patch('/api/versions/:versionId', async (c) => {
@@ -41,6 +42,7 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): v
     const [row] = await db
       .select({
         versionId: versions.id,
+        versionNumber: versions.versionNumber,
         documentId: versions.documentId,
         uploaderId: documents.uploaderId,
         visibility: documents.visibility,
@@ -61,7 +63,14 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): v
     if (!canRead(row.visibility as Visibility, eff)) return c.json({ error: 'not_found' }, 404);
     if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
 
-    await db.update(versions).set({ versionNote }).where(eq(versions.id, versionId));
+    await transactionWithRecord(user, async (tx, record) => {
+      const changed = await tx
+        .update(versions)
+        .set({ versionNote })
+        .where(and(eq(versions.id, versionId), sql`${versions.versionNote} IS DISTINCT FROM ${versionNote}`))
+        .returning({ id: versions.id });
+      if (changed.length > 0) record({ documentId: row.documentId, versionId, type: 'version-note-updated', payload: { versionNumber: row.versionNumber, note: versionNote } });
+    });
 
     const [updated] = await db
       .select({

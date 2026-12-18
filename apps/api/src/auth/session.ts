@@ -72,12 +72,17 @@ export async function deleteSession(id: string): Promise<void> {
   await db.execute(sql`DELETE FROM sessions WHERE id = ${id}`);
 }
 
+/** Whether a session expiring at `expiresAt` is due to slide. */
+export function sessionDueToSlide(expiresAt: Date): boolean {
+  return expiresAt.getTime() - Date.now() < REFRESH_THRESHOLD_MS;
+}
+
 /**
  * Slide the expiry forward when less than REFRESH_THRESHOLD_MS remains.
- * Updates last_seen_at every call.
+ * Updates last_seen_at every call. Returns the expiry afterwards.
  */
-export async function refreshSessionIfStale(id: string): Promise<void> {
-  await db.execute(sql`
+export async function refreshSessionIfStale(id: string): Promise<Date | null> {
+  const [row] = (await db.execute(sql`
     UPDATE sessions
     SET last_seen_at = now(),
         expires_at = CASE
@@ -86,5 +91,7 @@ export async function refreshSessionIfStale(id: string): Promise<void> {
           ELSE expires_at
         END
     WHERE id = ${id}
-  `);
+    RETURNING expires_at AS "expiresAt"
+  `)) as unknown as { expiresAt: Date | string }[];
+  return row ? new Date(row.expiresAt) : null;
 }

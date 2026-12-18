@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
 import { registerOAuthRegistrationRoute } from './register.ts';
+import { withHostedPlatform } from './testlib.ts';
 
 async function makeApp(): Promise<Hono> {
   const app = new Hono();
@@ -34,14 +35,44 @@ describe('POST /oauth/register', () => {
     expect(body.token_endpoint_auth_method).toBe('none');
   });
 
-  it('rejects an unlisted redirect_uri', async () => {
+  it('accepts a loopback callback and refuses an https one off the allow-list', async () => {
+    const app = await makeApp();
+    const register = (uri: string) => app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Agent', redirect_uris: [uri] }),
+    });
+    expect((await register('http://127.0.0.1:8123/cb')).status).toBe(201);
+    const res = await register('https://agents.example.com/cb');
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe('invalid_redirect_uri');
+  });
+
+  describe('with a hosted platform configured', () => {
+    withHostedPlatform();
+
+    it('accepts an instance callback and refuses one mixed with another host', async () => {
+      const app = await makeApp();
+      const register = (uris: string[]) => app.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Agent', redirect_uris: uris }),
+      });
+      const instance = 'https://alice.agents.example.com/primer/callback';
+      expect((await register([instance])).status).toBe(201);
+      expect((await register(['https://agents.example.com/primer/callback'])).status).toBe(400);
+      expect((await register([instance, 'https://evil.example.com/primer/callback'])).status).toBe(400);
+    });
+  });
+
+  it('rejects a non-loopback http redirect_uri', async () => {
     const app = await makeApp();
     const res = await app.request('/oauth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         client_name: 'Rogue',
-        redirect_uris: ['https://evil.example.com/cb'],
+        redirect_uris: ['http://evil.example.com/cb'],
         grant_types: ['authorization_code', 'refresh_token'],
       }),
     });
@@ -70,7 +101,7 @@ describe('POST /oauth/register', () => {
       body: JSON.stringify({
         client_name: 'X',
         redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
-        grant_types: ['client_credentials'],
+        grant_types: ['urn:ietf:params:oauth:grant-type:device_code'],
       }),
     });
     expect(res.status).toBe(400);

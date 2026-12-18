@@ -1,4 +1,7 @@
 import type { Hono } from 'hono';
+import { CONSENT_SCOPES, LEGACY_OAUTH_SCOPE } from '@polygonlabs/primer-api-types';
+
+const SCOPES_SUPPORTED = [...CONSENT_SCOPES, LEGACY_OAUTH_SCOPE];
 
 export interface OAuthMetadataOptions {
   issuer: string; // e.g. https://primer.polygon.tools
@@ -18,7 +21,7 @@ export function registerOAuthMetadataRoutes(app: Hono, opts: OAuthMetadataOption
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: ['primer'],
+      scopes_supported: SCOPES_SUPPORTED,
     }),
   );
 
@@ -27,7 +30,7 @@ export function registerOAuthMetadataRoutes(app: Hono, opts: OAuthMetadataOption
       resource: `${issuer}/mcp`,
       authorization_servers: [issuer],
       bearer_methods_supported: ['header'],
-      scopes_supported: ['primer'],
+      scopes_supported: SCOPES_SUPPORTED,
     }),
   );
 }

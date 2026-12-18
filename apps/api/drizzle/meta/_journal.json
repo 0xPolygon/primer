@@ -113,6 +113,20 @@
       "when": 1797441579295,
       "tag": "0015_service_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797523310771,
+      "tag": "0016_identity_authorizations",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797523329832,
+      "tag": "0017_authorization_followups",
+      "breakpoints": true
     }
   ]
 }

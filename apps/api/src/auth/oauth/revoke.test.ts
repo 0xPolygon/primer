@@ -11,6 +11,7 @@ import {
 } from '../../db/schema.ts';
 import { registerOAuthRevocationRoute } from './revoke.ts';
 import { createClient } from './clients.ts';
+import { createGrant, getGrant } from './grants.ts';
 import { generateAccessToken, generateRefreshToken } from './tokens.ts';
 
 async function seed(): Promise<{ userId: string; clientId: string }> {
@@ -37,9 +38,23 @@ beforeEach(async () => {
 });
 
 describe('POST /oauth/revoke', () => {
-  it('revokes a refresh token family', async () => {
+  it('revokes a refresh token family and the access tokens issued to it', async () => {
     const { userId, clientId } = await seed();
     const familyId = uuidv7();
+    const otherFamily = uuidv7();
+    const loginAccess = generateAccessToken();
+    const otherAccess = generateAccessToken();
+    for (const [t, fam] of [[loginAccess, familyId], [otherAccess, otherFamily]] as const) {
+      await db.insert(oauthAccessTokens).values({
+        id: uuidv7(),
+        tokenHash: t.tokenHash,
+        userId,
+        clientId,
+        scopes: ['primer'],
+        familyId: fam,
+        expiresAt: new Date(Date.now() + 3600 * 1000),
+      });
+    }
     const first = generateRefreshToken();
     const second = generateRefreshToken();
     for (const t of [first, second]) {
@@ -63,7 +78,10 @@ describe('POST /oauth/revoke', () => {
     const rows = (await db.execute(sql`
       SELECT revoked_at FROM oauth_refresh_tokens WHERE family_id = ${familyId}
     `)) as unknown as { revoked_at: Date | null }[];
+    expect(rows).toHaveLength(2);
     expect(rows.every((r) => r.revoked_at !== null)).toBe(true);
+    const access = (await db.execute(sql`SELECT token_hash FROM oauth_access_tokens`)) as unknown as { token_hash: string }[];
+    expect(access.map((r) => r.token_hash)).toEqual([otherAccess.tokenHash]);
   });
 
   it('deletes an access token', async () => {
@@ -87,6 +105,37 @@ describe('POST /oauth/revoke', () => {
       SELECT COUNT(*)::int AS n FROM oauth_access_tokens WHERE token_hash = ${t.tokenHash}
     `)) as unknown as { n: number }[];
     expect(rows[0].n).toBe(0);
+  });
+
+  it('revoking one login leaves other logins under the same grant working', async () => {
+    const { userId, clientId } = await seed();
+    const grant = await createGrant({ userId, clientId, label: '', scopes: ['documents:read'], resourcePath: '/mcp' });
+    const mine = generateRefreshToken();
+    const other = generateRefreshToken();
+    const otherFamily = uuidv7();
+    for (const [t, familyId] of [[mine, uuidv7()], [other, otherFamily]] as const) {
+      await db.insert(oauthRefreshTokens).values({
+        id: uuidv7(),
+        familyId,
+        tokenHash: t.tokenHash,
+        userId,
+        clientId,
+        scopes: ['documents:read'],
+        grantId: grant.id,
+        expiresAt: new Date(Date.now() + 3600 * 1000),
+      });
+    }
+    const res = await makeApp().request('/oauth/revoke', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: mine.token }).toString(),
+    });
+    expect(res.status).toBe(200);
+    expect(await getGrant(grant.id)).not.toBeNull();
+    const rows = (await db.execute(sql`
+      SELECT revoked_at FROM oauth_refresh_tokens WHERE family_id = ${otherFamily}
+    `)) as unknown as { revoked_at: Date | null }[];
+    expect(rows[0].revoked_at).toBeNull();
   });
 
   it('returns 200 for an unknown token', async () => {

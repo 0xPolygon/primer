@@ -8,6 +8,7 @@ import {
   revokeTokenForUser,
 } from './tokenSummary.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
+import { isFlaggedServiceAccount } from '../auth/serviceAccountRule.ts';
 
 export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.get('/api/tokens', async (c) => {
@@ -16,9 +17,9 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     return c.json(body, 200);
   });
 
-  // Minting is session-only: a bearer must not be able to mint a sibling
-  // credential and read its plaintext back. Listing and revoking stay
-  // bearer-callable (the local MCP server's logout revokes its own token).
+  // Minting and listing are session-only: a bearer must not be able to mint a
+  // sibling credential and read its plaintext back. A bearer may revoke only
+  // itself (the local MCP server's logout).
   app.post('/api/tokens', sessionOnly, async (c) => {
     const user = c.get('user');
     let raw: unknown;
@@ -27,14 +28,19 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw);
+    // A person's key defaults to 90 days. A service account's own key has no expiry
+    // unless one is given, like a key an admin makes for one (D5, D11).
+    const parsed = parseCreateTokenBody(raw, { defaultExpiry: !(await isFlaggedServiceAccount(user.id)) });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }
 
-    const result = await mintTokenForUser(user.id, parsed.name, parsed.scopes);
+    const result = await mintTokenForUser(user.id, parsed.name, parsed.scopes, parsed.expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
+    }
+    if (result === 'full_access_refused') {
+      return c.json({ error: 'invalid_scopes' }, 400);
     }
     // CRITICAL: do NOT log the token plaintext, token hash, or response body.
     return c.json(result, 201);
@@ -43,6 +49,11 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
   app.delete('/api/tokens/:id', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
+    // A bearer may revoke only itself (logout); answer as if others don't exist.
+    const auth = c.get('authorization');
+    if (auth && !(auth.kind === 'api_key' && auth.id === id)) {
+      return c.json({ error: 'not_found' }, 404);
+    }
     const found = await revokeTokenForUser(user.id, id);
     if (!found) {
       return c.json({ error: 'not_found' }, 404);

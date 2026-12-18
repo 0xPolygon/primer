@@ -13,6 +13,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { parseAdminEmails } from '../auth/admin.ts';
 import { asUserJson } from '../test/harness.ts';
+import { generateToken } from '../auth/tokens.ts';
 import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
 import type {
   ApiTokensListResponse,
@@ -178,6 +179,8 @@ describe('POST /api/service-accounts', () => {
         name: 'Glean',
         email: 'service-glean@service-accounts.invalid',
         tokens: [],
+        // An admin-created account is one whose keys an admin can mint; a client reads it from this response.
+        canMintKeys: true,
       });
       expect(Number.isNaN(Date.parse(serviceAccount.createdAt))).toBe(false);
 
@@ -240,7 +243,7 @@ describe('GET /api/service-accounts', () => {
       await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'personal' }),
+        body: JSON.stringify({ name: 'personal', scopes: ['read'] }),
       });
 
       const accounts = await listAccounts(app);
@@ -260,10 +263,20 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
     let plaintext = '';
     await withApp(async (app) => {
       const glean = await createServiceAccount(app, ADMIN_ID, 'Glean');
-      const res = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
+      // D11: every scope is full access, which no single key of a service account holds.
+      const refused = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
         body: JSON.stringify({ name: 'glean-connector', scopes: API_TOKEN_SCOPES }),
+      });
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { error: string }).error).toBe('invalid_scopes');
+      expect(await db.select().from(apiTokens)).toHaveLength(0);
+
+      const res = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
+        method: 'POST',
+        headers: asUserJson(ADMIN_ID),
+        body: JSON.stringify({ name: 'glean-connector', scopes: API_TOKEN_SCOPES.filter((s) => s !== 'documents:delete') }),
       });
       expect(res.status).toBe(201);
       const body = (await res.json()) as CreateTokenResponse;
@@ -332,6 +345,86 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
   });
 });
 
+describe('a principal flagged by the sign-in claim', () => {
+  // It signs in through the identity provider, so its id never starts with the service prefix.
+  const CLAIMED_ID = 'idp-sub-claimed';
+
+  async function seedClaimedPrincipalWithKey(): Promise<string> {
+    await db
+      .insert(users)
+      .values({ id: CLAIMED_ID, email: 'claimed@example.com', displayName: 'Claimed', isServiceAccount: true });
+    const key = generateToken();
+    const id = uuidv7();
+    await db.insert(apiTokens).values({
+      id,
+      userId: CLAIMED_ID,
+      name: 'old key',
+      tokenHash: key.tokenHash,
+      tokenPrefix: key.tokenPrefix,
+      scopes: [...API_TOKEN_SCOPES],
+    });
+    return id;
+  }
+
+  it('cannot be minted a key by an admin, which would act as it without its session', async () => {
+    await seedClaimedPrincipalWithKey();
+    await withApp(async (app) => {
+      const res = await app.request(`/api/service-accounts/${CLAIMED_ID}/tokens`, {
+        method: 'POST',
+        headers: asUserJson(ADMIN_ID),
+        body: JSON.stringify({ name: 'minted-by-admin', scopes: ['documents:read'] }),
+      });
+      expect(res.status).toBe(404);
+    });
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.name, 'minted-by-admin'))).toHaveLength(0);
+  });
+
+  it('is listed as one whose keys an admin cannot mint, unlike an admin-created account', async () => {
+    await seedClaimedPrincipalWithKey();
+    await withApp(async (app) => {
+      await createServiceAccount(app, ADMIN_ID, 'Glean');
+      const accounts = await listAccounts(app);
+      expect(accounts.map((a) => [a.id, a.canMintKeys])).toEqual([
+        [CLAIMED_ID, false],
+        ['service-glean', true],
+      ]);
+    });
+  });
+
+  it('is still listed, and an admin can still revoke its key', async () => {
+    const keyId = await seedClaimedPrincipalWithKey();
+    await withApp(async (app) => {
+      const listed = (await listAccounts(app)).find((a) => a.id === CLAIMED_ID);
+      expect(listed?.tokens.map((k) => k.id)).toEqual([keyId]);
+
+      const res = await app.request(`/api/service-accounts/${CLAIMED_ID}/tokens/${keyId}`, {
+        method: 'DELETE',
+        headers: asUserJson(ADMIN_ID),
+      });
+      expect(res.status).toBe(200);
+    });
+    const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, keyId));
+    expect(row?.revokedAt).not.toBeNull();
+  });
+});
+
+describe('a service- row whose flag was cleared by hand', () => {
+  it('is refused a key by the admin mint route, so no unflagged row can hold one', async () => {
+    await db
+      .insert(users)
+      .values({ id: 'service-unflagged', email: 'unflagged@example.com', displayName: 'Unflagged', isServiceAccount: false });
+    await withApp(async (app) => {
+      const res = await app.request('/api/service-accounts/service-unflagged/tokens', {
+        method: 'POST',
+        headers: asUserJson(ADMIN_ID),
+        body: JSON.stringify({ name: 'minted-by-admin', scopes: ['documents:read'] }),
+      });
+      expect(res.status).toBe(404);
+    });
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, 'service-unflagged'))).toHaveLength(0);
+  });
+});
+
 describe('DELETE /api/service-accounts/:accountId/tokens/:tokenId', () => {
   it('revokes a service token; the bearer then gets 401', async () => {
     let plaintext = '';
@@ -361,7 +454,7 @@ describe('DELETE /api/service-accounts/:accountId/tokens/:tokenId', () => {
       const personalRes = await app.request('/api/tokens', {
         method: 'POST',
         headers: asUserJson(ADMIN_ID),
-        body: JSON.stringify({ name: 'personal' }),
+        body: JSON.stringify({ name: 'personal', scopes: ['read'] }),
       });
       const personal = (await personalRes.json()) as CreateTokenResponse;
 

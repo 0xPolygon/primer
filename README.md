@@ -42,8 +42,10 @@ under MIT or Apache-2.0, and you can run your own instance.
   organization. A published version can also be shared with people outside the
   organization, who sign in with a code sent to their email.
 - **Agent access.** A remote MCP endpoint (`/mcp`, OAuth 2.1), a stdio MCP
-  server published to npm, and a REST API with scoped personal and service
-  tokens.
+  server published to npm, and a REST API. Everything acting for you is a
+  named, scoped, revocable authorization (an OAuth grant or an API key), listed
+  at `/settings/tokens`, and what it writes is attributed to it ("Alice via
+  an agent platform").
 - **Document events.** Interactive documents can submit structured events
   (for example, a form answer), which the owner's tooling reads back over the
   API or a live stream. See [the events loop guide](docs/development/events-loop.md).
@@ -109,10 +111,24 @@ Vite) are two processes, and Vite forwards `/api`, `/auth` and `/companion`
 to the API. Point API clients and MCP clients at port 3000. In production, one
 process serves both.
 
-To reach the API from other tools such as curl or an MCP client, create a
-token at <http://localhost:5173/settings/tokens> and send it as
-`Authorization: Bearer <token>`. Requests with a token don't need the
+To reach the API from other tools such as curl or an MCP client, create an API
+key at <http://localhost:5173/settings/tokens> and send it as
+`Authorization: Bearer <token>`. Requests with a key don't need the
 `x-primer-csrf` header.
+
+A key holds the scope bundles you tick: `read`, `write` (including folders),
+`share` (collaborators and making documents visible to the organization),
+`share_external` and `delete`. The "Full access" switch ticks all of them,
+except for a service account, where no single key or grant holds full access. New
+keys expire after 90 days unless you pick another expiry, or none; a service account's own key has no
+default expiry. OAuth
+clients (the remote MCP connector, the stdio MCP server's browser sign-in) get the same five
+bundles on a consent page (`read`, `write` and `share` ticked) and show up in
+the same list, where you can rename, narrow or revoke them. Documents created through an authorization are private
+unless the request sends `visibility: "org"` (and the authorization holds
+`share`). A bearer caller may name the agent acting through it with a
+`Primer-Agent: <id>; label="Researcher"` header, which is recorded and shown
+with the write but never used for access.
 
 ### Useful scripts
 
@@ -159,6 +175,8 @@ them from `.env`. [`.env.example`](.env.example) lists every option with notes.
 | `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | none | OpenID Connect client, required when `AUTH_MODE=okta` |
 | `AUTH_BASE_URL` | none | The public URL of your instance. Required when `AUTH_MODE=okta`; also used for sign-in redirects, links in emails, and secure cookies |
 | `OAUTH_ISSUER` | `AUTH_BASE_URL` | Issuer advertised to remote MCP clients |
+| `SERVICE_ACCOUNT_CLAIM`, `SERVICE_ACCOUNT_CLAIM_VALUE` | none | Flag a principal as a service account at sign-in when this ID token claim equals (or, for a list, holds) this value. Set both or neither. See [service accounts from the sign-in claim](docs/operations/service-account-claim.md) |
+| `OKTA_EXTRA_SCOPES` | none | Extra OAuth scopes, separated by spaces, requested at sign-in in addition to `openid profile email` (for example `groups`) |
 | `ADMIN_EMAILS` | none | Comma-separated admin emails. Admins can create service accounts (one for each AI tool, such as Claude or Glean) and their tokens |
 | `SESSION_TTL_DAYS` | `14` | How long a browser session lasts |
 | `SESSION_COOKIE_NAME` | `primer_sid` | Session cookie name |
@@ -186,11 +204,14 @@ To run it, you need:
 - **An OpenID Connect provider** for sign-in: `AUTH_MODE=okta` with the
   `OKTA_*` variables and `AUTH_BASE_URL`. Register
   `<AUTH_BASE_URL>/auth/callback` as the redirect URI. Primer uses standard
-  OIDC discovery with the `openid profile email` scopes. It's built and run
+  OIDC discovery with the `openid profile email` scopes, plus any in
+  `OKTA_EXTRA_SCOPES`. It's built and run
   against Okta; other OIDC providers aren't tested.
 - `NODE_ENV=production`, set in the image, which rejects `AUTH_MODE=mock`.
 
-Optionally, set `ADMIN_EMAILS` to let admins create service accounts, and the
+Optionally, set `ADMIN_EMAILS` to let admins create service accounts (see
+[provisioning](docs/operations/provision.md) to create principals and keys from
+a file), and the
 Mailgun variables to send notification emails. `/api/health` and `/api/ready` are the
 liveness and readiness checks.
 

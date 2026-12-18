@@ -1,5 +1,5 @@
 import type { Hono, MiddlewareHandler } from 'hono';
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { validate as isUuid } from 'uuid';
 import type { AppVariables } from '../app.ts';
 import type {
@@ -22,10 +22,24 @@ export const MAX_SERVICE_ACCOUNT_NAME_LENGTH = 64;
 const MAX_SLUG_LENGTH = 40;
 
 /**
- * Every service account id starts with this. Okta subs never do, so a service
- * account can never sign in interactively.
+ * Every service account an admin creates has an id that starts with this. The
+ * sign-in callback and provision refuse an identity-provider subject that
+ * starts with it, so no identity-provider principal can have such an id.
  */
 export const SERVICE_ACCOUNT_ID_PREFIX = 'service-';
+
+/**
+ * True for an admin-created service account, which cannot sign in. The two
+ * halves decide different things. The id prefix decides "cannot sign in": it is
+ * reserved, and the sign-in callback and provision refuse a subject that starts
+ * with it, so a principal that signs in through the identity provider (flagged
+ * by the claim) or that provision named never has such an id. The flag decides
+ * "is a service account": a row whose flag was cleared by hand is not one, so
+ * the prefix alone does not make it one.
+ */
+export function cannotSignIn(row: { id: string; isServiceAccount: boolean }): boolean {
+  return row.isServiceAccount && row.id.startsWith(SERVICE_ACCOUNT_ID_PREFIX);
+}
 
 /**
  * Service accounts have no mailbox. `.invalid` is reserved (RFC 2606) and can
@@ -83,17 +97,18 @@ async function listServiceAccounts(): Promise<ServiceAccountSummary[]> {
     name: r.name,
     email: r.email,
     createdAt: r.createdAt.toISOString(),
+    canMintKeys: cannotSignIn({ id: r.id, isServiceAccount: true }),
     tokens: tokens.get(r.id) ?? [],
   }));
 }
 
-async function serviceAccountExists(id: string): Promise<boolean> {
+async function findUser(id: string): Promise<{ id: string; isServiceAccount: boolean } | undefined> {
   const [row] = await db
-    .select({ id: users.id })
+    .select({ id: users.id, isServiceAccount: users.isServiceAccount })
     .from(users)
-    .where(and(eq(users.id, id), eq(users.isServiceAccount, true)))
+    .where(eq(users.id, id))
     .limit(1);
-  return row !== undefined;
+  return row;
 }
 
 /**
@@ -107,6 +122,13 @@ async function serviceAccountExists(id: string): Promise<boolean> {
  * accounts, even one whose user is on the admin allowlist. Service tokens
  * must be minted with explicit scopes: one identity acting for many people
  * should hold only the permissions it needs.
+ *
+ * The routes differ in reach. Minting serves only accounts that cannot sign in
+ * (cannotSignIn): a key minted here would act as that principal without its
+ * session, which is wrong for a principal that signs in through the identity
+ * provider and is flagged by the claim, or that provision named. Listing and
+ * revoking reach every flagged principal: revoking only reduces access, and it
+ * is the hand fix for a key that holds more than it should.
  */
 export function registerServiceAccountRoutes(
   app: Hono<{ Variables: AppVariables }>,
@@ -160,6 +182,7 @@ export function registerServiceAccountRoutes(
         name: row.name,
         email: row.email,
         createdAt: row.createdAt.toISOString(),
+        canMintKeys: cannotSignIn({ id: row.id, isServiceAccount: true }),
         tokens: [],
       },
     };
@@ -168,7 +191,9 @@ export function registerServiceAccountRoutes(
 
   app.post('/api/service-accounts/:accountId/tokens', sessionOnly, adminOnly, async (c) => {
     const accountId = c.req.param('accountId');
-    if (!(await serviceAccountExists(accountId))) {
+    // A principal that can sign in answers 404 here, the same as a person or an unknown id.
+    const account = await findUser(accountId);
+    if (account === undefined || !cannotSignIn(account)) {
       return c.json({ error: 'not_found' }, 404);
     }
     let raw: unknown;
@@ -177,7 +202,7 @@ export function registerServiceAccountRoutes(
     } catch {
       return c.json({ error: 'invalid_name' }, 400);
     }
-    const parsed = parseCreateTokenBody(raw);
+    const parsed = parseCreateTokenBody(raw, { defaultExpiry: false });
     if (!parsed.ok) {
       return c.json({ error: parsed.error }, 400);
     }
@@ -185,9 +210,13 @@ export function registerServiceAccountRoutes(
       return c.json({ error: 'scopes_required' }, 400);
     }
 
-    const result = await mintTokenForUser(accountId, parsed.name, parsed.scopes);
+    const result = await mintTokenForUser(accountId, parsed.name, parsed.scopes, parsed.expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
+    }
+    // D11: no single key of a service account holds full access, in any form.
+    if (result === 'full_access_refused') {
+      return c.json({ error: 'invalid_scopes' }, 400);
     }
     // CRITICAL: do NOT log the token plaintext, token hash, or response body.
     return c.json(result, 201);
@@ -195,9 +224,10 @@ export function registerServiceAccountRoutes(
 
   app.delete('/api/service-accounts/:accountId/tokens/:tokenId', sessionOnly, adminOnly, async (c) => {
     const accountId = c.req.param('accountId');
-    // The account check keeps this route from revoking a person's token: a
-    // human user id is never a service account, so it answers 404.
-    if (!(await serviceAccountExists(accountId))) {
+    // The flag check keeps this route to service accounts: a principal that is not
+    // flagged answers 404. Every flagged principal is reached, including one that
+    // signs in and a person flagged by mistake, because revoking only reduces access.
+    if (!(await findUser(accountId))?.isServiceAccount) {
       return c.json({ error: 'not_found' }, 404);
     }
     const tokenId = c.req.param('tokenId');

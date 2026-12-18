@@ -24,7 +24,6 @@ import { registerVersionRoutes } from './routes/versions.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerMeRoute } from './routes/me.ts';
 import { registerUserRoutes } from './routes/users.ts';
-import { registerDeviceRoutes } from './routes/device.ts';
 import { registerTokenRoutes } from './routes/tokens.ts';
 import { registerServiceAccountRoutes } from './routes/serviceAccounts.ts';
 import { parseAdminEmails } from './auth/admin.ts';
@@ -34,18 +33,38 @@ import { registerFolderRoutes } from './routes/folders.ts';
 import { registerDocumentFolderRoutes } from './routes/documentFolder.ts';
 import { registerLibraryRoute } from './routes/library.ts';
 import { registerOAuthRoutes } from './auth/oauth/routes.ts';
+import { hostedPlatform } from './auth/oauth/clients.ts';
 import { registerMcpRoute } from './mcp/routes.ts';
 import { registerHealthRoutes, type DatabaseCheck } from './routes/health.ts';
 import type { Storage } from './storage/types.ts';
 import type { Notifier } from './notifications/notifier.ts';
 import type { OktaAdapter } from './auth/okta.ts';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+import type { ServiceAccountClaimSetting } from './auth/serviceAccountClaim.ts';
+import { registerAuthorizationRoutes } from './routes/authorizations.ts';
+import { agentHeaderMiddleware } from './middleware/agentHeader.ts';
+import type { ApiTokenScope, Provenance } from '@polygonlabs/primer-api-types';
+
+/** The principal a request acts for, and how it reached Primer. */
+export type AuthUser = { id: string; email: string; displayName: string; via: Provenance };
 
 export type AppVariables = {
-  user: { id: string; email: string; displayName: string };
+  user: AuthUser;
   authMethod?: 'bearer' | 'cookie' | 'mock';
-  /** Set only for scoped API tokens; absent = unrestricted. See auth/scopes.ts. */
+  /** Always set for a bearer (every key and grant is scoped); absent for a
+   *  session. See auth/scopes.ts. */
   tokenScopes?: readonly ApiTokenScope[];
+  /** The bearer's credential; absent for a session. `id` is api_tokens.id or
+   *  the grant id. */
+  authorization?: {
+    kind: 'api_key' | 'oauth_grant';
+    id: string;
+    label: string;
+    resourcePath?: '/' | '/mcp';
+  };
+  /** Set on a recheck of an open connection: resolve, don't slide the session. */
+  validateOnly?: boolean;
+  /** A session cookie to send with the response (the session slid). */
+  setCookie?: string;
 };
 
 export interface AppDeps {
@@ -55,7 +74,8 @@ export interface AppDeps {
   oktaAdapter?: OktaAdapter;            // NEW
   authCookieName?: string;              // NEW; defaults to 'primer_sid'
   authStateCookieName?: string;         // NEW; defaults to 'primer_auth_state'
-  authBaseUrl?: string;                 // NEW; base URL used in device verification links
+  authBaseUrl?: string;                 // base URL; also the OAuth issuer
+  serviceAccountClaim?: ServiceAccountClaimSetting; // flags a principal at sign-in; unset flags nobody
   adminEmails?: string[];               // normalized allowlist; defaults to ADMIN_EMAILS env
   checkDatabase?: DatabaseCheck;        // /api/ready probe; defaults to `select 1`
 }
@@ -70,8 +90,12 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
     ''
   ).replace(/\/$/, '');
 
+  // A half-set hosted platform config fails here, at start-up.
+  hostedPlatform();
+
   const resolver = deps.userResolver ?? mockResolver;
   app.use('*', authMiddleware(resolver, issuer.length > 0 ? { issuer } : undefined));
+  app.use('*', agentHeaderMiddleware);
   app.use('*', scopeMiddleware);
   app.use('*', csrfMiddleware);
 
@@ -102,7 +126,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerMermaidAssetRoute(app);
   registerThreadRoutes(app, deps);
   registerCommentRoutes(app, deps);
-  registerEventRoutes(app);
+  registerEventRoutes(app, { resolver });
   registerFolderRoutes(app);
   registerDocumentFolderRoutes(app);
   registerLibraryRoute(app);
@@ -112,9 +136,9 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   const adminEmails = deps.adminEmails ?? parseAdminEmails(process.env.ADMIN_EMAILS);
   registerMeRoute(app, { adminEmails });
   registerUserRoutes(app);
-  registerDeviceRoutes(app, { baseUrl: deps.authBaseUrl ?? process.env.AUTH_BASE_URL ?? '' });
   registerTokenRoutes(app);
   registerServiceAccountRoutes(app, { adminEmails });
+  registerAuthorizationRoutes(app);
 
   if (issuer.length > 0) {
     registerOAuthRoutes(app, {

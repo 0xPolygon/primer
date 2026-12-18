@@ -17,6 +17,9 @@
 // can widen its own or anyone's access by submitting one.
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
+import type { AuthUser } from '../app.ts';
+import type { Provenance } from '@polygonlabs/primer-api-types';
+import { viaDTO } from './provenance.ts';
 import {
   EVENT_NAMESPACE_RE,
   EVENT_TYPE_RE,
@@ -25,8 +28,12 @@ import {
   MAX_EVENT_PAYLOAD_BYTES,
   MAX_EVENTS_PER_BATCH,
   isEventAudience,
+  PRIMER_EVENT_NAMESPACE,
   type EventAudience,
   type EventRowDTO,
+  type PrimerEventPayloads,
+  type PrimerEventType,
+  type RecordPerson,
 } from '@polygonlabs/primer-api-types';
 import {
   canRead,
@@ -161,6 +168,12 @@ export async function validateVersionFilter(
 
 // ───────────────────────── Batch validation ─────────────────────────
 
+/** `primer` and everything beneath it hold Primer's own events (D16): no
+ *  client (page, REST or MCP) writes there. */
+function isReservedNamespace(namespace: string): boolean {
+  return namespace === PRIMER_EVENT_NAMESPACE || namespace.startsWith(`${PRIMER_EVENT_NAMESPACE}/`);
+}
+
 export interface ValidatedEvent {
   namespace: string;
   type: string;
@@ -210,6 +223,12 @@ export function validateEventBatch(raw: unknown): BatchValidation {
       return {
         ok: false,
         message: `events[${i}].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")`,
+      };
+    }
+    if (isReservedNamespace(e.namespace)) {
+      return {
+        ok: false,
+        message: `events[${i}].namespace "${PRIMER_EVENT_NAMESPACE}" is reserved for Primer's own events`,
       };
     }
     if (
@@ -289,6 +308,7 @@ interface EventDbRow {
   type: string;
   payload: unknown;
   createdAt: Date | string;
+  via: Provenance | null;
 }
 
 function rowToDTO(r: EventDbRow): EventRowDTO {
@@ -301,6 +321,7 @@ function rowToDTO(r: EventDbRow): EventRowDTO {
     type: r.type,
     payload: r.payload,
     createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : new Date(r.createdAt).toISOString(),
+    via: viaDTO(r.via),
   };
   // Emitted only when the writer declared it (matches the wire contract's
   // optional field — consumers key on id, never on this).
@@ -311,8 +332,30 @@ function rowToDTO(r: EventDbRow): EventRowDTO {
 const SELECT_COLUMNS = sql`
   id, document_id AS "documentId", version_id AS "versionId",
   author_id AS "authorId", audience, namespace, type, payload,
-  created_at AS "createdAt"
+  created_at AS "createdAt", via
 `;
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function insertRows(
+  tx: Tx,
+  documentId: string,
+  author: AuthUser,
+  batch: Pick<ValidatedEvent, 'namespace' | 'type' | 'audience' | 'payloadJson' | 'versionId'>[],
+): Promise<EventRowDTO[]> {
+  const viaJson = JSON.stringify(author.via);
+  const rows: EventRowDTO[] = [];
+  for (const ev of batch) {
+    const [row] = (await tx.execute(sql`
+      INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
+      VALUES (${documentId}, ${ev.versionId}, ${author.id}, ${ev.audience},
+              ${ev.namespace}, ${ev.type}, ${ev.payloadJson}::jsonb, ${viaJson}::jsonb)
+      RETURNING ${SELECT_COLUMNS}
+    `)) as unknown as EventDbRow[];
+    rows.push(rowToDTO(row));
+  }
+  return rows;
+}
 
 /** Inserts a validated batch in ONE transaction, in array order. Sequential
  *  inserts inside the transaction guarantee strictly increasing (not
@@ -321,29 +364,75 @@ const SELECT_COLUMNS = sql`
  *  logical write across several events without losing all-or-nothing. */
 export async function insertEventBatch(
   documentId: string,
-  authorId: string,
+  author: AuthUser,
   batch: ValidatedEvent[],
 ): Promise<EventRowDTO[]> {
-  return db.transaction(async (tx) => {
-    const rows: EventRowDTO[] = [];
-    for (const ev of batch) {
-      const [row] = (await tx.execute(sql`
-        INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload)
-        VALUES (${documentId}, ${ev.versionId}, ${authorId}, ${ev.audience},
-                ${ev.namespace}, ${ev.type}, ${ev.payloadJson}::jsonb)
-        RETURNING ${SELECT_COLUMNS}
-      `)) as unknown as EventDbRow[];
-      rows.push(rowToDTO(row));
+  return db.transaction((tx) => insertRows(tx, documentId, author, batch));
+}
+
+// ───────────────────────── The write record (D7) ─────────────────────────
+// A change to who can see or do something, and every other write whose
+// record no returned column carries, is recorded as one event in the
+// server-only `primer` namespace, carrying `via`. Audience `author`: the
+// acting principal and the document owner read it.
+
+export interface ChangeRecord<T extends PrimerEventType = PrimerEventType> {
+  documentId: string;
+  /** The version the change concerns, when there is one. */
+  versionId?: string;
+  type: T;
+  payload: PrimerEventPayloads[T];
+}
+
+/** A person as a record names them. */
+export function recordPerson(u: { id: string; email: string; displayName: string }): RecordPerson {
+  return { id: u.id, email: u.email, name: u.displayName };
+}
+
+export type RecordChange = <T extends PrimerEventType>(record: ChangeRecord<T>) => void;
+
+/** Runs `fn` in a transaction and writes the records it adds in that same
+ *  transaction, so a change never commits without its record. Open streams
+ *  get the rows after commit. */
+export async function transactionWithRecord<T>(
+  author: AuthUser,
+  fn: (tx: Tx, record: RecordChange) => Promise<T>,
+): Promise<T> {
+  let records: ChangeRecord[] = [];
+  let written: EventRowDTO[] = [];
+  const value = await db.transaction(async (tx) => {
+    records = [];
+    written = [];
+    const result = await fn(tx, (r) => {
+      records.push(r as ChangeRecord);
+    });
+    for (const r of records) {
+      written.push(
+        ...(await insertRows(tx, r.documentId, author, [
+          {
+            namespace: PRIMER_EVENT_NAMESPACE,
+            type: r.type,
+            audience: 'author',
+            payloadJson: JSON.stringify(r.payload),
+            versionId: r.versionId ?? null,
+          },
+        ])),
+      );
     }
-    return rows;
+    return result;
   });
+  for (const row of written) publishDocEvents(row.documentId, [row]);
+  return value;
 }
 
 // ───────────────────────── Filters ─────────────────────────
 
 export interface EventFilters {
   /** Exact namespace, or the one glob form this API owns: a trailing `/*`
-   *  matches the namespace and every sub-namespace beneath it. */
+   *  matches the namespace and every sub-namespace beneath it. Unset reads
+   *  every namespace except Primer's own (`primer` and beneath it), which a
+   *  reader gets only by naming it, so clients that read before Primer
+   *  wrote events see the same rows. */
   namespace?: string;
   /** Exact type. */
   type?: string;
@@ -388,6 +477,8 @@ export function eventMatchesFilters(
     } else if (row.namespace !== filters.namespace) {
       return false;
     }
+  } else if (isReservedNamespace(row.namespace)) {
+    return false;
   }
   if (filters.type !== undefined && row.type !== filters.type) return false;
   return true;
@@ -463,6 +554,10 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
     } else {
       conditions.push(sql`namespace = ${filters.namespace}`);
     }
+  } else {
+    conditions.push(
+      sql`NOT (namespace = ${PRIMER_EVENT_NAMESPACE} OR namespace LIKE ${`${PRIMER_EVENT_NAMESPACE}/%`})`,
+    );
   }
   if (filters.type !== undefined) conditions.push(sql`type = ${filters.type}`);
 

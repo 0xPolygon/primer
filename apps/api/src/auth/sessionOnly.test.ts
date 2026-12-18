@@ -16,7 +16,7 @@ import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
 /**
  * Credential-management routes refuse bearer auth: a token — even an admin's
  * own personal token, or a service account's token — can't mint a sibling
- * credential, approve a device login, or manage service accounts.
+ * credential or manage service accounts.
  */
 
 const SERVICE_ACCOUNT_ID = 'service-claude';
@@ -47,11 +47,10 @@ async function mint(app: ReturnType<typeof createApp>, kind: MintKind): Promise<
     {
       method: 'POST',
       headers: asUserJson(ADMIN_ID),
-      // Service tokens must be scoped; the personal token stays unrestricted.
       body: JSON.stringify(
         kind === 'service'
           ? { name: 'session-only-test', scopes: ['documents:read'] }
-          : { name: 'session-only-test' },
+          : { name: 'session-only-test', scopes: ['read'] },
       ),
     },
   );
@@ -84,19 +83,14 @@ describe('session-only routes', () => {
     ['personal token of an admin', 'personal'],
     ['service token', 'service'],
   ] as const)('%s gets 403 on every credential-management route', async (_label, kind) => {
-    // An unrestricted token is stopped by sessionOnly; a scoped one already
-    // by the scope check, since none of these routes has a scope.
-    const expectedError = kind === 'personal' ? 'session_required' : 'insufficient_scope';
     await withApp(async (app) => {
       const { token, summary } = await mint(app, kind);
       const routes: [string, string, unknown?][] = [
-        ['POST', '/api/tokens', { name: 'sibling' }],
+        ['POST', '/api/tokens', { name: 'sibling', scopes: ['read'] }],
         ['GET', '/api/service-accounts'],
         ['POST', '/api/service-accounts', { name: 'Sibling' }],
         ['POST', `/api/service-accounts/${SERVICE_ACCOUNT_ID}/tokens`, { name: 'sibling', scopes: ['documents:read'] }],
         ['DELETE', `/api/service-accounts/${SERVICE_ACCOUNT_ID}/tokens/${summary.id}`],
-        ['POST', '/api/device/approve', { userCode: 'ABCD-EFGH' }],
-        ['POST', '/api/device/deny', { userCode: 'ABCD-EFGH' }],
         ['GET', '/api/admin/stats'],
       ];
       for (const [method, path, body] of routes) {
@@ -106,7 +100,7 @@ describe('session-only routes', () => {
           body: body === undefined ? undefined : JSON.stringify(body),
         });
         expect({ method, path, status: res.status }).toEqual({ method, path, status: 403 });
-        expect(((await res.json()) as { error: string }).error).toBe(expectedError);
+        expect(((await res.json()) as { error: string }).error).toBe('session_required');
       }
 
       // Nothing was minted, created or revoked by the rejected calls.
@@ -117,41 +111,14 @@ describe('session-only routes', () => {
     });
   });
 
-  it('a bearer cannot approve a device login started by someone else', async () => {
-    await withApp(async (app) => {
-      const { token } = await mint(app, 'service');
-      const start = await app.request('/api/device/authorize', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-      });
-      const { deviceCode, userCode } = (await start.json()) as { deviceCode: string; userCode: string };
-
-      const approve = await app.request('/api/device/approve', {
-        method: 'POST',
-        headers: bearerJson(token),
-        body: JSON.stringify({ userCode }),
-      });
-      expect(approve.status).toBe(403);
-
-      const poll = await app.request('/api/device/token', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ deviceCode }),
-      });
-      expect(poll.status).toBe(400);
-      expect(((await poll.json()) as { error: string }).error).toBe('authorization_pending');
-    });
-  });
-
-  it('session callers keep access; bearers can still list and revoke their own tokens', async () => {
+  it('session callers keep access; a bearer may revoke itself but not list tokens', async () => {
     await withApp(async (app) => {
       const stats = await app.request('/api/admin/stats', { headers: asUserJson(ADMIN_ID) });
       expect(stats.status).toBe(200);
 
       const { token, summary } = await mint(app, 'personal');
       const list = await app.request('/api/tokens', { headers: bearerJson(token) });
-      expect(list.status).toBe(200);
+      expect(list.status).toBe(403);
 
       const revoke = await app.request(`/api/tokens/${summary.id}`, {
         method: 'DELETE',

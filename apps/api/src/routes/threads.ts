@@ -1,16 +1,18 @@
 import type { Hono } from 'hono';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { v7 as uuidv7 } from 'uuid';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AppDeps } from '../app.ts';
 import { logger } from '../logger.ts';
-import type { CommentDTO, CreateThreadRequest, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { CommentDTO, CreateThreadRequest, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
 import { threads, comments, users } from '../db/schema.ts';
 import { db } from '../db/client.ts';
 import { validateAndCleanMentions } from '../notifications/mentions.ts';
 import type { Visibility } from '../lib/permissions.ts';
 import { effectiveRole, canRead, canComment, loadCollaboratorRole } from '../lib/permissions.ts';
+import { viaDTO } from '../lib/provenance.ts';
+import { transactionWithRecord } from '../lib/events.ts';
+import { createThread } from '../lib/threads.ts';
 
 async function loadDocContextForVersion(
   versionId: string,
@@ -72,6 +74,7 @@ interface ThreadRow {
   resolvedAt: Date | null;
   resolvedBy: string | null;
   resolvedByDisplayName: string | null;
+  resolvedVia: Provenance | null;
   createdAt: Date;
 }
 
@@ -85,6 +88,7 @@ interface CommentRow {
   createdAt: Date;
   updatedAt: Date | null;
   deletedAt: Date | null;
+  via: Provenance | null;
 }
 
 function commentToDTO(row: CommentRow): CommentDTO {
@@ -99,6 +103,7 @@ function commentToDTO(row: CommentRow): CommentDTO {
     updatedAt: row.updatedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     mentions: row.mentions,
+    via: viaDTO(row.via),
   };
 }
 
@@ -110,6 +115,7 @@ function threadToDTO(row: ThreadRow, threadComments: CommentRow[]): ThreadDTO {
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     resolvedBy: row.resolvedBy,
     resolvedByDisplayName: row.resolvedByDisplayName,
+    resolvedVia: viaDTO(row.resolvedVia),
     createdAt: row.createdAt.toISOString(),
     comments: threadComments.map(commentToDTO),
   };
@@ -159,6 +165,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       resolvedAt: threads.resolvedAt,
       resolvedBy: threads.resolvedBy,
       resolvedByDisplayName: users.displayName,
+      resolvedVia: threads.resolvedVia,
       createdAt: threads.createdAt,
     })
     .from(threads)
@@ -177,6 +184,7 @@ async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
       deletedAt: comments.deletedAt,
+      via: comments.via,
     })
     .from(comments)
     .innerJoin(users, eq(users.id, comments.authorId))
@@ -217,6 +225,7 @@ export function registerThreadRoutes(
         resolvedAt: threads.resolvedAt,
         resolvedBy: threads.resolvedBy,
         resolvedByDisplayName: users.displayName,
+        resolvedVia: threads.resolvedVia,
         createdAt: threads.createdAt,
       })
       .from(threads)
@@ -238,6 +247,7 @@ export function registerThreadRoutes(
               createdAt: comments.createdAt,
               updatedAt: comments.updatedAt,
               deletedAt: comments.deletedAt,
+              via: comments.via,
             })
             .from(comments)
             .innerJoin(users, eq(users.id, comments.authorId))
@@ -346,24 +356,17 @@ export function registerThreadRoutes(
     }
     const cleanedMentions = validated.mentions;
 
-    const threadId = uuidv7();
-    const commentId = uuidv7();
     const insertedAt = new Date();
 
-    await db.transaction(async (tx) => {
-      await tx.insert(threads).values({
-        id: threadId,
-        versionId,
-        anchor: payload.anchor!,
-      });
-      await tx.insert(comments).values({
-        id: commentId,
-        threadId,
-        authorId: user.id,
-        body: bodyValidation.body,
-        mentions: cleanedMentions,
-      });
+    const created = await createThread(user, {
+      documentId: ctx.docId,
+      versionId,
+      anchor: payload.anchor!,
+      body: bodyValidation.body,
+      mentions: cleanedMentions,
     });
+    if (!created) return c.json({ error: 'internal' }, 500);
+    const { threadId, commentId } = created;
 
     void deps.notifier
       .notifyComment({
@@ -397,10 +400,14 @@ export function registerThreadRoutes(
     if (authz === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (authz === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    await db
-      .update(threads)
-      .set({ resolvedAt: new Date(), resolvedBy: user.id })
-      .where(eq(threads.id, threadId));
+    await transactionWithRecord(user, async (tx, record) => {
+      const resolved = await tx
+        .update(threads)
+        .set({ resolvedAt: new Date(), resolvedBy: user.id, resolvedVia: user.via })
+        .where(and(eq(threads.id, threadId), isNull(threads.resolvedAt)))
+        .returning({ id: threads.id });
+      if (resolved.length > 0) record({ documentId: ctx.docId, type: 'thread-resolved', payload: { threadId } });
+    });
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);
@@ -420,10 +427,14 @@ export function registerThreadRoutes(
     if (authz === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (authz === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    await db
-      .update(threads)
-      .set({ resolvedAt: null, resolvedBy: null })
-      .where(eq(threads.id, threadId));
+    await transactionWithRecord(user, async (tx, record) => {
+      const reopened = await tx
+        .update(threads)
+        .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
+        .where(and(eq(threads.id, threadId), isNotNull(threads.resolvedAt)))
+        .returning({ id: threads.id });
+      if (reopened.length > 0) record({ documentId: ctx.docId, type: 'thread-reopened', payload: { threadId } });
+    });
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);

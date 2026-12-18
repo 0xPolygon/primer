@@ -6,6 +6,13 @@ export interface CookieOpts {
   path?: string;
 }
 
+/** The session cookie's options. Secure when COOKIE_SECURE=true or AUTH_BASE_URL is https
+ *  (decoupled from NODE_ENV, so an HTTPS deploy without it keeps the flag). */
+export function sessionCookieOpts(maxAgeSec: number): CookieOpts {
+  const secure = process.env.COOKIE_SECURE === 'true' || (process.env.AUTH_BASE_URL ?? '').startsWith('https://');
+  return { maxAge: Math.max(0, Math.floor(maxAgeSec)), httpOnly: true, secure, sameSite: 'lax', path: '/' };
+}
+
 export function parseCookie(header: string | null, name: string): string | null {
   if (!header) return null;
   const parts = header.split(/;\s*/);

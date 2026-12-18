@@ -1,9 +1,13 @@
 import type { Context } from 'hono';
-import type { AppVariables } from '../app.ts';
-import { parseCookie } from './cookies.ts';
-import { lookupSession, refreshSessionIfStale } from './session.ts';
+import type { Provenance } from '@polygonlabs/primer-api-types';
+import type { AppVariables, AuthUser } from '../app.ts';
+import { sessionProvenance } from '../lib/provenance.ts';
+import { parseCookie, serializeCookie, sessionCookieOpts } from './cookies.ts';
+import { lookupSession, refreshSessionIfStale, sessionDueToSlide } from './session.ts';
 
-export type ResolvedUser = AppVariables['user'];
+/** What a resolver returns. Bearer resolvers always set `via`; for any other
+ *  method authMiddleware fills in session provenance. */
+export type ResolvedUser = Omit<AuthUser, 'via'> & { via?: Provenance };
 
 export type UserResolver = (
   c: Context<{ Variables: AppVariables }>
@@ -71,9 +75,22 @@ export function makeOktaResolver(opts: OktaResolverOptions): UserResolver {
     if (!sid) return null;
     const found = await lookupSession(sid);
     if (!found) return null;
-    // Sliding refresh — fire and forget; refresh failures don't break the request.
-    void refreshSessionIfStale(sid).catch(() => undefined);
+    // Sliding refresh; refresh failures don't break the request. Not for a
+    // recheck of an open connection (auth/revocation.ts): that only validates.
+    // When the session slides, the browser gets the cookie again with a fresh
+    // Max-Age, or it would drop the cookie at login + 14 days.
+    if (!c.get('validateOnly')) {
+      if (sessionDueToSlide(found.session.expiresAt)) {
+        const expiresAt = await refreshSessionIfStale(sid).catch(() => null);
+        if (expiresAt && expiresAt > found.session.expiresAt) {
+          const maxAge = (expiresAt.getTime() - Date.now()) / 1000;
+          c.set('setCookie', serializeCookie(opts.cookieName, sid, sessionCookieOpts(maxAge)));
+        }
+      } else {
+        void refreshSessionIfStale(sid).catch(() => undefined);
+      }
+    }
     c.set('authMethod', 'cookie');
-    return found.user;
+    return { ...found.user, via: sessionProvenance(found.user.id) };
   };
 }

@@ -13,7 +13,8 @@ import { createApp } from '../app.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
-import { documents, documentCollaborators, users, versions } from '../db/schema.ts';
+import { apiTokens, documents, documentCollaborators, users, versions } from '../db/schema.ts';
+import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import type { Notifier } from '../notifications/notifier.ts';
 import type {
   CollaboratorRole,
@@ -21,9 +22,10 @@ import type {
   EventsListResponse,
   SendEventsResponse,
 } from '@polygonlabs/primer-api-types';
+import { PRIMER_EVENT_NAMESPACE } from '@polygonlabs/primer-api-types';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
-import { publishDocEvents } from '../lib/events.ts';
+import { eventMatchesFilters, publishDocEvents } from '../lib/events.ts';
 
 class NullNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -186,6 +188,25 @@ describe('POST /api/documents/:id/events — batch write', () => {
         expect(status).toBe(400);
       }
       expect((await listAll(app, documentId, OWNER)).events).toHaveLength(0);
+    });
+  });
+
+  it('refuses a client write in the `primer` namespace or beneath it (D16)', async () => {
+    await withCredentialApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const key = await seedKey(OWNER, 'padd', ['events:write']);
+      for (const namespace of ['primer', 'primer/anything']) {
+        for (const headers of [asUserJson(OWNER), bearer(key.token)]) {
+          const res = await app.request(`/api/documents/${documentId}/events`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ events: [ev({ namespace })] }),
+          });
+          expect(res.status, namespace).toBe(400);
+        }
+      }
+      // `primerx` is an ordinary namespace.
+      expect((await postEvents(app, documentId, OWNER, [ev({ namespace: 'primerx' })])).status).toBe(201);
     });
   });
 
@@ -449,6 +470,28 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
         app, documentId, OWNER, `?namespace=${encodeURIComponent('padd/*')}&type=export`,
       );
       expect(combined.events.map((r) => r.namespace)).toEqual(['padd']);
+    });
+  });
+
+  it("leaves Primer's own `primer` rows out of a read that names no namespace; naming it returns them", async () => {
+    await withApp(async (app) => {
+      // The upload itself is recorded as a `primer` row.
+      const { documentId } = await uploadFixture(app);
+      await postEvents(app, documentId, OWNER, [ev({ namespace: 'padd', type: 'export' })]);
+
+      const plain = await listAll(app, documentId, OWNER);
+      expect(plain.events.map((r) => r.namespace)).toEqual(['padd']);
+      for (const ns of [PRIMER_EVENT_NAMESPACE, `${PRIMER_EVENT_NAMESPACE}/*`]) {
+        const named = await listAll(app, documentId, OWNER, `?namespace=${encodeURIComponent(ns)}`);
+        expect(named.events.length).toBeGreaterThan(0);
+        expect(named.events.every((r) => r.namespace === PRIMER_EVENT_NAMESPACE)).toBe(true);
+      }
+
+      // Live rows on the stream pass the same test.
+      expect(eventMatchesFilters({ namespace: PRIMER_EVENT_NAMESPACE, type: 'x' }, {})).toBe(false);
+      expect(eventMatchesFilters({ namespace: `${PRIMER_EVENT_NAMESPACE}/sub`, type: 'x' }, {})).toBe(false);
+      expect(eventMatchesFilters({ namespace: 'primers', type: 'x' }, {})).toBe(true);
+      expect(eventMatchesFilters({ namespace: PRIMER_EVENT_NAMESPACE, type: 'x' }, { namespace: PRIMER_EVENT_NAMESPACE })).toBe(true);
     });
   });
 
@@ -898,6 +941,33 @@ describe('publish flow primitives (issue #78 identity requirements)', () => {
       ]);
       expect(write.status).toBe(201);
       expect(write.body.events[0].authorId).toBe(reviewerId);
+    });
+  });
+});
+
+describe('via on the events API', () => {
+  it('records the session or authorization that wrote each event', async () => {
+    await withCredentialApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const post = async (headers: Record<string, string>): Promise<EventRowDTO> => {
+        const res = await app.request(`/api/documents/${documentId}/events`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ events: [ev()] }),
+        });
+        expect(res.status).toBe(201);
+        return ((await res.json()) as SendEventsResponse).events[0];
+      };
+
+      expect((await post(asUserJson(OWNER))).via).toEqual({ kind: 'session', authId: null, label: null, agent: null });
+
+      const key = await seedKey(OWNER, 'padd', ['events:write']);
+      const viaKey = await post(bearer(key.token));
+      expect(viaKey.via).toEqual({ kind: 'api_key', authId: key.id, label: 'padd', agent: null });
+
+      await db.update(apiTokens).set({ name: 'renamed' }).where(eq(apiTokens.id, key.id));
+      const listed = await listAll(app, documentId, OWNER);
+      expect(listed.events.find((e) => e.id === viaKey.id)?.via?.label).toBe('padd');
     });
   });
 });
