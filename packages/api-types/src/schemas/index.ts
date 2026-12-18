@@ -4,3 +4,4 @@
 export { ApiErrorBody } from './errors.js';
 export { FolderNameRequest, SetDocumentFolderRequest } from './folders.js';
 export { UploadForm } from './upload.js';
+export { AddVersionForm, DocumentPatchRequest, VersionNote, VersionPatchRequest } from './documents.js';

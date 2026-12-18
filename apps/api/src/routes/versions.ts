@@ -1,11 +1,15 @@
 import type { Hono } from 'hono';
+import type { z } from 'zod';
 
 import { and, eq, sql } from 'drizzle-orm';
 
 import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
 
+import { VersionPatchRequest } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { db } from '../db/client.ts';
 import { documents, versions } from '../db/schema.ts';
@@ -14,35 +18,31 @@ import {
   canRead, canEdit, effectiveRole, loadCollaboratorRole
 
 } from '../lib/permissions.ts';
+import { validateJsonBody } from '../lib/validate.ts';
+
+// What a refused note edit receives: the literals the route has always sent.
+// A schema issue only selects which one.
+const invalidBody = (message: string): Refusal => ({ status: 400, body: { error: 'invalid_body', message } });
+const MALFORMED = invalidBody('JSON parse failed');
+const NOTE_REQUIRED = invalidBody('versionNote required (string or null)');
+const NOTE_TOO_LONG = invalidBody('versionNote must be ≤500 chars');
+const NOTE_NOT_STRING = invalidBody('versionNote must be string or null');
+
+// A body that is not an object has no versionNote, so it is answered as missing.
+function noteRefusal(error: z.ZodError): Refusal {
+  const issue = error.issues.find((i) => i.path[0] === 'versionNote');
+  if (!issue || issue.code === 'custom') return NOTE_REQUIRED;
+  return issue.code === 'invalid_type' ? NOTE_NOT_STRING : NOTE_TOO_LONG;
+}
 
 export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.patch('/api/versions/:versionId', async (c) => {
     const versionId = c.req.param('versionId');
     const user = c.get('user');
 
-    let payload: { versionNote?: unknown };
-    try {
-      payload = (await c.req.json()) as { versionNote?: unknown };
-    } catch {
-      return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
-    }
-
-    if (!Object.prototype.hasOwnProperty.call(payload, 'versionNote')) {
-      return c.json({ error: 'invalid_body', message: 'versionNote required (string or null)' }, 400);
-    }
-
-    let versionNote: string | null;
-    if (payload.versionNote === null) {
-      versionNote = null;
-    } else if (typeof payload.versionNote === 'string') {
-      const trimmed = payload.versionNote.trim();
-      if (trimmed.length > 500) {
-        return c.json({ error: 'invalid_body', message: 'versionNote must be ≤500 chars' }, 400);
-      }
-      versionNote = trimmed.length === 0 ? null : trimmed;
-    } else {
-      return c.json({ error: 'invalid_body', message: 'versionNote must be string or null' }, 400);
-    }
+    const parsed = await validateJsonBody(c, { schema: VersionPatchRequest, malformed: MALFORMED, invalid: noteRefusal });
+    if (!parsed.ok) return parsed.response;
+    const { versionNote } = parsed.data;
 
     const [row] = await db
       .select({

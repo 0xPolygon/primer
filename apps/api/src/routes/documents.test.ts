@@ -1032,3 +1032,100 @@ describe('restore with an external share', () => {
     });
   });
 });
+
+describe('PATCH /api/documents/:docId — refusals keep their exact status and body', () => {
+  async function patchRaw(body: string): Promise<Response> {
+    const root = await mkdtemp(join(tmpdir(), 'primer-patch-refusal-'));
+    try {
+      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const upload = await uploadFixture(app);
+      return await app.request(`/api/documents/${upload.documentId}`, {
+        method: 'PATCH',
+        headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
+        body,
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    ['malformed JSON', '{not json', '{"error":"invalid_body","message":"JSON parse failed"}'],
+    ['a title that is not a string', '{"title":5}', '{"error":"invalid_body","message":"title must be a string"}'],
+    ['a null title', '{"title":null}', '{"error":"invalid_body","message":"title must be a string"}'],
+    ['a title empty after trimming', '{"title":"   "}', '{"error":"invalid_body","message":"title must be 1–200 chars"}'],
+    ['a title over 200 chars', JSON.stringify({ title: 'x'.repeat(201) }), '{"error":"invalid_body","message":"title must be 1–200 chars"}'],
+    ['a description over 2000 chars', JSON.stringify({ description: 'x'.repeat(2001) }), '{"error":"invalid_body","message":"description must be ≤2000 chars"}'],
+    ['a description that is not a string', '{"description":5}', '{"error":"invalid_body","message":"description must be string or null"}'],
+    ['an unknown visibility', '{"visibility":"public"}', '{"error":"invalid_body","message":"visibility must be \'org\' or \'private\'"}'],
+    ['no known field', '{"other":1}', '{"error":"invalid_body","message":"Provide title, description, or visibility."}'],
+    ['an array body', '[]', '{"error":"invalid_body","message":"Provide title, description, or visibility."}'],
+    ['a string body', '"abc"', '{"error":"invalid_body","message":"Provide title, description, or visibility."}'],
+    // A null body answered 500 before it was validated; it is now a body with no fields.
+    ['a null body', 'null', '{"error":"invalid_body","message":"Provide title, description, or visibility."}'],
+    ['a bad title before a bad visibility', '{"visibility":"x","title":5}', '{"error":"invalid_body","message":"title must be a string"}'],
+    ['a bad description before a bad visibility', '{"visibility":"x","description":5}', '{"error":"invalid_body","message":"description must be string or null"}'],
+  ])('answers %s with 400 and its own message', async (_name, body, expected) => {
+    const res = await patchRaw(body);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe(expected);
+  });
+
+  it('trims the title and clears a blank description', async () => {
+    const res = await patchRaw(JSON.stringify({ title: '  Trimmed  ', description: '   ' }));
+    expect(res.status).toBe(200);
+    const out = (await res.json()) as { title: string; description: string | null };
+    expect(out.title).toBe('Trimmed');
+    expect(out.description).toBeNull();
+  });
+});
+
+describe('POST /api/documents/:docId/versions — form refusals keep their exact status and body', () => {
+  async function postForm(fd: FormData): Promise<Response> {
+    const root = await mkdtemp(join(tmpdir(), 'primer-addver-refusal-'));
+    try {
+      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const upload = await uploadFixture(app);
+      return await app.request(`/api/documents/${upload.documentId}/versions`, {
+        method: 'POST',
+        headers: CSRF_HEADERS,
+        body: fd,
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it('answers a version note over 500 chars with 400 and its own message', async () => {
+    const res = await postForm(buildVersionFormData('<html><body><p>v2</p></body></html>', 'x'.repeat(501)));
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe('{"error":"invalid_body","message":"versionNote must be ≤500 chars"}');
+  });
+
+  it('answers a file field that is not a file as a missing file', async () => {
+    const fd = new FormData();
+    fd.append('file', '<html><body></body></html>');
+    const res = await postForm(fd);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe('{"error":"missing_file","message":"A file is required."}');
+  });
+
+  it('checks the file before the version note', async () => {
+    const fd = new FormData();
+    fd.append('file', 'not a file');
+    fd.append('versionNote', 'x'.repeat(501));
+    const res = await postForm(fd);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe('{"error":"missing_file","message":"A file is required."}');
+  });
+
+  it('ignores a version note that is not a string', async () => {
+    const fd = buildVersionFormData('<html><body><p>v2</p></body></html>');
+    fd.append('versionNote', new Blob(['note'], { type: 'text/plain' }), 'note.txt');
+    const res = await postForm(fd);
+    expect(res.status).toBe(201);
+    const out = (await res.json()) as AddVersionResponse;
+    const [row] = await db.select({ versionNote: versions.versionNote }).from(versions).where(eq(versions.id, out.versionId));
+    expect(row?.versionNote).toBeNull();
+  });
+});

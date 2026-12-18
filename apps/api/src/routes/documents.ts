@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import type { z } from 'zod';
 
 import { and, eq, desc, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
@@ -11,8 +12,11 @@ import type {
   PrimerEventPayloads,
 } from '@polygonlabs/primer-api-types';
 
+import { AddVersionForm, DocumentPatchRequest, VersionNote } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables, AppDeps } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { hasScope, insufficientScope } from '../auth/scopes.ts';
 import { db } from '../db/client.ts';
@@ -22,10 +26,36 @@ import {
   canRead, canEdit, canManage, effectiveRole, loadCollaboratorRole
 
 } from '../lib/permissions.ts';
+import { validate, validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
 import { validateUpload } from '../upload/validate.ts';
+
+// What a refused PATCH or new version receives. Each is the literal the route
+// has always sent; a schema issue only selects which one, so the bytes never
+// depend on Zod's wording.
+const invalidBody = (message: string): Refusal => ({ status: 400, body: { error: 'invalid_body', message } });
+const PATCH_MALFORMED = invalidBody('JSON parse failed');
+const TITLE_NOT_STRING = invalidBody('title must be a string');
+const TITLE_LENGTH = invalidBody('title must be 1–200 chars');
+const DESCRIPTION_TOO_LONG = invalidBody('description must be ≤2000 chars');
+const DESCRIPTION_NOT_STRING = invalidBody('description must be string or null');
+const VISIBILITY_INVALID = invalidBody("visibility must be 'org' or 'private'");
+const NO_FIELDS = invalidBody('Provide title, description, or visibility.');
+const VERSION_NOTE_TOO_LONG = invalidBody('versionNote must be ≤500 chars');
+
+// The fields are checked in this order, so the first bad field answers, as
+// before. A body with none of them, or one that is not an object, has no fields.
+function patchRefusal(error: z.ZodError): Refusal {
+  const issueAt = (field: string) => error.issues.find((issue) => issue.path[0] === field);
+  const title = issueAt('title');
+  if (title) return title.code === 'invalid_type' ? TITLE_NOT_STRING : TITLE_LENGTH;
+  const description = issueAt('description');
+  if (description) return description.code === 'invalid_type' ? DESCRIPTION_NOT_STRING : DESCRIPTION_TOO_LONG;
+  if (issueAt('visibility')) return VISIBILITY_INVALID;
+  return NO_FIELDS;
+}
 
 export function registerDocumentRoutes(
   app: Hono<{ Variables: AppVariables }>,
@@ -124,57 +154,17 @@ export function registerDocumentRoutes(
     const docId = c.req.param('docId');
     const user = c.get('user');
 
-    let payload: { title?: unknown; description?: unknown; visibility?: unknown };
-    try {
-      payload = (await c.req.json()) as { title?: unknown; description?: unknown; visibility?: unknown };
-    } catch {
-      return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
-    }
-
-    const hasTitle = Object.prototype.hasOwnProperty.call(payload, 'title');
-    const hasDescription = Object.prototype.hasOwnProperty.call(payload, 'description');
-
-    const updates: { title?: string; description?: string | null; visibility?: 'org' | 'private' } = {};
-
-    if (hasTitle) {
-      if (typeof payload.title !== 'string') {
-        return c.json({ error: 'invalid_body', message: 'title must be a string' }, 400);
-      }
-      const trimmed = payload.title.trim();
-      if (trimmed.length === 0 || trimmed.length > 200) {
-        return c.json({ error: 'invalid_body', message: 'title must be 1–200 chars' }, 400);
-      }
-      updates.title = trimmed;
-    }
-
-    if (hasDescription) {
-      if (payload.description === null) {
-        updates.description = null;
-      } else if (typeof payload.description === 'string') {
-        const trimmed = payload.description.trim();
-        if (trimmed.length > 2000) {
-          return c.json({ error: 'invalid_body', message: 'description must be ≤2000 chars' }, 400);
-        }
-        updates.description = trimmed.length === 0 ? null : trimmed;
-      } else {
-        return c.json({ error: 'invalid_body', message: 'description must be string or null' }, 400);
-      }
-    }
-
-    const hasVisibility = Object.prototype.hasOwnProperty.call(payload, 'visibility');
-    if (hasVisibility) {
-      if (payload.visibility !== 'org' && payload.visibility !== 'private') {
-        return c.json(
-          { error: 'invalid_body', message: "visibility must be 'org' or 'private'" },
-          400,
-        );
-      }
-      updates.visibility = payload.visibility;
-    }
-
-    if (!hasTitle && !hasDescription && !hasVisibility) {
-      return c.json({ error: 'invalid_body', message: 'Provide title, description, or visibility.' }, 400);
-    }
+    const parsed = await validateJsonBody(c, {
+      schema: DocumentPatchRequest,
+      malformed: PATCH_MALFORMED,
+      invalid: patchRefusal,
+    });
+    if (!parsed.ok) return parsed.response;
+    const updates = parsed.data;
+    // A JSON body cannot carry undefined, so a field is present exactly when it is defined.
+    const hasTitle = updates.title !== undefined;
+    const hasDescription = updates.description !== undefined;
+    const hasVisibility = updates.visibility !== undefined;
     // The route itself needs no scope: each field names its own. canManage below still applies.
     if ((hasTitle || hasDescription || updates.visibility === 'private') && !hasScope(c, 'documents:write')) {
       return insufficientScope(c, 'documents:write');
@@ -434,14 +424,12 @@ export function registerDocumentRoutes(
     }
     if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
 
-    const form = await c.req.parseBody();
-    const file = form['file'];
-    const versionNoteRaw = form['versionNote'];
+    const { file, versionNote: versionNoteRaw } = AddVersionForm.parse(await c.req.parseBody());
 
     let bytes: Uint8Array | undefined;
     let filename = '';
     let contentType: string | undefined;
-    if (file instanceof File) {
+    if (file) {
       bytes = new Uint8Array(await file.arrayBuffer());
       filename = file.name;
       contentType = file.type === '' ? undefined : file.type;
@@ -493,14 +481,13 @@ export function registerDocumentRoutes(
       return c.json({ error: transformed.error, message: transformed.message }, 400);
     }
 
-    let versionNote: string | null = null;
-    if (typeof versionNoteRaw === 'string') {
-      const trimmed = versionNoteRaw.trim();
-      if (trimmed.length > 500) {
-        return c.json({ error: 'invalid_body', message: 'versionNote must be ≤500 chars' }, 400);
-      }
-      versionNote = trimmed.length === 0 ? null : trimmed;
-    }
+    const note = await validate(c, {
+      schema: VersionNote.optional(),
+      value: versionNoteRaw,
+      refusal: VERSION_NOTE_TOO_LONG,
+    });
+    if (!note.ok) return note.response;
+    const versionNote = note.data ?? null;
 
     const versionId = uuidv7();
     const storageKey = `v1/${versionId}.html`;
