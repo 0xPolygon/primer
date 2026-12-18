@@ -31,14 +31,14 @@ Flagging a principal does not change keys it already holds. A key or OAuth grant
 
 ## If the flag is wrong
 
-A principal flagged by mistake, for example by a wrong group membership or a mis-set `SERVICE_ACCOUNT_CLAIM_VALUE`, pays for it in three ways: it is left out of people search and notification email, no single key or grant of it holds full access, and the admin service-account routes list it and revoke its keys (they mint no key for a principal that can sign in). Sign-in never clears the flag, by design. The fix is by hand, and only someone with access to the database can make it: `UPDATE users SET is_service_account = false WHERE id = '<id>';`. Fix the group or the setting first, because a later sign-in whose claim still matches sets the flag again.
+A principal flagged by mistake, for example by a wrong group membership or a mis-set `SERVICE_ACCOUNT_CLAIM_VALUE`, pays for it in four ways: it is left out of people search and notification email, no single key or grant of it holds full access, the keys it makes for itself have no expiry by default, where a person's keys get 90 days, and the admin service-account routes list it and revoke its keys (they mint no key for a principal that can sign in). Sign-in never clears the flag, by design. The fix is by hand, and only someone with access to the database can make it: `UPDATE users SET is_service_account = false WHERE id = '<id>';`. Fix the group or the setting first, because a later sign-in whose claim still matches sets the flag again.
 
 ## What the identity provider must send
 
 The claim must be in the ID token. Primer does not ask the identity provider for it any other way. A subject that starts with `service-` is reserved: sign-in refuses it (403 `subject_not_allowed`) and `provision` refuses it, because that prefix belongs to the accounts an admin creates, so no identity provider may issue one.
 
 - **Okta.** Configure the Primer application so its ID token carries a groups claim, and set `SERVICE_ACCOUNT_CLAIM` to that claim's name (for example `groups`) and `SERVICE_ACCOUNT_CLAIM_VALUE` to the name of the group for service accounts. Depending on how the application is set up, Okta may only include the claim when the `groups` scope is requested: then set `OKTA_EXTRA_SCOPES=groups`.
-- **A deployment with another issuer, such as a hosted agent platform.** Set `SERVICE_ACCOUNT_CLAIM` to the claim that issuer emits and `SERVICE_ACCOUNT_CLAIM_VALUE` to the group name it emits for service accounts.
+- **A deployment with another issuer.** Set `SERVICE_ACCOUNT_CLAIM` to the claim that issuer emits and `SERVICE_ACCOUNT_CLAIM_VALUE` to the group name it emits for service accounts.
 - **Any other provider.** Whatever claim name and value it puts in the ID token; both are configuration.
 
 To check a setting, sign in as a test principal that should match and look for the log line `sign-in flagged the user as a service account`; an account that is already flagged does not log it.
