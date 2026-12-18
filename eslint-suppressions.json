@@ -4,25 +4,6 @@
       "count": 1
     }
   },
-  "apps/api/src/routes/documentFolder.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 6
-    }
-  },
-  "apps/api/src/routes/folders.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
-    }
-  },
   "apps/mcp/src/tokenStore.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1

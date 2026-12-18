@@ -226,3 +226,51 @@ describe('DELETE /api/folders/:folderId', () => {
     });
   });
 });
+
+// Each refused body gets today's answer, pinned as a literal: the status and
+// the exact body a client sees, whatever the schema's own error says.
+describe('folder name refusals', () => {
+  const refused = ['{not json', 'null', '"Research"', '[]', '{}', JSON.stringify({ name: 7 }), JSON.stringify({ name: '   ' })];
+
+  it('POST answers every refused body with 400 invalid_name', async () => {
+    await withApp(async (app) => {
+      for (const body of refused) {
+        const res = await app.request('/api/folders', {
+          method: 'POST',
+          headers: asUserJson('mock-user-1'),
+          body,
+        });
+        expect(res.status, body).toBe(400);
+        expect(await res.json(), body).toEqual({ error: 'invalid_name' });
+      }
+    });
+  });
+
+  it('PATCH answers every refused body with 400 invalid_name, before looking up the folder', async () => {
+    await withApp(async (app) => {
+      // The folder does not exist: the body is refused before the 404 check.
+      for (const body of refused) {
+        const res = await app.request('/api/folders/00000000-0000-7000-8000-000000000000', {
+          method: 'PATCH',
+          headers: asUserJson('mock-user-1'),
+          body,
+        });
+        expect(res.status, body).toBe(400);
+        expect(await res.json(), body).toEqual({ error: 'invalid_name' });
+      }
+    });
+  });
+
+  it('accepts a 60-character name padded with spaces, trimming before the length check', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/folders', {
+        method: 'POST',
+        headers: asUserJson('mock-user-1'),
+        body: JSON.stringify({ name: `  ${'x'.repeat(60)}  ` }),
+      });
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as FolderDTO;
+      expect(body.name).toBe('x'.repeat(60));
+    });
+  });
+});
