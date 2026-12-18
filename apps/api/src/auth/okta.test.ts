@@ -137,6 +137,23 @@ describe('OpenIdClientAdapter', () => {
     expect([...withSignal]).to.include.members(['/token', '/keys']);
   });
 
+  it('signs in after one failed discovery instead of caching the failure', async () => {
+    const a = adapter();
+    stubIdentityProvider(() => ({}), () => '');
+    const workingFetch = globalThis.fetch;
+    let discoveryFailed = false;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!discoveryFailed && new URL(new Request(input, init).url).pathname === '/.well-known/openid-configuration') {
+        discoveryFailed = true;
+        return new Response('unavailable', { status: 503 });
+      }
+      return workingFetch(input, init);
+    });
+    await expect(a.buildAuthorizationUrl()).rejects.toThrow();
+    const { url } = await a.buildAuthorizationUrl();
+    expect(new URL(url).origin).to.equal(ISSUER);
+  });
+
   it('refuses an ID token that the provider\'s published key did not sign', async () => {
     // Same kid as the published key, so key selection succeeds and only the signature check can refuse it.
     const otherKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
