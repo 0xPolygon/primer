@@ -2,7 +2,7 @@ import type {UseMutationResult} from '@tanstack/react-query';
 
 import { useMutation, useQuery, useQueryClient  } from '@tanstack/react-query';
 
-import type { LibraryResponse, FolderDTO } from '@polygonlabs/primer-api-types';
+import { FolderDTO, LibraryResponse } from '@polygonlabs/primer-api-types';
 
 import { api } from '../lib/fetch.ts';
 
@@ -14,7 +14,7 @@ export function useLibraryQuery() {
     queryFn: async ({ signal }): Promise<LibraryResponse> => {
       const res = await api('/api/library', { signal });
       if (!res.ok) throw new Error(`library fetch failed: ${res.status}`);
-      return res.json();
+      return LibraryResponse.parse(await res.json());
     },
     staleTime: 30_000,
   });
@@ -30,7 +30,7 @@ export function useCreateFolder(): UseMutationResult<FolderDTO, Error, { name: s
         body: JSON.stringify({ name }),
       });
       if (!res.ok) throw new Error(`create folder failed: ${res.status}`);
-      return (await res.json()) as FolderDTO;
+      return FolderDTO.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: LIBRARY_KEY });
@@ -48,7 +48,7 @@ export function useRenameFolder(): UseMutationResult<FolderDTO, Error, { id: str
         body: JSON.stringify({ name }),
       });
       if (!res.ok) throw new Error(`rename folder failed: ${res.status}`);
-      return (await res.json()) as FolderDTO;
+      return FolderDTO.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: LIBRARY_KEY });

@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import type {
+import type { CollaboratorRole } from '@polygonlabs/primer-api-types';
+
+import {
   Collaborator,
-  CollaboratorRole,
   CollaboratorsListResponse,
+  DocumentPatchResponse,
   UserSearchResponse,
 } from '@polygonlabs/primer-api-types';
 
@@ -15,7 +17,7 @@ export function useCollaborators(docId: string) {
     queryFn: async (): Promise<Collaborator[]> => {
       const res = await api(`/api/documents/${docId}/collaborators`);
       if (!res.ok) throw new Error(`collaborators fetch failed: ${res.status}`);
-      const body = (await res.json()) as CollaboratorsListResponse;
+      const body = CollaboratorsListResponse.parse(await res.json());
       return body.collaborators;
     },
   });
@@ -30,7 +32,7 @@ export function useUserSearch(q: string, docId: string | null) {
       if (docId) params.set('docId', docId);
       const res = await api(`/api/users?${params.toString()}`);
       if (!res.ok) throw new Error(`user search failed: ${res.status}`);
-      const body = (await res.json()) as UserSearchResponse;
+      const body = UserSearchResponse.parse(await res.json());
       return body.users;
     },
     enabled: q.length > 0,
@@ -52,7 +54,7 @@ export function useAddCollaborator(docId: string) {
         const text = await res.text().catch(() => '');
         throw new Error(`add collaborator failed: ${res.status} ${text}`);
       }
-      return res.json();
+      return Collaborator.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['collaborators', docId] });
@@ -73,7 +75,7 @@ export function useUpdateCollaboratorRole(docId: string) {
         const text = await res.text().catch(() => '');
         throw new Error(`update collaborator failed: ${res.status} ${text}`);
       }
-      return res.json();
+      return Collaborator.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['collaborators', docId] });
@@ -109,7 +111,7 @@ export function useSetVisibility(docId: string) {
         const text = await res.text().catch(() => '');
         throw new Error(`set visibility failed: ${res.status} ${text}`);
       }
-      return res.json();
+      return DocumentPatchResponse.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['document', docId] });

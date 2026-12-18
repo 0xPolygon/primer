@@ -30,7 +30,7 @@
  * DI-friendly by construction (fetch, EventSource, and timers injected) so
  * the whole engine is testable without a browser.
  */
-import type { EventRowDTO, EventsListResponse } from '@polygonlabs/primer-api-types';
+import { EventRowDTO, EventsListResponse } from '@polygonlabs/primer-api-types';
 
 /** Minimal slice of EventSource this engine needs. */
 export interface EventSourceLike {
@@ -139,7 +139,7 @@ export function createEventsFeed(opts: EventsFeedOptions): EventsFeed {
       const qs = params.size > 0 ? `?${params.toString()}` : '';
       const res = await fetchImpl(`/api/documents/${documentId}/events${qs}`);
       if (!res.ok) throw new Error(`events list fetch failed: ${res.status}`);
-      const body = (await res.json()) as EventsListResponse;
+      const body = EventsListResponse.parse(await res.json());
       rows.push(...body.events);
       pageToken = body.nextPageToken;
     } while (pageToken !== null);
@@ -174,14 +174,17 @@ export function createEventsFeed(opts: EventsFeedOptions): EventsFeed {
     const qs = params.size > 0 ? `?${params.toString()}` : '';
     source = eventSourceFactory(`/api/documents/${documentId}/events/stream${qs}`);
     source.onmessage = (ev) => {
-      let row: EventRowDTO;
+      let raw: unknown;
       try {
-        row = JSON.parse(ev.data) as EventRowDTO;
+        raw = JSON.parse(ev.data);
       } catch {
         return;
       }
-      if (typeof row?.id !== 'number') return;
-      pending.push(row);
+      // A frame that is not a whole row is dropped; the next refresh
+      // re-reads the list, so a row is never lost to a bad frame.
+      const row = EventRowDTO.safeParse(raw);
+      if (!row.success) return;
+      pending.push(row.data);
       scheduleFlush();
     };
     source.onerror = () => {

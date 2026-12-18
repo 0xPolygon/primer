@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
-import type {
+import type { VersionPatchRequest } from '@polygonlabs/primer-api-types';
+
+import {
   AddVersionResponse,
-  VersionPatchRequest,
   VersionSummaryDTO,
   VersionsListResponse,
 } from '@polygonlabs/primer-api-types';
@@ -47,7 +48,7 @@ export function useVersionsQuery(docId: string) {
     queryFn: async ({ signal }): Promise<VersionsListResponse> => {
       const res = await api(`/api/documents/${docId}/versions`, { signal });
       if (!res.ok) throw new Error(`versions fetch failed: ${res.status}`);
-      return res.json();
+      return VersionsListResponse.parse(await res.json());
     },
     enabled: docId.length > 0,
     staleTime: 30_000,
@@ -71,7 +72,7 @@ export function useAddVersion(docId: string) {
         const text = await res.text().catch(() => '');
         throw new Error(`add version failed: ${res.status} ${text}`);
       }
-      return res.json();
+      return AddVersionResponse.parse(await res.json());
     },
     onSuccess: async () => {
       void qc.invalidateQueries({ queryKey: ['document', docId] });
@@ -100,7 +101,7 @@ export function useEditVersionNote(versionId: string) {
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(`edit version note failed: ${res.status}`);
-      return res.json();
+      return VersionSummaryDTO.parse(await res.json());
     },
     onSuccess: () => {
       // We don't know the docId here; invalidate all versions queries.

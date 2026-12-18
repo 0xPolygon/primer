@@ -3,7 +3,7 @@ import type {FormEvent} from 'react';
 import { useEffect, useState  } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import type { UploadErrorResponse, UploadResponse } from '@polygonlabs/primer-api-types';
+import { ApiErrorBody, UploadResponse } from '@polygonlabs/primer-api-types';
 
 import { DesktopOnly } from '../components/DesktopOnly.tsx';
 import { FileDropZone } from '../components/FileDropZone.tsx';
@@ -64,11 +64,11 @@ export function UploadPage() {
 
       const res = await api('/api/upload', { method: 'POST', body: fd });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as Partial<UploadErrorResponse>;
-        setError(body.message ?? `Upload failed (${res.status}).`);
+        const body = ApiErrorBody.safeParse(await res.json().catch(() => null));
+        setError((body.success ? body.data.message : undefined) ?? `Upload failed (${res.status}).`);
         return;
       }
-      const body = (await res.json()) as UploadResponse;
+      const body = UploadResponse.parse(await res.json());
       void navigate(body.url);
     } catch (err) {
       setError((err as Error).message);

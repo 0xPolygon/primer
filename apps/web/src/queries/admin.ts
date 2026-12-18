@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
-import type { AdminStatsResponse } from '@polygonlabs/primer-api-types';
+import { AdminStatsResponse } from '@polygonlabs/primer-api-types';
 
 import { api } from '../lib/fetch.ts';
 
@@ -10,7 +10,7 @@ export function useAdminStats() {
     queryFn: async ({ signal }): Promise<AdminStatsResponse> => {
       const res = await api('/api/admin/stats', { signal });
       if (!res.ok) throw new Error(`admin stats fetch failed: ${res.status}`);
-      return res.json();
+      return AdminStatsResponse.parse(await res.json());
     },
     staleTime: 60_000,
   });
