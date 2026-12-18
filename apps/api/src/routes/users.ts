@@ -8,10 +8,13 @@ import type {
   UserSearchResponse,
 } from '@polygonlabs/primer-api-types';
 
+import { UserLookupEmail } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
 
 import { db } from '../db/client.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
+import { validate } from '../lib/validate.ts';
 
 const TYPEAHEAD_LIMIT = 20;
 
@@ -35,10 +38,13 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>): void
   // refuses on an unresolvable entry rather than silently misclassifying.
   // Case-insensitive on the email; 404 when no user matches.
   app.get('/api/users/lookup', async (c) => {
-    const email = (c.req.query('email') ?? '').trim();
-    if (email.length === 0) {
-      return c.json({ error: 'bad_request', message: 'email query param is required' }, 400);
-    }
+    const parsed = await validate(c, {
+      schema: UserLookupEmail,
+      value: c.req.query('email'),
+      refusal: { status: 400, body: { error: 'bad_request', message: 'email query param is required' } },
+    });
+    if (!parsed.ok) return parsed.response;
+    const email = parsed.data;
     const [row] = await db
       .select({ id: users.id })
       .from(users)

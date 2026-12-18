@@ -318,3 +318,28 @@ describe('composeResolvers', () => {
 
 // Sanity: this file uses mockMultiResolver only to anchor the AppVariables import.
 void mockMultiResolver;
+
+describe('makeBearerResolver Authorization parsing', () => {
+  it('reads the token after "Bearer " with extra spaces removed, and needs the scheme exactly as Bearer', async () => {
+    const userId = await seedUser();
+    const { token, tokenHash, tokenPrefix } = generateToken();
+    await db.insert(apiTokens).values({
+      id: randomUUID(),
+      userId,
+      name: 'test token',
+      tokenHash,
+      tokenPrefix,
+      scopes: ['documents:read'],
+    });
+
+    const spaced = await makeReq({ authorization: `Bearer   ${token}` }).run(makeBearerResolver());
+    expect(spaced.user).toBe(userId);
+    expect(spaced.authMethod).toBe('bearer');
+
+    for (const authorization of [`bearer ${token}`, `Bearer${token}`, 'Bearer ']) {
+      const got = await makeReq({ authorization }).run(makeBearerResolver());
+      expect(got.user).toBeNull();
+      expect(got.authMethod).toBeUndefined();
+    }
+  });
+});

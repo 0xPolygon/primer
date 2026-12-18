@@ -15,6 +15,8 @@
 // authorization input: unknown values fall back to the default persona.
 import type { Hono } from 'hono';
 
+import { ReturnTo } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
 
 import { serializeCookie } from '../auth/cookies.ts';
@@ -24,12 +26,6 @@ import { MOCK_USER, MOCK_USERS, MOCK_USER_COOKIE } from '../auth/resolver.ts';
 // per-browser state with no security weight (see gate above).
 const COOKIE_MAX_AGE_SEC = 365 * 24 * 60 * 60;
 
-function sanitizeReturnTo(input: string | undefined): string {
-  if (!input) return '/';
-  if (!input.startsWith('/') || input.startsWith('//')) return '/';
-  return input;
-}
-
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -37,7 +33,7 @@ function escapeHtml(s: string): string {
 export function registerMockAuthRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.get('/auth/mock', (c) => {
     const requested = c.req.query('user');
-    const returnTo = sanitizeReturnTo(c.req.query('return_to'));
+    const returnTo = ReturnTo.parse(c.req.query('return_to'));
 
     if (requested !== undefined) {
       const persona = MOCK_USERS.find((u) => u.id === requested);

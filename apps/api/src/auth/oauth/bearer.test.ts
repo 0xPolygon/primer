@@ -118,3 +118,41 @@ describe('makeOAuthBearerResolver', () => {
     });
   });
 });
+
+describe('makeOAuthBearerResolver Authorization parsing', () => {
+  it('needs the scheme exactly as "Bearer " and reads the token after extra spaces', async () => {
+    await seedUser('user-parse');
+    const client = await createClient({
+      clientName: 'test',
+      redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+      grantTypes: ['authorization_code'],
+    });
+    const grant = await createGrant({
+      userId: 'user-parse',
+      clientId: client.clientId,
+      label: 'test',
+      scopes: ['documents:read'],
+      resourcePath: '/mcp',
+    });
+    const { token, tokenHash } = generateAccessToken();
+    await db.insert(oauthAccessTokens).values({
+      id: uuidv7(),
+      tokenHash,
+      userId: 'user-parse',
+      clientId: client.clientId,
+      scopes: ['documents:read'],
+      grantId: grant.id,
+      expiresAt: new Date(Date.now() + 3600 * 1000),
+    });
+
+    await withApp(async (app) => {
+      const probe = (authorization: string) => app.request('/probe', { headers: { authorization } });
+      const spaced = await probe(`Bearer   ${token}`);
+      expect(spaced.status).toBe(200);
+      expect(await spaced.json()).toEqual({ id: 'user-parse' });
+      for (const authorization of [`bearer ${token}`, `Bearer${token}`, 'Bearer ']) {
+        expect((await probe(authorization)).status).toBe(401);
+      }
+    });
+  });
+});
