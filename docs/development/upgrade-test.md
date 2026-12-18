@@ -116,6 +116,18 @@ line 311). The run reads these routes after the upgrade and checks each row agai
 A route here must answer 404 on the last release; once it is released, the run says to move it to
 `READS`.
 
+## Reads that compare nothing
+
+A read that answers an empty list on both versions proves nothing: a migration that emptied the
+data, or never kept it, would not show. Such a read fails the run and the message names it, unless
+it is listed in `EMPTY_BY_DESIGN` in `reads.ts` with the reason it is empty (today the list of
+views of the external share: no outside person views the share in the seed). "Empty" means an
+empty list, or an object that has list fields and whose list fields are all empty
+(`{"views":[],"total":0}`). An entry for a read that is not empty on both versions fails the run
+too, so the list cannot outlive its reason. A read that compares only a status is not judged. The
+fix for a flagged read is usually to make it ask for something the seed made; a search, for
+instance, has to match a name the seed gave.
+
 ## Post-upgrade actions
 
 After the last comparison the run makes a few requests that write, with a credential the old

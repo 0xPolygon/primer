@@ -1,5 +1,5 @@
 import type { Person } from './client.ts';
-import type { Volatile } from './compare.ts';
+import type { EmptyByDesign, Volatile } from './compare.ts';
 import type { KeyName } from './seed.ts';
 
 /**
@@ -52,21 +52,21 @@ export const READS: readonly Read[] = [
   { path: '/api/library', as: { key: 'reviewer script' } },
   { path: '/api/library', as: { key: 'reviewer reader' } },
 
-  { path: '/api/users?q=Seed', as: 'seed-owner' },
+  { path: '/api/users?q=Blake', as: 'seed-owner' },
   { path: '/api/users/lookup?email=blake.seed@example.com', as: 'seed-owner' },
   { path: '/api/users/mentionable', as: 'seed-owner' },
 
   // What each old key may still do. A key either keeps answering 200 or changes
   // status as the table says; a key that is refused both before and after is not
   // read, because the refusal's wording is not something the table describes.
-  { path: '/api/users?q=Seed', as: { key: 'laptop script' } },
+  { path: '/api/users?q=Blake', as: { key: 'laptop script' } },
   { path: '/api/documents/:document/collaborators', as: { key: 'laptop script' } },
   { path: '/api/documents/:document/external-share', as: { key: 'laptop script' } },
   { path: '/api/tokens', as: { key: 'laptop script' } },
   { path: '/api/documents/:document/versions', as: { key: 'reader' } },
   { path: '/api/documents/:document/versions', as: { key: 'writer' } },
   { path: '/api/library', as: { key: 'device login' } },
-  { path: '/api/users?q=Seed', as: { key: 'device login' } },
+  { path: '/api/users?q=Blake', as: { key: 'device login' } },
   { path: '/api/documents/:document/collaborators', as: { key: 'device login' } },
   { path: '/api/documents/:document/external-share', as: { key: 'device login' } },
   { path: '/api/tokens', as: { key: 'device login' } },
@@ -87,6 +87,18 @@ export const NEW_ROUTE_READS: readonly Read[] = [{ path: '/api/authorizations', 
  * exist); the run reads them the same way, before and after.
  */
 export const REMOVED_ROUTE_READS: readonly Read[] = [{ path: '/api/device/pending?userCode=:usercode', as: 'seed-owner' }];
+
+/**
+ * Reads that answer an empty list on both versions, each with the reason. Such
+ * a read compares nothing (compare.ts, findEmptyReads), so it has to be here to
+ * pass; an entry for a read that is not empty on both versions fails the run.
+ */
+export const EMPTY_BY_DESIGN: readonly EmptyByDesign[] = [
+  {
+    read: 'GET /api/documents/:document/external-share/views as seed-owner',
+    reason: 'no outside person views the share in the seed',
+  },
+];
 
 export function readLabel(read: Read): string {
   const who = typeof read.as === 'string' ? read.as : `key "${read.as.key}"`;

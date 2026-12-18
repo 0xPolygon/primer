@@ -204,6 +204,51 @@ export function matchTable(differences: readonly Difference[], table: readonly E
   return problems;
 }
 
+/** A list with nothing in it, or an object that has list fields and whose list fields are all empty (`{"views":[],"total":0}`). */
+function isEmptyAnswer(body: unknown): boolean {
+  if (Array.isArray(body)) return body.length === 0;
+  if (!isPlainObject(body)) return false;
+  const lists = Object.values(body).filter(Array.isArray);
+  return lists.length > 0 && lists.every((l) => l.length === 0);
+}
+
+export interface EmptyByDesign {
+  /** The read's label, `GET /api/tokens as seed-owner`. */
+  read: string;
+  reason: string;
+}
+
+/**
+ * A read that answers an empty list on both versions compares nothing: a
+ * migration that emptied the data, or that never kept it, would not show.
+ * Each such read is a problem unless it is listed with its reason, and a
+ * listed read that is not in fact empty on both versions is a problem too, so
+ * the list cannot outlive the reason. A read whose answer has no list in it
+ * (a status, an error) is not judged here.
+ */
+export function findEmptyReads(before: Answers, after: Answers, byDesign: readonly EmptyByDesign[]): string[] {
+  const problems: string[] = [];
+  const empty = new Set<string>();
+  for (const [read, a] of before) {
+    const b = after.get(read);
+    if (b && isEmptyAnswer(a.body) && isEmptyAnswer(b.body)) empty.add(read);
+  }
+  for (const read of empty) {
+    if (byDesign.some((e) => e.read === read)) continue;
+    problems.push(
+      `${read}: the answer is empty on both versions, so the read compares nothing. Seed something it can show, ` +
+        'or list it in EMPTY_BY_DESIGN (reads.ts) with the reason it is empty.',
+    );
+  }
+  for (const e of byDesign) {
+    if (empty.has(e.read)) continue;
+    problems.push(
+      `${e.read}: listed in EMPTY_BY_DESIGN (${e.reason}), but it is not empty on both versions. Remove the entry.`,
+    );
+  }
+  return problems;
+}
+
 export function compareUpgrade(
   before: Answers,
   after: Answers,

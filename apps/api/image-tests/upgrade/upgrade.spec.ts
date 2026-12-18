@@ -6,13 +6,14 @@ import {
   ABSENT,
   compareUpgrade,
   findDifferences,
+  findEmptyReads,
   formatDifference,
   matchTable,
   type Answers,
   type Difference,
   type ExpectedRow,
 } from './compare.ts';
-import { NEW_ROUTE_READS, READS, REMOVED_ROUTE_READS, VOLATILE, readLabel, type Read } from './reads.ts';
+import { EMPTY_BY_DESIGN, NEW_ROUTE_READS, READS, REMOVED_ROUTE_READS, VOLATILE, readLabel, type Read } from './reads.ts';
 import { CONNECTOR, KEY_NAMES, keyOf, seed, type Seeded } from './seed.ts';
 import { createStack, resolveOldVersion, type OldVersion, type Stack } from './stack.ts';
 
@@ -210,6 +211,7 @@ describe('upgrade from the last release', () => {
 
     const newRouteLabels = new Set(NEW_ROUTE_READS.map(readLabel));
     const problems = [
+      ...findEmptyReads(second, after, EMPTY_BY_DESIGN),
       ...compareUpgrade(second, after, VOLATILE, table.filter((r) => !newRouteLabels.has(r.read)), tableName),
       ...checkNewRoutes(
         await readEach(newBase, seeded, NEW_ROUTE_READS),
