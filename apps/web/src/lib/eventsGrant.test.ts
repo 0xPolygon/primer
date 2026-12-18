@@ -16,7 +16,7 @@ import {
   grantKey,
   requiredTier,
   summarizeEnvelope
-  
+
 } from './eventsGrant.ts';
 
 const ev = (audience: EventInput['audience'], namespace = 'padd'): EventInput => ({

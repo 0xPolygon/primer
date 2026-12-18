@@ -5,8 +5,8 @@ import type {CopyAdapter, DeferredCopyAdapter} from './clipboardCopy.ts';
 import {
   copyDeferredText,
   copyText
-  
-  
+
+
 } from './clipboardCopy.ts';
 
 function makeAdapter(overrides: Partial<CopyAdapter> = {}): CopyAdapter {

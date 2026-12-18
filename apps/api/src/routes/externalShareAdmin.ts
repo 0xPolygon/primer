@@ -17,7 +17,7 @@ import { deleteSessionsForRecipient, deleteSessionsForShare } from '../external/
 import { generateShareToken } from '../external/tokens.ts';
 import { transactionWithRecord } from '../lib/events.ts';
 import {
-  canManage, canRead, effectiveRole, loadCollaboratorRole 
+  canManage, canRead, effectiveRole, loadCollaboratorRole
 } from '../lib/permissions.ts';
 import { logger } from '../logger.ts';
 

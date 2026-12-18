@@ -30,7 +30,7 @@ import {
   validateVersionFilter,
 } from '../lib/events.ts';
 import {
-  canRead, canComment, canEdit, effectiveRole, loadCollaboratorRole, resolveCreateVisibility 
+  canRead, canComment, canEdit, effectiveRole, loadCollaboratorRole, resolveCreateVisibility
 } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
 import { createThread } from '../lib/threads.ts';

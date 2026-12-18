@@ -11,7 +11,7 @@ import {
   buildMcpToolHandlers,
   TOOL_CONFIGS,
   toolsForScopes
-  
+
 } from './tools.ts';
 
 export interface McpTransportDeps extends ToolDeps {

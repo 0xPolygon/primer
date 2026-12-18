@@ -6,8 +6,8 @@ import {
   useEffect,
   useRef,
   useState
-  
-  
+
+
 } from 'react';
 
 import type {SnapDef, SnapPoint} from './BottomSheet.snap.ts';

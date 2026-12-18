@@ -11,7 +11,7 @@ import {
   canRead,
   effectiveRole,
   loadCollaboratorRole
-  
+
 } from '../lib/permissions.ts';
 
 async function canReadDoc(docId: string, userId: string): Promise<boolean> {

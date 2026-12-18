@@ -43,8 +43,8 @@ import {
   canRead,
   effectiveRole,
   loadCollaboratorRole
-  
-  
+
+
 } from './permissions.ts';
 import { viaDTO } from './provenance.ts';
 

@@ -13,8 +13,8 @@ import { MobileFoldersSheet } from '../components/MobileFoldersSheet.tsx';
 import {
   filterAndSort,
   FOLDER_UNCATEGORIZED
-  
-  
+
+
 } from '../lib/library.ts';
 import { useLibraryQuery } from '../queries/library.ts';
 

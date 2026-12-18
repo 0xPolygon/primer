@@ -44,9 +44,9 @@ import { streamSSE } from 'hono/streaming';
 import type {EventRowDTO, EventsListResponse, SendEventsResponse} from '@polygonlabs/primer-api-types';
 
 import {
-  
-  
-  
+
+
+
   MAX_EVENT_PAYLOAD_BYTES,
   MAX_EVENTS_PER_BATCH
 } from '@polygonlabs/primer-api-types';
@@ -73,7 +73,7 @@ import {
   validateEventBatch,
   validateEventFilters,
   validateVersionFilter
-  
+
 } from '../lib/events.ts';
 
 // Coarse request-body cap so an authenticated collaborator cannot make the

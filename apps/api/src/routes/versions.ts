@@ -12,7 +12,7 @@ import { documents, versions } from '../db/schema.ts';
 import { transactionWithRecord } from '../lib/events.ts';
 import {
   canRead, canEdit, effectiveRole, loadCollaboratorRole
-  
+
 } from '../lib/permissions.ts';
 
 export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): void {

@@ -19,7 +19,7 @@ import { makeBearerResolver, composeResolvers } from './bearer.ts';
 import {
   makeOktaResolver,
   mockMultiResolver
-  
+
 } from './resolver.ts';
 import { createSession } from './session.ts';
 import { generateToken, TOKEN_PREFIX } from './tokens.ts';

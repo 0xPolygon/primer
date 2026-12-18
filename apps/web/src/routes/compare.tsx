@@ -8,7 +8,7 @@ import type {CompareView} from '../lib/compareParams.ts';
 import {
   parseViewParam,
   resolveCompareParams
-  
+
 } from '../lib/compareParams.ts';
 import { extractText } from '../lib/extractText.ts';
 import { api } from '../lib/fetch.ts';

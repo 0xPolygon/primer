@@ -43,7 +43,7 @@ import { ShareModal } from '../components/ShareModal.tsx';
 import { copyDeferredText, copyText  } from '../lib/clipboardCopy.ts';
 import {
   computePillPosition
-  
+
 } from '../lib/computePillPosition.ts';
 import { canEditDoc, canSubmitEventsDoc } from '../lib/docCapabilities.ts';
 import { extractCanonicalDocId } from '../lib/docIdParam.ts';
@@ -52,8 +52,8 @@ import {
   createGrantStore,
   decideSubmission,
   summarizeEnvelope
-  
-  
+
+
 } from '../lib/eventsGrant.ts';
 import {
   commentsFilename,
@@ -72,7 +72,7 @@ import {
   composerPendingFrom,
   nextLatch,
   resolveViewedVersion
-  
+
 } from '../lib/viewedVersion.ts';
 import { useDocument, useDeleteDocument, useEditDocument } from '../queries/documents.ts';
 import { useSendEvents } from '../queries/events.ts';
@@ -434,7 +434,7 @@ function DocumentPageInner() {
           const fn = msg.level === 'error' ? console.error
                    : msg.level === 'warn'  ? console.warn
                    : console.log;
-           
+
           fn('[companion]', msg.message);
           break;
         }

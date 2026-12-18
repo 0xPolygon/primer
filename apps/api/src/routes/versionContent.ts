@@ -8,7 +8,7 @@ import type {Visibility} from '../lib/permissions.ts';
 import { db } from '../db/client.ts';
 import {
   canRead, effectiveRole, loadCollaboratorRole
-  
+
 } from '../lib/permissions.ts';
 
 export const ARTIFACT_CSP = [

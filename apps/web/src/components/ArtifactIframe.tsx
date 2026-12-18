@@ -15,7 +15,7 @@ import {
   fitIframeStyle,
   hasResidualOverflow,
   nextFitState
-  
+
 } from '../lib/fitToWidth.ts';
 
 interface Props {
@@ -140,7 +140,7 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
       if (envelope.type === 'companion_ready') {
         sendInit();
       } else if (envelope.type === 'companion_panic') {
-         
+
         console.error('[companion] panic:', envelope.reason);
       }
     };

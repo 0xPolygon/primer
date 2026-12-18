@@ -9,9 +9,9 @@ import {
   canComment,
   canEdit,
   canManage, loadCollaboratorRole, loadCollaboratorRoles
-  
-  
-  
+
+
+
 } from './permissions.ts';
 
 describe('effectiveRole', () => {

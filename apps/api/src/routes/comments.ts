@@ -14,7 +14,7 @@ import { db } from '../db/client.ts';
 import { threads, comments, users } from '../db/schema.ts';
 import { transactionWithRecord } from '../lib/events.ts';
 import {
-  
+
   effectiveRole,
   canRead,
   canComment,

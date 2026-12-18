@@ -7,10 +7,10 @@ import type {AddCollaboratorRequest, Collaborator, CollaboratorsListResponse, Up
 
 import {
   isCollaboratorRole
-  
-  
-  
-  
+
+
+
+
 } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AppDeps } from '../app.ts';
@@ -24,8 +24,8 @@ import {
   canRead,
   effectiveRole,
   loadCollaboratorRole
-  
-  
+
+
 } from '../lib/permissions.ts';
 import { logger } from '../logger.ts';
 

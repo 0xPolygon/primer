@@ -20,7 +20,7 @@ import { documents, versions, users } from '../db/schema.ts';
 import { transactionWithRecord } from '../lib/events.ts';
 import {
   canRead, canEdit, canManage, effectiveRole, loadCollaboratorRole
-  
+
 } from '../lib/permissions.ts';
 import { logger } from '../logger.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
