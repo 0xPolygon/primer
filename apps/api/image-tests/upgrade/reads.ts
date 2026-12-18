@@ -14,6 +14,13 @@ import type { KeyName } from './seed.ts';
 export interface Read {
   path: string;
   as: Person | { key: KeyName };
+  /**
+   * Compare the status only. For a probe that is refused on the last release: what it must show is that
+   * it is still refused, and the refusal's wording is not described by anything the table may cite, so
+   * it is not compared. A refusal that turns into an answer is a difference with no row, and fails.
+   * The run checks that every such probe is in fact refused on the last release.
+   */
+  statusOnly?: true;
 }
 
 export const READS: readonly Read[] = [
@@ -56,9 +63,13 @@ export const READS: readonly Read[] = [
   { path: '/api/users/lookup?email=blake.seed@example.com', as: 'seed-owner' },
   { path: '/api/users/mentionable', as: 'seed-owner' },
 
+  // A document one person was added to and removed from, one who stayed, and one that was trashed.
+  { path: '/api/documents/:removed', as: 'seed-reviewer' },
+  { path: '/api/documents/:removed/collaborators', as: 'seed-owner' },
+
   // What each old key may still do. A key either keeps answering 200 or changes
-  // status as the table says; a key that is refused both before and after is not
-  // read, because the refusal's wording is not something the table describes.
+  // status as the table says. What a key is refused both before and after is read
+  // for its status only, further down.
   { path: '/api/users?q=Blake', as: { key: 'laptop script' } },
   { path: '/api/documents/:document/collaborators', as: { key: 'laptop script' } },
   { path: '/api/documents/:document/external-share', as: { key: 'laptop script' } },
@@ -70,6 +81,38 @@ export const READS: readonly Read[] = [
   { path: '/api/documents/:document/collaborators', as: { key: 'device login' } },
   { path: '/api/documents/:document/external-share', as: { key: 'device login' } },
   { path: '/api/tokens', as: { key: 'device login' } },
+
+  // What a key of the service account may still do.
+  { path: '/api/documents/:document/versions', as: { key: 'service token' } },
+
+  // A person with no role: what an organisation-visible document shows them, and what it does not.
+  { path: '/api/documents/:document', as: 'seed-stranger' },
+  { path: '/api/library', as: 'seed-stranger' },
+
+  // Refused on the last release, and so read for their status only (see Read.statusOnly). A refusal that
+  // turns into an answer is a credential that gained access, or a person who did. Every credential the
+  // seed holds has at least one (coverage.spec.ts).
+  //
+  // A key or grant with no scopes, which the last release read as unrestricted, and the connector's
+  // access token, are still refused a route only a browser session may use.
+  { path: '/api/admin/stats', as: { key: 'laptop script' }, statusOnly: true },
+  { path: '/api/admin/stats', as: { key: 'reviewer script' }, statusOnly: true },
+  { path: '/api/admin/stats', as: { key: 'device login' }, statusOnly: true },
+  { path: '/api/admin/stats', as: { key: 'connector token' }, statusOnly: true },
+  // A scoped key, or a token of the service account, is refused what its scopes do not cover.
+  { path: '/api/users?q=Blake', as: { key: 'reader' }, statusOnly: true },
+  { path: '/api/users?q=Blake', as: { key: 'writer' }, statusOnly: true },
+  { path: '/api/users?q=Blake', as: { key: 'reviewer reader' }, statusOnly: true },
+  { path: '/api/users?q=Blake', as: { key: 'service token' }, statusOnly: true },
+  { path: '/api/documents/:document/external-share', as: { key: 'reader' }, statusOnly: true },
+  // A key its owner revoked.
+  { path: '/api/me', as: { key: 'revoked key' }, statusOnly: true },
+  // A person who holds no role on a private document, one who was removed from it, and the trashed document.
+  { path: '/api/documents/:private', as: 'seed-stranger', statusOnly: true },
+  { path: '/api/versions/:privateversion/content', as: 'seed-stranger', statusOnly: true },
+  { path: '/api/documents/:removed', as: 'seed-stranger', statusOnly: true },
+  { path: '/api/versions/:removedversion/content', as: 'seed-stranger', statusOnly: true },
+  { path: '/api/documents/:trashed', as: 'seed-owner', statusOnly: true },
 ];
 
 /**
@@ -136,6 +179,12 @@ export const VOLATILE: readonly Volatile[] = [
     read: 'GET /api/versions/:revision/threads',
     place: 'asOf',
     reason: 'the server clock at the moment of the read (routes/threads.ts)',
+  },
+  {
+    read: 'GET /api/service-accounts',
+    place: 'serviceAccounts[*].tokens[*].lastUsedAt',
+    reason:
+      'set when the token is used, at most once a minute (auth/bearer.ts); the reads use the kept token, so whether it moves between two reads depends on how much time passed',
   },
   {
     read: 'GET /api/tokens',

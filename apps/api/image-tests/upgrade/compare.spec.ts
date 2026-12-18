@@ -57,7 +57,7 @@ describe('findEmptyReads', () => {
   });
 
   it('fails on a listed read that is not empty on both versions', () => {
-    const after = side();
+    const after = new Map(side());
     after.set(empty, { status: 200, body: { views: [{ at: 'x' }], total: 1 } });
     const problems = findEmptyReads(side(), after, [{ read: empty, reason: 'nobody outside views the share' }]);
     expect(problems).toHaveLength(1);

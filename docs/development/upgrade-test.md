@@ -15,17 +15,20 @@ migrations the way we meant it to?
    this branch's image from the working tree, and starts Postgres, a storage emulator and a
    stand-in identity provider (see "Sign-in") on a network of its own.
 4. It starts the old image as production runs it (`NODE_ENV=production`, `AUTH_MODE=okta`;
-   the run prints both values for each version as Docker reports them). Two people of the
-   provider's table, `seed-owner` and `seed-reviewer`, sign in through the provider, and,
-   through that version's HTTP API only, they create one of everything a person can create
-   there (`image-tests/upgrade/seed.ts`): API keys with and without scopes for each person, and
+   the run prints both values for each version as Docker reports them). The three people of the
+   provider's table, `seed-owner`, `seed-reviewer` and `seed-stranger`, sign in through the
+   provider. Through that version's HTTP API only, the first two create one of everything a
+   person can create there (`image-tests/upgrade/seed.ts`); the stranger creates nothing and is
+   given no role. The seed makes: API keys with and without scopes for each of the two, and
    a key from the old device login (authorize, approve as a person, trade the code for a key);
-   an OAuth grant to a connector (register, authorize, approve on the consent page, trade the
-   code and its PKCE verifier for an access and a refresh token); a service account with two
-   scoped tokens; documents that are
+   a key that is used once and then revoked; an OAuth grant to a connector (register, authorize,
+   approve on the consent page, trade the code and its PKCE verifier for an access and a refresh
+   token); a service account with two scoped tokens, one of which is kept; documents that are
    visible to the organisation and private, a second version, threads on both versions with
    replies (one resolved, one resolved and reopened), a collaborator of each role, folders and a
-   document in one, an external share with a recipient, and events.
+   document in one, an external share with a recipient, and events; a private document that a
+   person was added to and then removed from (another person stays on it); and a document that
+   is trashed.
 5. It answers a fixed list of GET requests (`image-tests/upgrade/reads.ts`) three times on the
    old version. The first answers are thrown away, because some reads write (opening a
    document records a view). The other two must be equal, apart from the fields in
@@ -37,17 +40,21 @@ migrations the way we meant it to?
    version (see "Credential probes"). The differences between the last old answers and the new
    ones must equal the table: a difference that no row lists fails the run, and so does a row
    whose difference did not happen. Lists of scopes are compared as sets; everything else
-   exactly. Each old API key, and the connector's access token, must still answer
-   `GET /api/me` as its owner, before and after. A route the old version does not have is read
+   exactly. Before the upgrade, every credential the seed holds (but the revoked key) is checked
+   to answer `GET /api/me` as its owner, and every probe that is read for its status only is
+   checked to be refused (see "Credential probes"). A route the old version does not have is read
    on the new one only (see "Routes the last release does not have").
-8. It checks that a session made on the old version still answers `GET /api/me` on the new one.
-   Then come the post-upgrade actions (see below).
+8. Each person signs in again on the new version, with a new session and not the one made
+   before, so that the sign-in meets the user the old version wrote; and the connector's access
+   token made on the old version still answers `GET /api/me` as its person. (A session made on
+   the old version is used by every read as a person, so it needs no check of its own.) Then
+   come the post-upgrade actions (see below).
 9. Last, it starts this branch's image once more on a second, empty database that the old
    version never touched, and runs the same seed against it (see "The seed is run against this
    branch too"). A create that answers anything but 2xx fails the run and names the step.
 
 Every Docker object is named `primer-upgrade-<run id>-…` and removed at the end, also when
-the run fails. Only Primer and the identity provider publish a port, each on `127.0.0.1`. The
+the run fails, and, best effort, when it is interrupted (see "How to run"). Only Primer and the identity provider publish a port, each on `127.0.0.1`. The
 test holds no database client: it sees the data only through the API.
 
 ## Sign-in
@@ -73,8 +80,9 @@ only about what Primer does with it.
   through its published port with the same CA and the issuer's host name, so it checks the
   certificate as Primer does.
 - **Why RS256.** ID tokens are signed with RS256 by a key pair the provider makes when it starts,
-  and published as a JWKS, as a real provider does. The test does not depend on whether the
-  client checks the signature.
+  and published as a JWKS, as a real provider does. The release under test does not check the
+  signature of an ID token (its OpenID Connect client checks them only when asked to), so a
+  fault in signature checking cannot be caught here.
 - **What the provider checks.** The authorize step records the S256 code challenge and the nonce;
   the token step checks the code verifier and the `redirect_uri`, accepts
   `client_secret_basic` and `client_secret_post`, and returns the nonce in the ID token. The
@@ -89,7 +97,9 @@ only about what Primer does with it.
 - **What stays out.** There is no mock sign-in and no setting that turns TLS, nonce, PKCE or
   signature checks off. Settings production does not use are not set either (the
   service-account claim). What the real identity provider does beyond this (its own sign-in
-  page, groups and other claims, its outages) is not covered.
+  page, groups and other claims, its outages) is not covered. The stand-in is simpler than a
+  real provider: a subject is a readable name, an ID token carries only a subject, an email and
+  a name, and it never refuses a person who is in its table.
 
 ## Credential probes
 
@@ -102,9 +112,41 @@ managing keys is session-only, so `GET /api/tokens` as a key answers 403). The k
 old device login also gets a row for its scopes in `GET /api/tokens`. The old `/api/device/*`
 routes are gone; the only one that is a GET is read, and its row says 404.
 
-A probe whose refusal is the same status before and after is not in the list. The refusal's
-wording is part of the answer and is compared with everything else, so such a probe would need a
-row for a change that nothing documents.
+**Every credential the seed holds has at least one probe it is refused on the last release.**
+That is each key (the two people's, the device-login key, the revoked key), the connector's
+access token and the kept token of the service account. A credential that is only ever shown
+working cannot show that it gained access, and a widened key is exactly that. The refused probes
+are in `reads.ts` with `statusOnly`: the status is compared and the body is not.
+
+- **Why only the status.** A refusal's wording is part of its answer, and it changes between
+  releases (the 403 of a scoped route gained a field naming the missing scope). Nothing the table
+  may cite documents the wording, so comparing it would need a row for a change no source
+  describes. The status is what a credential's access is made of.
+- **What stops `statusOnly` from hiding anything.** The run fails, before the upgrade, if a
+  probe marked `statusOnly` is not refused (401, 403 or 404) on the last release: a probe that
+  answered 200 there would hide every change to its body. `coverage.spec.ts` fails if a
+  credential has no such probe. And a refusal that becomes an answer after the upgrade is a
+  difference no row lists, so it fails, with its read named (`(status) was 403, is now 200`).
+  If a credential gains access the specification really says it should, the row cites the
+  specification. If no source says so, it is a finding for the branch's author, never a row.
+- **What the probes use.** A key with no scopes, a key from the old device login and the
+  connector's access token are refused `GET /api/admin/stats`, which only a browser session may
+  call. A scoped key and the service token are refused `GET /api/users` (the scope `users:read`
+  is not theirs), and a key is refused an external share. The revoked key is refused
+  `GET /api/me`. The stranger and the person who was removed are refused a private document and
+  its content, and nobody reads the trashed document. The service token is also shown
+  working (the version list of an organisation-visible document), and so is the stranger (an
+  organisation-visible document, and the library that follows from reading it).
+
+The kept token of the service account, like every other plaintext credential, lives in the run's
+memory only and is never printed; a failure message names the read, and never a body that holds a
+credential.
+
+An expired key is not seeded. The last release makes a person's key and a service token with no
+expiry, a key from its device login that lasts 90 days, and a connector's access token that lasts
+an hour; its API cannot make one that has expired inside a run, and the harness makes no
+credential any other way (it holds no database client). A key that has expired is therefore not
+covered.
 
 ## Routes the last release does not have
 
@@ -215,6 +257,22 @@ takes a few minutes. These variables choose what is tested; none switches a chec
 - `PRIMER_TEST_IMAGE`: an image of this branch already built (as for `test:image`). Leave it
   unset after changing a migration, or the run tests the image you built before.
 
+An interrupt (Ctrl-C, SIGINT, or SIGTERM sent to the test process) removes what the run made, as
+the end of a run does. That is best effort: the removal waits for the docker command the run is
+in the middle of, and a run killed harder (SIGKILL, or a signal sent to the test runner's main
+process alone, which ends the worker that holds the containers) leaves its objects behind. They
+are all named with the prefix `primer-upgrade-`, so a run that was killed is cleaned up by name:
+
+```sh
+docker ps -aq --filter name=primer-upgrade- | xargs docker rm -f -v
+docker network ls -q --filter name=primer-upgrade- | xargs docker network rm
+docker images -q 'primer-upgrade-*' | xargs docker rmi
+rm -rf "${TMPDIR:-/tmp}"/primer-upgrade-*   # the run's CA and certificates
+```
+
+(Another run in progress would lose its containers to the first line; clean up only when none
+is running.)
+
 The comparer has its own cases, which need no Docker:
 `pnpm --filter @primer/api exec vitest run --config vitest.upgrade.config.ts image-tests/upgrade/compare.spec.ts`.
 
@@ -227,7 +285,9 @@ The comparer has its own cases, which need no Docker:
   branch's, the run starts from the last tag and does not see the ordering problem; the
   journal test (`apps/api/src/db/journal.test.ts`) does.
 - **The real identity provider.** Sign-in goes through a stand-in (see "Sign-in"); anything
-  particular to the provider production uses is not covered.
+  particular to the provider production uses is not covered. In particular: the release under
+  test does not check the signature of an ID token, so a fault in signature checking cannot be
+  caught; and the stand-in's subjects and claims are simpler than a real provider's.
 - **A connector grant made on this branch.** The consent page of this branch is a different form
   from the last release's, so the seed run against this branch skips the connector step (its
   `removedAfter`); the grant made on the last release is the one checked.
@@ -236,6 +296,16 @@ The comparer has its own cases, which need no Docker:
   stream of events (it does not end; the events list is read instead) are not compared. OAuth
   grants are checked after the upgrade only, as literals (the last release has no route that lists
   them). The wording of a refusal (the message of
-  a 403) is not compared either: it changed with the release, and nothing documents the change.
+  a 403) is not compared either: it changed with the release, and nothing documents the change
+  (a refusal's status is compared; see "Credential probes").
+- **States the seed never makes.** An edited or a deleted comment, a renamed folder, and a
+  recipient of an external share who was removed. An outside person who views an external share:
+  the list of views (`GET /api/documents/:document/external-share/views`) answers an empty list on
+  both versions, so it compares nothing (it is in `EMPTY_BY_DESIGN` for that reason), and damage
+  to the views of a share would not show.
+- **An expired key.** The last release's API cannot make a credential that has expired inside a
+  run (see "Credential probes"), so none is seeded, and an expired key coming back to life is not
+  covered.
+- **Signature checks and the real provider's claims.** See "The real identity provider" above.
 - **The published image.** It builds the old version from its tag rather than pulling the
   image that was released.

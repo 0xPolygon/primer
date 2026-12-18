@@ -1,23 +1,25 @@
 import { createHash } from 'node:crypto';
-import { call, fillPath, signIn, type Actor, type Person, type Provider, type Reply } from './client.ts';
+import { call, fillPath, PERSONS, signIn, type Actor, type Person, type Provider, type Reply } from './client.ts';
 import { PEOPLE } from './idp.ts';
 
 /**
  * What the last release is given to hold, created through its own HTTP API.
- * The two people of the identity provider's table (idp.ts) sign in through
+ * The people of the identity provider's table (idp.ts) sign in through
  * the provider first; their sessions are kept, so the same sessions can be
- * used after the upgrade. Then they create one of everything a person can
- * create there:
+ * used after the upgrade. Then the first two create one of everything a person can
+ * create there; the third (the stranger) creates nothing and is given no role:
  *
- * - API keys, with and without scopes, for each person, and a key from the old device login;
+ * - API keys, with and without scopes, for each of the first two, and a key from the old device login;
+ *   a key that is used once and then revoked;
  * - an OAuth grant to a connector (register, authorize, consent, token with PKCE), with its
  *   access and refresh tokens;
- * - a service account with two scoped tokens (an admin makes them);
+ * - a service account with two scoped tokens (an admin makes them), one of which is kept;
  * - three documents: one visible to the organisation, with a second version,
  *   two threads on the first (one resolved, one resolved and reopened) and one
  *   on the second, each with a reply, a collaborator, events, a folder and an
  *   external share with a recipient; one private; and one with a responder;
- * - a collaborator of each role, on different documents.
+ * - a collaborator of each role, on different documents;
+ * - a private document from which a person was added and then removed, and a document that was trashed.
  *
  * Fixed names, titles and bodies in a fixed order, so that two runs create the
  * same things. The ids are the server's own and differ between runs, which
@@ -33,14 +35,25 @@ import { PEOPLE } from './idp.ts';
  * and its author fixes the route or marks the step.
  */
 
+/** Keys of the two people that are live on the last release. */
 export const KEY_NAMES = ['laptop script', 'reader', 'writer', 'reviewer script', 'reviewer reader', 'device login'] as const;
-export type KeyName = (typeof KEY_NAMES)[number];
+
+/**
+ * Every credential the seed holds the plaintext of: the keys above, a token of the service account,
+ * the connector's access token, and a key that was revoked. Each needs a probe it is refused on
+ * (reads.ts; coverage.spec.ts checks).
+ */
+export const CREDENTIAL_NAMES = [...KEY_NAMES, 'service token', 'connector token', 'revoked key'] as const;
+export type KeyName = (typeof CREDENTIAL_NAMES)[number];
 
 export interface Seeded {
   /** Step name to the id the server gave it. */
   ids: Record<string, string>;
-  /** The plaintext keys. Held in memory for the run only; never printed. A step that was skipped has none. */
-  keys: Partial<Record<KeyName, { token: string; owner: Person }>>;
+  /**
+   * The plaintext credentials, and the id each answers as. Held in memory for the run only; never
+   * printed. A step that was skipped has none.
+   */
+  keys: Partial<Record<KeyName, { token: string; owner: string }>>;
   /** Each person's session cookie, made by signing in on the version seeded. Never printed. */
   sessions: Record<Person, string>;
   /** The connector's client id and the tokens its grant was given. Never printed. Absent where the step was skipped. */
@@ -57,7 +70,7 @@ export interface SeedTarget {
   oldVersion: string;
 }
 
-export function keyOf(seeded: Seeded, name: KeyName): { token: string; owner: Person } {
+export function keyOf(seeded: Seeded, name: KeyName): { token: string; owner: string } {
   const key = seeded.keys[name];
   if (key === undefined) throw new Error(`the seed made no key "${name}"`);
   return key;
@@ -97,10 +110,8 @@ export async function seed(base: string, on: SeedTarget, provider: Provider): Pr
   const ids: Record<string, string> = {};
   const keys: Seeded['keys'] = {};
   let connector: Seeded['connector'];
-  const sessions: Record<Person, string> = {
-    'seed-owner': await signIn(base, 'seed-owner', provider),
-    'seed-reviewer': await signIn(base, 'seed-reviewer', provider),
-  };
+  const sessions = {} as Record<Person, string>;
+  for (const person of PERSONS) sessions[person] = await signIn(base, person, provider);
   const as = (person: Person): Actor => ({ person, session: sessions[person] });
   const owner = as('seed-owner');
   const reviewer = as('seed-reviewer');
@@ -256,6 +267,21 @@ export async function seed(base: string, on: SeedTarget, provider: Provider): Pr
       )
     ).body as { access_token: string; refresh_token: string };
     connector = { clientId, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, owner: person };
+    keys['connector token'] = { token: tokens.access_token, owner: person };
+  }
+
+  /**
+   * A key that worked and was then revoked by its owner. It is used once first, so that a refusal
+   * afterwards can only be the revocation.
+   */
+  async function revokedKey(name: KeyName, person: Person, scopes: string[]): Promise<void> {
+    await mintKey(name, person, scopes);
+    const key = keys[name];
+    if (key === undefined) throw new Error(`the seed made no key "${name}"`);
+    const used = await call(base, { key: name, ...key }, 'GET', '/api/me');
+    if (used.status !== 200) throw new Error(`seed step "${name} used" answered ${used.status}: the key did not work before it was revoked`);
+    ids.revokedkey = ids[name];
+    await step(`${name} revoked`, as(person), 'DELETE', '/api/tokens/:revokedkey');
   }
 
   // Keys with no scopes: the release before the cutover allowed them, and read them as unrestricted.
@@ -265,6 +291,7 @@ export async function seed(base: string, on: SeedTarget, provider: Provider): Pr
   await mintKey('writer', 'seed-owner', ['documents:read', 'documents:write']);
   await mintKey('reviewer script', 'seed-reviewer', undefined, '0.5.0');
   await mintKey('reviewer reader', 'seed-reviewer', ['documents:read']);
+  await revokedKey('revoked key', 'seed-owner', ['documents:read']);
   // This release has no device login (its routes are gone), so the step ends with the release before it.
   await deviceLogin({ name: 'device login', person: 'seed-owner', removedAfter: '0.5.0' });
   // This release's consent page is another form (a one-time form token and the bundles ticked), which
@@ -276,10 +303,14 @@ export async function seed(base: string, on: SeedTarget, provider: Provider): Pr
     serviceAccount: { id: string };
   };
   ids.account = account.serviceAccount.id;
-  await step('bot reader', owner, 'POST', '/api/service-accounts/:account/tokens', {
-    name: 'bot reader',
-    scopes: ['documents:read'],
-  });
+  // The first token is kept (plaintext in memory only, like a person's key) and used by the reads.
+  const botReader = (
+    await step('bot reader', owner, 'POST', '/api/service-accounts/:account/tokens', {
+      name: 'bot reader',
+      scopes: ['documents:read'],
+    })
+  ).body as { token: string };
+  keys['service token'] = { token: botReader.token, owner: ids.account };
   await step('bot writer', owner, 'POST', '/api/service-accounts/:account/tokens', {
     name: 'bot writer',
     scopes: ['documents:read', 'documents:write'],
@@ -373,6 +404,7 @@ export async function seed(base: string, on: SeedTarget, provider: Provider): Pr
     userId: PEOPLE['seed-reviewer'].sub,
     role: 'commenter',
   });
+  ids.privateversion = ids['private version'];
 
   // A document with a responder, who writes an event.
   await upload('reviewed', 'Reviewed upgrade check', 'A responder answers this one through an event.');
@@ -383,6 +415,24 @@ export async function seed(base: string, on: SeedTarget, provider: Provider): Pr
   await step('responder event', reviewer, 'POST', '/api/documents/:reviewed/events', {
     events: [{ audience: 'author', namespace: 'upgrade-check', type: 'answered', payload: { answer: 'yes' } }],
   });
+
+  // A private document with two commenters, one of whom is removed again: the other stays.
+  await upload('removed', 'Removed collaborator check', 'A person who was added here and then removed cannot read this.');
+  ids.removedversion = ids['removed version'];
+  await step('made private again', owner, 'PATCH', '/api/documents/:removed', { visibility: 'private' });
+  await step('commenter who stays', owner, 'POST', '/api/documents/:removed/collaborators', {
+    userId: PEOPLE['seed-reviewer'].sub,
+    role: 'commenter',
+  });
+  await step('commenter to remove', owner, 'POST', '/api/documents/:removed/collaborators', {
+    userId: PEOPLE['seed-stranger'].sub,
+    role: 'commenter',
+  });
+  await step('commenter removed', owner, 'DELETE', `/api/documents/:removed/collaborators/${PEOPLE['seed-stranger'].sub}`);
+
+  // A document that is trashed: it leaves the library and every read.
+  await upload('trashed', 'Trashed upgrade check', 'This document is trashed before the upgrade.');
+  await step('trashed', owner, 'DELETE', '/api/documents/:trashed');
 
   return { ids, keys, sessions, ...(connector ? { connector } : {}) };
 }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { call, fillPath, PERSONS, type Actor, type Person } from './client.ts';
+import { call, fillPath, PERSONS, signIn, type Actor } from './client.ts';
 import {
   ABSENT,
   compareUpgrade,
@@ -14,7 +14,7 @@ import {
   type ExpectedRow,
 } from './compare.ts';
 import { EMPTY_BY_DESIGN, NEW_ROUTE_READS, READS, REMOVED_ROUTE_READS, VOLATILE, readLabel, type Read } from './reads.ts';
-import { CONNECTOR, KEY_NAMES, keyOf, seed, type Seeded } from './seed.ts';
+import { CONNECTOR, CREDENTIAL_NAMES, keyOf, seed, type Seeded } from './seed.ts';
 import { createStack, resolveOldVersion, type OldVersion, type Stack } from './stack.ts';
 
 // Does the data the last release wrote through its API come through this
@@ -83,7 +83,7 @@ async function readEach(base: string, seeded: Seeded, reads: readonly Read[]): P
   const answers = new Map<string, { status: number; body: unknown }>();
   for (const read of reads) {
     const { status, body } = await call(base, actorFor(seeded, read.as), 'GET', fillPath(read.path, seeded.ids));
-    answers.set(readLabel(read), { status, body });
+    answers.set(readLabel(read), { status, body: read.statusOnly ? null : body });
   }
   return answers;
 }
@@ -145,20 +145,34 @@ function readAll(base: string, seeded: Seeded): Promise<Answers> {
   return readEach(base, seeded, [...READS, ...REMOVED_ROUTE_READS]);
 }
 
-/** Each old key, and the connector's access token, still answers as its owner. */
-async function checkKeys(base: string, seeded: Seeded, when: string): Promise<void> {
-  const credentials: { key: string; token: string; owner: Person }[] = KEY_NAMES.map((key) => ({ key, ...keyOf(seeded, key) }));
-  if (seeded.connector) {
-    credentials.push({ key: "connector's access token", token: seeded.connector.accessToken, owner: seeded.connector.owner });
-  }
-  for (const credential of credentials) {
-    const me = await call(base, credential, 'GET', '/api/me');
-    expect(me.status, `GET /api/me as ${credential.key} ${when}`).toBe(200);
-    expect(me.body, `GET /api/me as ${credential.key} ${when}`).toMatchObject({ id: credential.owner });
+/**
+ * On the last release, every credential the seed made (but the revoked key) answers as its
+ * owner: the probes that follow can then only be refused for a reason of their own.
+ */
+async function checkCredentialsWork(base: string, seeded: Seeded): Promise<void> {
+  for (const name of CREDENTIAL_NAMES) {
+    if (name === 'revoked key') continue;
+    const me = await call(base, { key: name, ...keyOf(seeded, name) }, 'GET', '/api/me');
+    expect(me.status, `GET /api/me as ${name} before the upgrade`).toBe(200);
+    expect(me.body, `GET /api/me as ${name} before the upgrade`).toMatchObject({ id: keyOf(seeded, name).owner });
   }
 }
 
-const SESSION_TEST = 'a session made on the last release still signs in after the upgrade';
+/**
+ * A statusOnly probe compares nothing but a status, so it only means something if the last release
+ * refuses it: a probe that answered 200 there would hide every change to its body.
+ */
+function checkProbesAreRefused(answers: Answers): void {
+  const notRefused = READS.filter((r) => r.statusOnly)
+    .map((r) => ({ label: readLabel(r), status: answers.get(readLabel(r))?.status }))
+    .filter((p) => p.status === undefined || ![401, 403, 404].includes(p.status));
+  expect(
+    notRefused.map((p) => `${p.label} answered ${String(p.status)} on ${old.ref}`).join('\n'),
+    'statusOnly probes that the last release does not refuse (reads.ts)',
+  ).toBe('');
+}
+
+const CONNECTOR_TEST = "the connector's access token from the last release still answers as its person after the upgrade";
 
 beforeAll(async () => {
   old = resolveOldVersion();
@@ -183,7 +197,7 @@ describe('upgrade from the last release', () => {
     log(`starting the old image ${oldImage}`);
     const oldBase = await s.startPrimer('old', oldImage);
     const seeded = await seed(oldBase, { target: 'old', oldVersion: old.version }, s.provider);
-    await checkKeys(oldBase, seeded, 'before the upgrade');
+    await checkCredentialsWork(oldBase, seeded);
     for (const [read, answer] of await readEach(oldBase, seeded, NEW_ROUTE_READS)) {
       if (answer.status !== 404) {
         throw new Error(`${read} answered ${answer.status} on ${old.ref}: the route has been released, so move it from NEW_ROUTE_READS to READS (reads.ts)`);
@@ -204,10 +218,18 @@ describe('upgrade from the last release', () => {
       );
     }
 
+    checkProbesAreRefused(second);
+
     s.stopPrimer('old');
     log(`starting the new image ${newImage} on the same database`);
     const newBase = await s.startPrimer('new', newImage);
     const after = await readAll(newBase, seeded);
+
+    // The refused probes, as the two versions answered them (statuses only).
+    for (const read of READS.filter((r) => r.statusOnly)) {
+      const label = readLabel(read);
+      log(`refused probe ${label}: ${second.get(label)?.status} before, ${after.get(label)?.status} after`);
+    }
 
     const newRouteLabels = new Set(NEW_ROUTE_READS.map(readLabel));
     const problems = [
@@ -220,20 +242,31 @@ describe('upgrade from the last release', () => {
       ),
     ];
     expect(problems.join('\n')).toBe('');
-    await checkKeys(newBase, seeded, 'after the upgrade');
     upgraded = { base: newBase, seeded };
   });
 
-  it(SESSION_TEST, async () => {
+  it('a person who signed in on the last release signs in again after the upgrade', async () => {
     if (!upgraded) throw new Error('the comparison above did not finish, so there is no upgraded version to sign in to');
     const { base, seeded } = upgraded;
-    // The sessions the seed made by signing in on the last release, sent to the new version on the same origin.
+    // Not the session from before: a new sign-in, which meets the user row the last release wrote.
+    // signIn fails with what the callback answered when it cannot make the session.
     for (const person of PERSONS) {
-      const me = await call(base, { person, session: seeded.sessions[person] }, 'GET', '/api/me');
-      expect(me.status, `GET /api/me with the session ${person} made on ${old.ref}`).toBe(200);
-      expect(me.body, `GET /api/me with the session ${person} made on ${old.ref}`).toMatchObject({ id: person });
+      const session = await signIn(base, person, stack!.provider);
+      expect(session !== seeded.sessions[person], `a new session for ${person}`).toBe(true);
     }
-    log(`${SESSION_TEST}: passed`);
+    log('a person who signed in on the last release signs in again after the upgrade: passed');
+  });
+
+  it(CONNECTOR_TEST, async () => {
+    if (!upgraded) throw new Error('the comparison above did not finish, so there is no upgraded version to ask');
+    const { base, seeded } = upgraded;
+    const connector = seeded.connector;
+    if (!connector) throw new Error('the seed made no connector grant on the last release');
+    // Not read in the comparison (its reads would be compared like the keys'), so this is its one allowed check.
+    const me = await call(base, { key: 'connector', token: connector.accessToken, owner: connector.owner }, 'GET', '/api/me');
+    expect(me.status, `GET /api/me with the connector's access token made on ${old.ref}`).toBe(200);
+    expect(me.body, `GET /api/me with the connector's access token made on ${old.ref}`).toMatchObject({ id: connector.owner });
+    log(`${CONNECTOR_TEST}: passed`);
   });
 
   describe('post-upgrade actions', () => {

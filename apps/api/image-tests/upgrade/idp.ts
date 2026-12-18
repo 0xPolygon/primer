@@ -38,6 +38,8 @@ export interface TablePerson {
 export const PEOPLE = {
   'seed-owner': { sub: 'seed-owner', email: 'avery.seed@example.com', name: 'Avery Seed' },
   'seed-reviewer': { sub: 'seed-reviewer', email: 'blake.seed@example.com', name: 'Blake Seed' },
+  // Holds no role on a private document: the outsider the access probes use.
+  'seed-stranger': { sub: 'seed-stranger', email: 'casey.seed@example.com', name: 'Casey Seed' },
 } as const satisfies Record<string, TablePerson>;
 
 const CODE_TTL_MS = 60_000;

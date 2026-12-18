@@ -15,7 +15,9 @@ import { PEOPLE } from './idp.ts';
  * Primer and the provider publish a port each, an ephemeral one on 127.0.0.1;
  * Postgres and the emulator are reached by name on the run's network.
  * teardown() removes exactly what this run created, and the run's temporary
- * directory (the CA, the provider's certificate and key) by its path.
+ * directory (the CA, the provider's certificate and key) by its path. It runs
+ * when the suite ends, and, best effort, when the process is sent SIGINT or
+ * SIGTERM (not while a docker command it is waiting for is still running).
  *
  * Every Primer container runs as production does: NODE_ENV=production and
  * AUTH_MODE=okta, signing people in through the provider. Its issuer is
@@ -236,6 +238,48 @@ export function createStack(log: (line: string) => void): Stack {
     log(`identity provider ${issuer} answers discovery on ${started.hostPort}`);
   }
 
+  /** Removes what this run created. Safe to call twice. */
+  function teardown(): void {
+    process.off('SIGINT', onInterrupt);
+    process.off('SIGTERM', onTerminate);
+    for (const container of [...containers].reverse()) removeContainer(container);
+    if (networkCreated) {
+      try {
+        docker(['network', 'rm', network]);
+        log(`removed network ${network}`);
+      } catch {
+        // already gone
+      }
+      networkCreated = false;
+    }
+    for (const image of images.splice(0)) {
+      try {
+        docker(['rmi', image]);
+        log(`removed image ${image}`);
+      } catch {
+        // in use or gone
+      }
+    }
+    if (tempDir) {
+      rmSync(tempDir, { recursive: true, force: true });
+      log(`removed ${tempDir}`);
+      tempDir = undefined;
+    }
+  }
+
+  /** Tears down, then lets the signal do what it would have done. */
+  function stopOn(signal: 'SIGINT' | 'SIGTERM'): () => void {
+    return () => {
+      log(`${signal}: removing what this run created`);
+      teardown();
+      process.kill(process.pid, signal);
+    };
+  }
+  const onInterrupt = stopOn('SIGINT');
+  const onTerminate = stopOn('SIGTERM');
+  process.on('SIGINT', onInterrupt);
+  process.on('SIGTERM', onTerminate);
+
   return {
     run,
 
@@ -378,30 +422,7 @@ export function createStack(log: (line: string) => void): Stack {
       removeContainer(container);
     },
 
-    teardown() {
-      for (const container of [...containers].reverse()) removeContainer(container);
-      if (networkCreated) {
-        try {
-          docker(['network', 'rm', network]);
-          log(`removed network ${network}`);
-        } catch {
-          // already gone
-        }
-      }
-      for (const image of images) {
-        try {
-          docker(['rmi', image]);
-          log(`removed image ${image}`);
-        } catch {
-          // in use or gone
-        }
-      }
-      if (tempDir) {
-        rmSync(tempDir, { recursive: true, force: true });
-        log(`removed ${tempDir}`);
-        tempDir = undefined;
-      }
-    },
+    teardown,
   };
 }
 

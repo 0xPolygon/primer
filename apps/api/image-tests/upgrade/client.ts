@@ -15,7 +15,7 @@ export const PERSONS = Object.keys(PEOPLE) as Person[];
 
 export type Actor =
   | { person: Person; session: string }
-  | { key: string; token: string; owner: Person }
+  | { key: string; token: string; owner: string }
   | { client: string };
 
 export interface Reply {
