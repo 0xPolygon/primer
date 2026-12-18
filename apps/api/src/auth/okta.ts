@@ -47,6 +47,7 @@ export interface OktaConfig {
 /**
  * Real adapter. Uses openid-client v6's functional API.
  * Discovery happens lazily on first use, then is cached.
+ * The 30 s timeout is set on the discovery options because that is what carries it to the token request and the key-set fetch too.
  */
 export class OpenIdClientAdapter implements OktaAdapter {
   private configPromise: Promise<oidc.Configuration> | null = null;
@@ -57,6 +58,7 @@ export class OpenIdClientAdapter implements OktaAdapter {
     if (!this.configPromise) {
       this.configPromise = oidc.discovery(new URL(this.cfg.issuer), this.cfg.clientId, this.cfg.clientSecret, undefined, {
         execute: [oidc.enableNonRepudiationChecks],
+        timeout: 30,
       });
     }
     return this.configPromise;

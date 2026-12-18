@@ -25,9 +25,11 @@ function jwt(payload: Record<string, unknown>, signingKey: KeyObject = published
 
 function stubIdentityProvider(tokenResponse: (nonce: string) => Record<string, unknown>, nonce: () => string) {
   const requested: string[] = [];
+  const withSignal = new Set<string>();
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(new Request(input, init).url);
     requested.push(url.pathname);
+    if (init?.signal instanceof AbortSignal) withSignal.add(url.pathname);
     if (url.pathname === '/.well-known/openid-configuration') {
       return Response.json({
         issuer: ISSUER,
@@ -44,7 +46,7 @@ function stubIdentityProvider(tokenResponse: (nonce: string) => Record<string, u
     if (url.pathname === '/userinfo') return Response.json({ groups: ['primer-service-accounts'] });
     return new Response('unexpected', { status: 404 });
   });
-  return requested;
+  return { requested, withSignal };
 }
 
 afterEach(() => {
@@ -69,7 +71,7 @@ async function signIn(
   idTokenSigningKey?: KeyObject,
 ) {
   let nonce = '';
-  const requested = stubIdentityProvider(
+  const { requested, withSignal } = stubIdentityProvider(
     (n) => ({
       access_token: jwt({ groups: ['primer-service-accounts'] }),
       token_type: 'Bearer',
@@ -98,7 +100,7 @@ async function signIn(
     codeVerifier: start.codeVerifier,
     receivedState: start.state,
   });
-  return { claims, requested };
+  return { claims, requested, withSignal };
 }
 
 describe('OpenIdClientAdapter', () => {
@@ -128,6 +130,11 @@ describe('OpenIdClientAdapter', () => {
   it('returns no claim when none is configured, even if the ID token carries it', async () => {
     const { claims } = await signIn(adapter(), { groups: ['primer-service-accounts'] });
     expect(claims).to.not.have.property('serviceAccountClaim');
+  });
+
+  it('bounds the token request and the key-set fetch with a timeout', async () => {
+    const { withSignal } = await signIn(adapter(), {});
+    expect([...withSignal]).to.include.members(['/token', '/keys']);
   });
 
   it('refuses an ID token that the provider\'s published key did not sign', async () => {
