@@ -32,12 +32,16 @@ export {
 export type { ApiTokenScope, ConsentScope } from './scopes.js';
 export type { Provenance, ProvenanceDTO, ProvenanceKind } from './provenance.js';
 export {
+  AddExternalRecipientRequest,
   AddVersionForm,
   ApiErrorBody,
   DocumentPatchRequest,
   FolderNameRequest,
+  PublishExternalShareRequest,
+  RequestExternalCodeRequest,
   SetDocumentFolderRequest,
   UploadForm,
+  VerifyExternalCodeRequest,
   VersionNote,
   VersionPatchRequest
 } from './schemas/index.js';
@@ -561,15 +565,6 @@ export interface ExternalViewEventDto {
 export interface ExternalShareViewsResponse {
   views: ExternalViewEventDto[]; // ordered viewedAt DESC, capped at 200
   total: number;                 // full event count for the share
-}
-
-export interface AddExternalRecipientRequest {
-  email: string;
-  expiresInDays?: number; // default 90, max 365
-}
-
-export interface PublishExternalShareRequest {
-  versionId: string;
 }
 
 // ───────────────────── Document events (wire contract) ─────────────────────
