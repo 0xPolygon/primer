@@ -9,6 +9,7 @@
  */
 
 import type { ProvenanceDTO } from './provenance.js';
+import type { CollaboratorRole } from './schemas/index.js';
 import type { ApiTokenScope, ConsentScope } from './scopes.js';
 
 export {
@@ -32,11 +33,14 @@ export {
 export type { ApiTokenScope, ConsentScope } from './scopes.js';
 export type { Provenance, ProvenanceDTO, ProvenanceKind } from './provenance.js';
 export {
+  AddCollaboratorRequest,
   AddExternalRecipientRequest,
   AddVersionForm,
   ApiErrorBody,
   AuthCallbackQuery,
   BearerAuthorization,
+  COLLABORATOR_ROLES,
+  CollaboratorRole,
   DocumentPatchRequest,
   EVENT_NAMESPACE_RE,
   EVENT_TYPE_RE,
@@ -46,6 +50,7 @@ export {
   EventsPageLimit,
   EventTypeFilter,
   FolderNameRequest,
+  isCollaboratorRole,
   MAX_EVENT_NAMESPACE_LENGTH,
   MAX_EVENT_PAYLOAD_BYTES,
   MAX_EVENT_TYPE_LENGTH,
@@ -57,6 +62,7 @@ export {
   ReturnTo,
   SendEventsRequest,
   SetDocumentFolderRequest,
+  UpdateCollaboratorRequest,
   UploadForm,
   UserLookupEmail,
   VerifyExternalCodeRequest,
@@ -478,17 +484,6 @@ export interface CreateServiceAccountResponse {
   serviceAccount: ServiceAccountSummary;
 }
 
-/** Roles an owner can grant through the collaborators API. The single
- *  source for every surface (API validation, web share UI, MCP client) so a
- *  new role is added in one place rather than re-declared per consumer. */
-export const COLLABORATOR_ROLES = ['commenter', 'responder', 'editor'] as const;
-
-export type CollaboratorRole = (typeof COLLABORATOR_ROLES)[number];
-
-export function isCollaboratorRole(v: unknown): v is CollaboratorRole {
-  return COLLABORATOR_ROLES.some((r) => r === v);
-}
-
 export interface Collaborator {
   userId: string;
   displayName: string;
@@ -499,15 +494,6 @@ export interface Collaborator {
 
 export interface CollaboratorsListResponse {
   collaborators: Collaborator[];
-}
-
-export interface AddCollaboratorRequest {
-  userId: string;
-  role: CollaboratorRole;
-}
-
-export interface UpdateCollaboratorRequest {
-  role: CollaboratorRole;
 }
 
 export interface UserSearchHit {

@@ -3,18 +3,13 @@ import type { Hono } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-import type {AddCollaboratorRequest, Collaborator, CollaboratorsListResponse, UpdateCollaboratorRequest} from '@polygonlabs/primer-api-types';
+import type { Collaborator, CollaboratorsListResponse } from '@polygonlabs/primer-api-types';
 
-import {
-  isCollaboratorRole
-
-
-
-
-} from '@polygonlabs/primer-api-types';
+import { AddCollaboratorRequest, UpdateCollaboratorRequest } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AppDeps } from '../app.ts';
 import type {CollaboratorRole, Visibility} from '../lib/permissions.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { db } from '../db/client.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
@@ -27,7 +22,10 @@ import {
 
 
 } from '../lib/permissions.ts';
+import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
+
+const PARSE_FAILED: Refusal = { status: 400, body: { error: 'invalid_body', message: 'JSON parse failed' } };
 
 async function loadDocForManage(
   docId: string,
@@ -107,16 +105,16 @@ export function registerCollaboratorRoutes(
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    let payload: Partial<AddCollaboratorRequest>;
-    try {
-      payload = (await c.req.json()) as Partial<AddCollaboratorRequest>;
-    } catch {
-      return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
-    }
-    if (typeof payload.userId !== 'string' || payload.userId.length === 0 || !isCollaboratorRole(payload.role)) {
-      return c.json({ error: 'invalid_body', message: 'userId (string) and role (commenter|responder|editor) are required' }, 400);
-    }
-    const { userId: targetUserId, role } = payload;
+    const parsed = await validateJsonBody(c, {
+      schema: AddCollaboratorRequest,
+      malformed: PARSE_FAILED,
+      invalid: {
+        status: 400,
+        body: { error: 'invalid_body', message: 'userId (string) and role (commenter|responder|editor) are required' },
+      },
+    });
+    if (!parsed.ok) return parsed.response;
+    const { userId: targetUserId, role } = parsed.data;
     if (targetUserId === gate.doc.uploaderId) {
       return c.json({ error: 'owner_not_collaborator', message: 'Owner cannot be added as their own collaborator.' }, 400);
     }
@@ -185,16 +183,13 @@ export function registerCollaboratorRoutes(
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    let payload: Partial<UpdateCollaboratorRequest>;
-    try {
-      payload = (await c.req.json()) as Partial<UpdateCollaboratorRequest>;
-    } catch {
-      return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
-    }
-    if (!isCollaboratorRole(payload.role)) {
-      return c.json({ error: 'invalid_body', message: 'role (commenter|responder|editor) is required' }, 400);
-    }
-    const { role } = payload;
+    const parsed = await validateJsonBody(c, {
+      schema: UpdateCollaboratorRequest,
+      malformed: PARSE_FAILED,
+      invalid: { status: 400, body: { error: 'invalid_body', message: 'role (commenter|responder|editor) is required' } },
+    });
+    if (!parsed.ok) return parsed.response;
+    const { role } = parsed.data;
     if (gate.doc.visibility === 'org' && role === 'commenter') {
       return c.json(
         { error: 'invalid_role_for_visibility', message: 'Commenter role is only meaningful under private visibility.' },
