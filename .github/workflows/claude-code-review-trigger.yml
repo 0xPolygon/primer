@@ -1,0 +1,26 @@
+name: Claude Code Review
+
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, ready_for_review, reopened]
+
+permissions: {}
+
+jobs:
+  claude-review:
+    # Superset of the job-level permissions in apps-claude-code-review.yml; a
+    # narrower set fails the run at startup.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      id-token: write
+      actions: read
+    # The shared workflow's default mode, 'comment', posts review findings as
+    # pull request comments only: it never pushes commits and never approves.
+    uses: 0xPolygon/pipelines/.github/workflows/apps-claude-code-review.yml@14d23513fac5157c582ef93b1b4ff1546bccacfd # main @ 2026-12-18
+    with:
+      mode: comment
+    secrets:
+      CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
