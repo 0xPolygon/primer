@@ -8,14 +8,19 @@ import {
   Collaborator,
   DocumentDetailResponse,
   EventsListResponse,
+  MeResponse,
   OkResponse,
   SendEventsResponse,
   ThreadsListResponse,
   UploadResponse,
-  UserDTO,
   UserLookupResponse,
   VersionsListResponse,
 } from '@polygonlabs/primer-api-types';
+
+// The admin and service-account flags are optional here because this
+// published client also talks to servers that predate them.
+const WhoamiResponse = MeResponse.partial({ isAdmin: true, isServiceAccount: true });
+type WhoamiResponse = z.infer<typeof WhoamiResponse>;
 
 /**
  * Machine-checkable error codes returned by every PrimerApiError.
@@ -136,8 +141,8 @@ export class PrimerClient {
 
   // ────────────────────────────── Public API ──────────────────────────────
 
-  whoami(): Promise<UserDTO> {
-    return this.request(UserDTO, { method: 'GET', path: '/api/me' });
+  whoami(): Promise<WhoamiResponse> {
+    return this.request(WhoamiResponse, { method: 'GET', path: '/api/me' });
   }
 
   getDocument(documentId: string): Promise<DocumentDetailResponse> {

@@ -51,6 +51,16 @@ describe('PrimerClient.whoami', () => {
   });
 });
 
+describe('PrimerClient.whoami flags', () => {
+  it('keeps the admin and service-account flags the server sends', async () => {
+    const me = { id: 'u1', email: 'alice@example.com', displayName: 'Alice', isAdmin: true, isServiceAccount: false };
+    const mockFetch = vi.fn(async () => jsonResponse(me, 200));
+    const client = makeClient(mockFetch as unknown as typeof fetch);
+
+    expect(await client.whoami()).toEqual(me);
+  });
+});
+
 describe('PrimerClient.getDocument', () => {
   it('GETs /api/documents/:id and returns the document detail', async () => {
     const body = {
