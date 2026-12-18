@@ -571,7 +571,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           });
           record({ documentId, versionId, type: 'document-created', payload: { title, visibility } });
         });
-      } catch (e) {
+      } catch {
         try { await deps.storage.delete(storageKey); } catch {}
         return err('bad_request', 'Failed to persist document.');
       }

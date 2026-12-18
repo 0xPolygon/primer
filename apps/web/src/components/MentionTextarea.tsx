@@ -48,7 +48,6 @@ export function MentionTextarea({
   // panning to the textarea when it mounts.
   useEffect(() => {
     if (autoFocus) taRef.current?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Typeahead state.

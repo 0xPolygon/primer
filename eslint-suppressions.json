@@ -22,37 +22,14 @@
       "count": 1
     }
   },
-  "apps/api/src/auth/session.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
-  "apps/api/src/external/otp.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
   "apps/api/src/jobs/provision.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 3
     }
   },
-  "apps/api/src/jobs/purge.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 3
-    }
-  },
-  "apps/api/src/lib/permissions.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
   "apps/api/src/mcp/tools.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 4
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "apps/api/src/mcp/transport.ts": {
@@ -63,23 +40,8 @@
       "count": 1
     }
   },
-  "apps/api/src/routes/collaborators.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
   "apps/api/src/routes/comments.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/api/src/routes/companion.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
-  "apps/api/src/routes/documentFolder.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
       "count": 1
     }
   },
@@ -99,16 +61,6 @@
       "count": 1
     }
   },
-  "apps/api/src/routes/events.stream-recheck.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    }
-  },
-  "apps/api/src/routes/events.ts": {
-    "prefer-const": {
-      "count": 1
-    }
-  },
   "apps/api/src/routes/externalShareAdmin.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
@@ -120,33 +72,10 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 2
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
-  "apps/api/src/routes/mermaidAsset.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "apps/api/src/routes/threads.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/api/src/routes/upload.compensate.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    }
-  },
-  "apps/api/src/routes/versions.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
-  "apps/api/src/test/crossUser.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
       "count": 1
     }
   },
@@ -191,11 +120,6 @@
   "apps/web/src/components/ExternalSharePanel.tsx": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
-    }
-  },
-  "apps/web/src/components/MentionTextarea.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
     }
   },
   "apps/web/src/components/VersionSelector.tsx": {
@@ -247,9 +171,6 @@
   "apps/web/src/queries/tokens.ts": {
     "@typescript-eslint/no-floating-promises": {
       "count": 6
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "apps/web/src/queries/versions.ts": {
@@ -258,11 +179,6 @@
     },
     "@typescript-eslint/no-unsafe-return": {
       "count": 3
-    }
-  },
-  "apps/web/src/routes/admin.tsx": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "apps/web/src/routes/compare.tsx": {

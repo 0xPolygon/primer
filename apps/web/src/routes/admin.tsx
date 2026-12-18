@@ -1,5 +1,3 @@
-import type { AdminStatsResponse } from '@polygonlabs/primer-api-types';
-
 import { AreaChart } from '../components/admin/AreaChart.tsx';
 import { BarList } from '../components/admin/BarList.tsx';
 import { formatBytes } from '../components/admin/chartGeom.ts';

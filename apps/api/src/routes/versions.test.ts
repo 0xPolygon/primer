@@ -14,7 +14,7 @@ import { db } from '../db/client.ts';
 import { documents, versions, users, documentCollaborators } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
-import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
+import { CSRF_HEADERS, asUserJson } from '../test/harness.ts';
 
 async function seedDocAndVersion(uploaderId: string = 'mock-user-1') {
   const documentId = uuidv7();

@@ -33,7 +33,7 @@ async function loadCompanion(): Promise<string> {
 }
 
 export function registerCompanionRoute(app: Hono<{ Variables: AppVariables }>): void {
-  app.get('/companion/v1.js', async (c) => {
+  app.get('/companion/v1.js', async () => {
     const body = await loadCompanion();
     return new Response(body, {
       status: 200,

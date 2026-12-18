@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import type {Visibility, CollaboratorRole, EffectiveRole} from './permissions.ts';
+import type {Visibility, EffectiveRole} from './permissions.ts';
 
 import { canWriteEvents } from './events.ts';
 import {

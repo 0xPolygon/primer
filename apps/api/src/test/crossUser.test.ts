@@ -13,7 +13,7 @@ import { documents, documentCollaborators, users, versions } from '../db/schema.
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
-import { asUser, asUserJson, CSRF_HEADERS } from './harness.ts';
+import { asUser, asUserJson } from './harness.ts';
 
 async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-multi-'));

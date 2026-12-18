@@ -8,7 +8,7 @@ import type { FolderDTO } from '@polygonlabs/primer-api-types';
 import type { AppVariables } from '../app.ts';
 
 import { db } from '../db/client.ts';
-import { folders, documentFolders } from '../db/schema.ts';
+import { folders } from '../db/schema.ts';
 
 const MAX_NAME_LEN = 60;
 

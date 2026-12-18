@@ -17,6 +17,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import type { SendEventsResponse } from '@polygonlabs/primer-api-types';
 
+import type * as EventsModule from '../lib/events.ts';
+
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
@@ -35,7 +37,7 @@ const gateControl = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/events.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../lib/events.ts')>();
+  const actual = await importOriginal<typeof EventsModule>();
   return {
     ...actual,
     gateEventAccess: async (documentId: string, userId: string) => {
