@@ -12,7 +12,8 @@ minimumReleaseAge: 20160 # 14 days, in minutes
 # only for well-established packages with active security maintenance — the
 # point of the gate is to catch malicious publishes during their first two
 # weeks of life. Each entry needs a one-line justification.
-minimumReleaseAgeExclude: []
+minimumReleaseAgeExclude:
+  - '@polygonlabs/*' # our organization's own scope, so a new release must install without waiting out the gate
 blockExoticSubdeps: true
 # Packages allowed to run postinstall/preinstall scripts.
 # Each entry is reviewed individually. NEVER approve sight-unseen.
