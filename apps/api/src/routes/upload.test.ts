@@ -197,3 +197,81 @@ describe('POST /api/upload — markdown', () => {
     });
   });
 });
+
+// The route's refusals of its form fields. Each body is a literal: it is the
+// exact response clients receive today, so a change to it fails here.
+describe('POST /api/upload — form refusals', () => {
+  const INVALID_VISIBILITY = {
+    error: 'invalid_body',
+    message: "visibility must be 'org' or 'private'"
+  };
+
+  async function post(body: FormData | string, headers: Record<string, string> = {}): Promise<Response> {
+    return await withTmpStorage(async (storage) => {
+      const app = createApp({ storage, notifier: new NoopNotifier() });
+      return await app.request('/api/upload', {
+        method: 'POST',
+        headers: { ...CSRF_HEADERS, ...headers },
+        body
+      });
+    });
+  }
+
+  it('refuses a visibility other than org or private', async () => {
+    const fd = buildFormData('<html><body>x</body></html>', 't');
+    fd.append('visibility', 'public');
+    const res = await post(fd);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(INVALID_VISIBILITY);
+  });
+
+  it('refuses an empty visibility', async () => {
+    const fd = buildFormData('<html><body>x</body></html>', 't');
+    fd.append('visibility', '');
+    const res = await post(fd);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(INVALID_VISIBILITY);
+  });
+
+  it('refuses a visibility sent as a file part', async () => {
+    const fd = buildFormData('<html><body>x</body></html>', 't');
+    fd.append('visibility', new Blob(['org'], { type: 'text/plain' }), 'v.txt');
+    const res = await post(fd);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(INVALID_VISIBILITY);
+  });
+
+  it('checks visibility before the file and title', async () => {
+    const fd = new FormData();
+    fd.append('visibility', 'public');
+    const res = await post(fd);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(INVALID_VISIBILITY);
+  });
+
+  it('treats a file sent as a text field as no file', async () => {
+    const fd = new FormData();
+    fd.append('file', '<html><body>x</body></html>');
+    fd.append('title', 't');
+    const res = await post(fd);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'missing_file', message: 'A file is required.' });
+  });
+
+  it('treats a title sent as a file part as no title', async () => {
+    const fd = new FormData();
+    fd.append('file', new Blob(['<html><body>x</body></html>'], { type: 'text/html' }), 'r.html');
+    fd.append('title', new Blob(['t'], { type: 'text/plain' }), 't.txt');
+    const res = await post(fd);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'missing_title', message: 'Title is required.' });
+  });
+
+  it('reads a body that is not a form as an empty form', async () => {
+    const res = await post(JSON.stringify({ title: 't', visibility: 'public' }), {
+      'content-type': 'application/json'
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'missing_file', message: 'A file is required.' });
+  });
+});

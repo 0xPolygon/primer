@@ -3,3 +3,4 @@
 // explicit so the package's public surface is visible in one place.
 export { ApiErrorBody } from './errors.js';
 export { FolderNameRequest, SetDocumentFolderRequest } from './folders.js';
+export { UploadForm } from './upload.js';

@@ -31,7 +31,7 @@ export {
 } from './scopes.js';
 export type { ApiTokenScope, ConsentScope } from './scopes.js';
 export type { Provenance, ProvenanceDTO, ProvenanceKind } from './provenance.js';
-export { ApiErrorBody, FolderNameRequest, SetDocumentFolderRequest } from './schemas/index.js';
+export { ApiErrorBody, FolderNameRequest, SetDocumentFolderRequest, UploadForm } from './schemas/index.js';
 
 // ───────────────────── Anchor shapes (wire contract) ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts. These are stored in
