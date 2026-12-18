@@ -28,9 +28,9 @@ record event, its payload and audience are listed (D7); filing in a folder is pe
 ## Intent
 
 Primer cannot know what kind of program holds a credential. It knows two things: who approved the credential, and what
-the credential allows. Identity therefore stays with accountable **principals**: people, and service accounts that sign
-in through the identity provider. Anything that acts for a principal is an **authorization**: an OAuth grant or an API
-key that is named, scoped, listable and revocable. MCP connectors, CLIs, scripts and agent platforms are all
+the credential allows. Identity therefore stays with accountable **principals**: people, and service accounts, which sign in through
+the identity provider once they have moved to it (D11). Anything that acts for a principal is an **authorization**: an
+OAuth grant or an API key that is named, scoped, listable and revocable. MCP connectors, CLIs, scripts and agent platforms are all
 authorizations. The server enforces the principal's live access narrowed by the authorization's scopes, and every change
 records which authorization made it.
 
@@ -94,7 +94,8 @@ A stored scope list that is empty or contains nothing recognised is refused, nev
 ### D5. Every new credential is chosen
 - Creating a key requires scopes, through the API as well as the form. A request without `scopes` is refused.
 - A new key gets a default expiry of 90 days. The person can choose another expiry, or none, when creating it.
-  Admin service tokens (D11) keep today's default: no expiry unless one is given.
+  A service account's key keeps today's default, no expiry unless one is given, whether an admin makes it or the account
+  makes it for itself in a session (D11).
 
 ### D6. Lifetimes
 Once someone has signed in or approved a grant, their access stays for as long as they use it. Sessions and grants
@@ -194,12 +195,14 @@ A session edits and deletes its principal's comments. An authorization edits and
 - `is_service_account` marks a principal that is a service account, before and after it moves to the identity
   provider. It keeps service accounts out of people search and notification email, and it is how the no-full-access
   rule finds them. A flagged row that cannot sign in is one that has not moved yet.
+  No single key or grant of a flagged principal holds full access: every place that creates one refuses it (the admin
+  routes, its own key in a session, `provision`, consent), and Settings offers it no full-access switch.
 - A principal whose sign-in carries the configured service-account claim is flagged `users.is_service_account` at that
-  sign-in. Which claim and which value mean "service account" is deployment configuration: a group in Okta for our
-  deployment, whatever the issuer emits where AidenHQ is the issuer. The claim only sets the flag; its absence never
-  clears it. A deployment that configures no claim flags nobody at sign-in.
-- The cutover gives every existing unscoped key every scope, a flagged account's key included. After the migration
-  has run in an environment, each flagged account's full-access key is listed and fixed by hand.
+  sign-in. Which claim and which value mean "service account" is deployment configuration: for example a group in
+  Okta; another issuer names its own. The claim only sets the flag; its absence never clears it. A deployment that
+  configures no claim flags nobody at sign-in.
+- The cutover gives an existing unscoped key with no expiry every scope, a flagged account's key included. After the
+  migration has run in an environment, each flagged account's full-access key is listed and fixed by hand.
 
 ### D12. `provision`
 - `provision` is for installs that start with nobody at a browser. It is built into the released image as an entry
@@ -306,7 +309,7 @@ migration writes each one's scopes explicitly, so nothing is left unscoped after
 | Key from the old device login (`/api/device`) | everything the principal can do | the default bundle: `read`, `write`, `share` |
 | Scoped API key | its scopes; could not widen to org, delete or share externally | exactly its scopes, plus `documents:create_org` if it could create documents |
 | OAuth grant (MCP connectors) | everything the principal can do | the default bundle: `read`, `write`, `share` |
-| Admin service token | its scopes | exactly its scopes (plus `documents:create_org` as above), until D11 retires it |
+| Admin service token | its scopes | exactly its scopes (plus `documents:create_org` as above), or every scope when it had none (D11), until D11 retires it |
 
 Connectors and old device-login keys get the bundle a person approving today gets by default, so the same client holds
 the same access whenever it connected. Keys people created keep exactly what they had. The mapping has no end date:
