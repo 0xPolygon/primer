@@ -4,6 +4,9 @@
 // service account, where no single key holds full access (D11; the server refuses
 // one regardless). The page learns which it is from /api/me.
 //
+// The form sends no expiresAt until the person picks one, so the server's default decides (90 days
+// for a person, none for a service account); a picked expiry is sent as picked.
+//
 // A service account card offers the create-key form only where the list response
 // says an admin may mint a key for it (canMintKeys); the page does not decide that.
 import { describe, it, expect, afterEach } from 'vitest';
@@ -87,6 +90,78 @@ describe('the personal key form expiry', () => {
 
   it('preselects never for a service account, whose own key has no default expiry (D5)', async () => {
     expect(expiryOf(await renderPageFor({ ...person, id: 'service-bot', isServiceAccount: true }))).toBe('never');
+  });
+});
+
+describe('the personal key form submit', () => {
+  // Mounts the page with /api/me answered only when the test says so, and records each POST /api/tokens body.
+  async function mountWithMe(answerMe: Promise<MeResponse>): Promise<{ page: HTMLElement; posted: Record<string, unknown>[] }> {
+    const posted: Record<string, unknown>[] = [];
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/me')) return json(await answerMe);
+      if (url.endsWith('/api/authorizations')) return json({ authorizations: [] });
+      if (url.endsWith('/api/tokens') && init?.method === 'POST') {
+        posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return new Response('refused for this test', { status: 500 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(QueryClientProvider, { client: qc }, createElement(TokenSettingsPage)));
+    });
+    return { page: container, posted };
+  }
+
+  async function settle() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+
+  async function fillAndSubmit(page: HTMLElement, expiry?: string) {
+    const form = page.querySelector('form')!;
+    await act(async () => {
+      const name = form.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'my-key');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      if (expiry !== undefined) {
+        const select = form.querySelector<HTMLSelectElement>('select[aria-label="Expires"]')!;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, expiry);
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await settle();
+  }
+
+  it('sends no expiresAt before an expiry is picked, even while /api/me has not answered', async () => {
+    let answer!: (me: MeResponse) => void;
+    const { page, posted } = await mountWithMe(new Promise<MeResponse>((resolve) => (answer = resolve)));
+    // The form still shows the person's default here; a flagged principal's own key must not get it.
+    expect(page.querySelector<HTMLSelectElement>('select[aria-label="Expires"]')?.value).toBe('90d');
+    await fillAndSubmit(page);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).not.toHaveProperty('expiresAt');
+    answer({ ...person, id: 'service-bot', isServiceAccount: true });
+    await settle();
+  });
+
+  it('sends the expiry the person picked', async () => {
+    const { page, posted } = await mountWithMe(Promise.resolve(person));
+    await settle();
+    const before = Date.now();
+    await fillAndSubmit(page, '30d');
+    expect(posted).toHaveLength(1);
+    const sent = Date.parse(String(posted[0].expiresAt));
+    expect(sent - before).toBeGreaterThan(29.9 * 86_400_000);
+    expect(sent - before).toBeLessThan(30.1 * 86_400_000);
   });
 });
 

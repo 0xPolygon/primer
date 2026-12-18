@@ -304,8 +304,9 @@ function CreateTokenForm({ placeholder, pending, error, mode, isServiceAccount =
   const [name, setName] = useState('');
   const [full, setFull] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(personal ? DEFAULT_CONSENT : []));
-  // A service account's own key has no default expiry (D5). /api/me can answer after the form
-  // mounts, so the default follows it until the person picks one.
+  // The select shows the server's default until the person picks an expiry, and nothing is sent
+  // until they do, so the server decides (90 days for a person, none for a service account, D5).
+  // /api/me can answer after the form mounts, so the form cannot know which default applies.
   const [chosenExpiry, setChosenExpiry] = useState<(typeof EXPIRY_OPTIONS)[number]['value'] | null>(null);
   const expiry = chosenExpiry ?? (personal && !isServiceAccount ? '90d' : 'never');
   const options: readonly string[] = personal ? CONSENT_SCOPES : API_TOKEN_SCOPES;
@@ -333,12 +334,17 @@ function CreateTokenForm({ placeholder, pending, error, mode, isServiceAccount =
       onSubmit={(e) => {
         e.preventDefault();
         if (!valid || pending) return;
-        const days = EXPIRY_OPTIONS.find((o) => o.value === expiry)!.days;
-        onCreate({
-          name: trimmed,
-          scopes: full ? 'full' : (options.filter((o) => selected.has(o)) as ConsentScope[]),
-          expiresAt: days === null ? null : new Date(Date.now() + days * 86_400_000).toISOString(),
-        });
+        const scopes = full ? 'full' : (options.filter((o) => selected.has(o)) as ConsentScope[]);
+        if (chosenExpiry === null) {
+          onCreate({ name: trimmed, scopes });
+        } else {
+          const days = EXPIRY_OPTIONS.find((o) => o.value === chosenExpiry)!.days;
+          onCreate({
+            name: trimmed,
+            scopes,
+            expiresAt: days === null ? null : new Date(Date.now() + days * 86_400_000).toISOString(),
+          });
+        }
         setName('');
       }}
     >
