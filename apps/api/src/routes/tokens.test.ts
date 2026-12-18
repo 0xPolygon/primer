@@ -299,6 +299,26 @@ describe('POST /api/tokens', () => {
     });
   });
 
+  it("gives a service account's own key no expiry unless one is asked for", async () => {
+    const accountId = 'idp-sub-flagged-key';
+    await db
+      .insert(users)
+      .values({ id: accountId, email: `${accountId}@polygon.technology`, displayName: accountId, isServiceAccount: true });
+    await withApp(async (app) => {
+      const post = (body: unknown) =>
+        app.request('/api/tokens', { method: 'POST', headers: asUserJson(accountId), body: JSON.stringify(body) });
+
+      const defaulted = await post({ name: 'own-key', scopes: ['read'] });
+      expect(defaulted.status).toBe(201);
+      expect(((await defaulted.json()) as CreateTokenResponse).summary.expiresAt).toBeNull();
+
+      // Whoever creates it can still choose an expiry.
+      const chosen = new Date(Date.now() + 30 * 86_400_000).toISOString();
+      const dated = ((await (await post({ name: 'dated-key', scopes: ['read'], expiresAt: chosen })).json()) as CreateTokenResponse).summary;
+      expect(Date.parse(dated.expiresAt!)).toBe(Date.parse(chosen));
+    });
+  });
+
   it('mints a token with the expiry it asks for, returning the plaintext exactly once', async () => {
     const userId = await seedUser();
     let plaintext = '';

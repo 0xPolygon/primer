@@ -116,7 +116,8 @@ export type ParsedCreateToken =
  * Scopes are required: bundle or fine names, or 'full'. Whether the principal
  * may hold them is mintTokenForUser's rule, not this parser's.
  * `expiresAt` absent = 90 days from now (never where `defaultExpiry` is false:
- * admin service tokens keep no expiry unless one is given, D5); null = never; a
+ * a service account's key, made by an admin or by the account itself, keeps no
+ * expiry unless one is given, D5); null = never; a
  * string must be a future ISO time.
  */
 export function parseCreateTokenBody(

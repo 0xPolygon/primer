@@ -3,6 +3,16 @@ import { isFullAccess } from '@polygonlabs/primer-api-types';
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
 
+/** True when `userId` is flagged `users.is_service_account`. */
+export async function isFlaggedServiceAccount(userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ isServiceAccount: users.isServiceAccount })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.isServiceAccount === true;
+}
+
 /**
  * The no-full-access rule for service accounts (D11). A principal flagged
  * `users.is_service_account` has no single key or grant that holds full access, in any form: `full`, all

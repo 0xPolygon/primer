@@ -78,6 +78,18 @@ describe('the personal key form', () => {
   });
 });
 
+describe('the personal key form expiry', () => {
+  const expiryOf = (page: HTMLElement) => page.querySelector<HTMLSelectElement>('select[aria-label="Expires"]')?.value;
+
+  it('preselects 90 days for a person', async () => {
+    expect(expiryOf(await renderPageFor(person))).toBe('90d');
+  });
+
+  it('preselects never for a service account, whose own key has no default expiry (D5)', async () => {
+    expect(expiryOf(await renderPageFor({ ...person, id: 'service-bot', isServiceAccount: true }))).toBe('never');
+  });
+});
+
 describe('a service account card', () => {
   const admin: MeResponse = { ...person, id: 'a1', isAdmin: true };
   const account = (id: string, name: string, canMintKeys: boolean): ServiceAccountSummary => ({

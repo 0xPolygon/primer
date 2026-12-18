@@ -304,7 +304,10 @@ function CreateTokenForm({ placeholder, pending, error, mode, isServiceAccount =
   const [name, setName] = useState('');
   const [full, setFull] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(personal ? DEFAULT_CONSENT : []));
-  const [expiry, setExpiry] = useState<(typeof EXPIRY_OPTIONS)[number]['value']>(personal ? '90d' : 'never');
+  // A service account's own key has no default expiry (D5). /api/me can answer after the form
+  // mounts, so the default follows it until the person picks one.
+  const [chosenExpiry, setChosenExpiry] = useState<(typeof EXPIRY_OPTIONS)[number]['value'] | null>(null);
+  const expiry = chosenExpiry ?? (personal && !isServiceAccount ? '90d' : 'never');
   const options: readonly string[] = personal ? CONSENT_SCOPES : API_TOKEN_SCOPES;
   const describe = (o: string) =>
     personal ? CONSENT_SCOPE_DESCRIPTIONS[o as ConsentScope] : API_TOKEN_SCOPE_DESCRIPTIONS[o as ApiTokenScope];
@@ -351,7 +354,7 @@ function CreateTokenForm({ placeholder, pending, error, mode, isServiceAccount =
         />
         <select
           value={expiry}
-          onChange={(e) => setExpiry(e.target.value as typeof expiry)}
+          onChange={(e) => setChosenExpiry(e.target.value as typeof expiry)}
           aria-label="Expires"
           className="rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
         >
