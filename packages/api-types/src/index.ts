@@ -36,15 +36,29 @@ export {
   AddVersionForm,
   ApiErrorBody,
   DocumentPatchRequest,
+  EVENT_NAMESPACE_RE,
+  EVENT_TYPE_RE,
+  EventIdCursor,
+  EventInput,
+  EventNamespaceFilter,
+  EventsPageLimit,
+  EventTypeFilter,
   FolderNameRequest,
+  MAX_EVENT_NAMESPACE_LENGTH,
+  MAX_EVENT_PAYLOAD_BYTES,
+  MAX_EVENT_TYPE_LENGTH,
+  MAX_EVENTS_PER_BATCH,
+  PRIMER_EVENT_NAMESPACE,
   PublishExternalShareRequest,
   RequestExternalCodeRequest,
+  SendEventsRequest,
   SetDocumentFolderRequest,
   UploadForm,
   VerifyExternalCodeRequest,
   VersionNote,
   VersionPatchRequest
 } from './schemas/index.js';
+export type { EventPayloadIssue } from './schemas/index.js';
 
 // ───────────────────── Anchor shapes (wire contract) ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts. These are stored in
@@ -594,23 +608,6 @@ export function isEventAudience(v: unknown): v is EventAudience {
   return v === 'author' || v === 'collaborators' || v === 'artifact';
 }
 
-/** `namespace` is hierarchical: `/`-separated lowercase kebab segments
- *  (`example`, `example/telemetry`). Namespace MEANING is the consumers' domain —
- *  the server validates shape only and never infers behavior from it. */
-export const EVENT_NAMESPACE_RE = /^[a-z0-9][a-z0-9-]*(\/[a-z0-9][a-z0-9-]*)*$/;
-/** `type` is a single name within a namespace (`export`, `verdict`). */
-export const EVENT_TYPE_RE = /^[a-z0-9][a-z0-9-]*$/;
-export const MAX_EVENT_NAMESPACE_LENGTH = 128;
-export const MAX_EVENT_TYPE_LENGTH = 64;
-/** Serialized (UTF-8) size cap per event payload. */
-export const MAX_EVENT_PAYLOAD_BYTES = 256 * 1024;
-/** Maximum events per POST batch (the batch cap is Primer's to own). */
-export const MAX_EVENTS_PER_BATCH = 100;
-
-/** Primer's own events live in this namespace. Only the server writes there
- *  (or beneath it); a client write is refused. */
-export const PRIMER_EVENT_NAMESPACE = 'primer';
-
 /** A person as a record names them: as they were when the change was made. */
 export interface RecordPerson {
   id: string;
@@ -660,18 +657,6 @@ export interface PrimerEventPayloads {
 
 export type PrimerEventType = keyof PrimerEventPayloads;
 
-/** One event as submitted by a writer (each event in a batch carries its own
- *  namespace/type/payload/audience; `versionId` is optional write-time
- *  provenance — the version that was the entry point when the row was
- *  written). */
-export interface EventInput {
-  namespace: string;
-  type: string;
-  payload: unknown;
-  audience: EventAudience;
-  versionId?: string;
-}
-
 /** A stored event row. `id` is the server-assigned ordering key — a positive
  *  integer (bigserial), NOT a uuid. Ids are strictly increasing in insertion
  *  order within a batch, but assignment order is not commit order across
@@ -690,13 +675,6 @@ export interface EventRowDTO {
   payload: unknown;
   createdAt: string; // ISO
   via: ProvenanceDTO | null;
-}
-
-/** POST /api/documents/:id/events — the body is uniformly a batch (a single
- *  send is a batch of one). All-or-nothing: any invalid event rejects the
- *  whole batch and nothing is inserted. */
-export interface SendEventsRequest {
-  events: EventInput[];
 }
 
 /** 201 response: the created rows, in insertion (array) order, with their

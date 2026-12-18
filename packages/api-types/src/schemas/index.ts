@@ -11,3 +11,19 @@ export {
   RequestExternalCodeRequest,
   VerifyExternalCodeRequest
 } from './externalShare.js';
+export {
+  EVENT_NAMESPACE_RE,
+  EVENT_TYPE_RE,
+  EventIdCursor,
+  EventInput,
+  EventNamespaceFilter,
+  EventsPageLimit,
+  EventTypeFilter,
+  MAX_EVENT_NAMESPACE_LENGTH,
+  MAX_EVENT_PAYLOAD_BYTES,
+  MAX_EVENT_TYPE_LENGTH,
+  MAX_EVENTS_PER_BATCH,
+  PRIMER_EVENT_NAMESPACE,
+  SendEventsRequest
+} from './events.js';
+export type { EventPayloadIssue } from './events.js';
