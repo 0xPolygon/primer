@@ -1,20 +1,38 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { providerGet, type Provider } from './client.ts';
+import { PEOPLE } from './idp.ts';
 
 /**
  * The containers of one upgrade run: a network, Postgres, a storage emulator,
- * and Primer, first as the old version and then as the new one on the same
- * database. Every name carries the prefix `primer-upgrade-` and this run's id,
- * so parallel runs cannot meet. Only Primer publishes a port, an ephemeral one
- * on 127.0.0.1; Postgres and the emulator are reached by name on the run's
- * network. teardown() removes exactly what this run created.
+ * the stand-in identity provider (idp.ts), and Primer, first as the old
+ * version and then as the new one on the same database. Every name carries the
+ * prefix `primer-upgrade-` and this run's id, so parallel runs cannot meet.
+ * Primer and the provider publish a port each, an ephemeral one on 127.0.0.1;
+ * Postgres and the emulator are reached by name on the run's network.
+ * teardown() removes exactly what this run created, and the run's temporary
+ * directory (the CA, the provider's certificate and key) by its path.
+ *
+ * Every Primer container runs as production does: NODE_ENV=production and
+ * AUTH_MODE=okta, signing people in through the provider. Its issuer is
+ * https://primer-upgrade-<run>-idp:8443, the provider's name on the network;
+ * Primer trusts the run's CA through NODE_EXTRA_CA_CERTS and nothing else is
+ * changed about TLS. Every Primer container also gets the same environment and
+ * the same host port, so AUTH_BASE_URL, and with it the callback the provider
+ * sends people back to, is one origin for the whole run.
  */
 
 export const repoRoot = resolve(import.meta.dirname, '../../../..');
 
 const TAG_PREFIX = '@primer/api@';
 const BUCKET = 'primer-ci';
+const CLIENT_ID = 'primer-upgrade';
+/** Where the run's CA is mounted in every Primer container. */
+const CA_IN_CONTAINER = '/etc/primer-upgrade/ca.pem';
 
 const docker = (args: string[], input?: Buffer) =>
   execFileSync('docker', args, {
@@ -63,7 +81,10 @@ export interface Stack {
   /** Builds the image of a git ref from `git archive`, so the working tree plays no part. */
   buildFromRef(role: 'old', ref: string): string;
   buildFromWorkingTree(role: 'new'): string;
-  startServices(setupImage: string): void;
+  /** Starts Postgres, the storage emulator and the identity provider. */
+  startServices(setupImage: string): Promise<void>;
+  /** The identity provider, once startServices has run. */
+  readonly provider: Provider;
   /** An empty database next to the run's own, for a start the old version never touched. */
   createDatabase(database: string): void;
   /**
@@ -81,9 +102,16 @@ export function createStack(log: (line: string) => void): Stack {
   const network = name('net');
   const db = name('db');
   const storage = name('storage');
+  const idp = name('idp');
+  const issuer = `https://${idp}:8443`;
+  const clientSecret = randomBytes(24).toString('base64url');
   const containers: string[] = [];
   const images: string[] = [];
   let networkCreated = false;
+  let tempDir: string | undefined;
+  let provider: Provider | undefined;
+  /** The one host port every Primer container of the run publishes, and so its AUTH_BASE_URL. */
+  let primerPort: number | undefined;
 
   function build(image: string, args: string[], input?: Buffer): string {
     // -f is read inside the context: the tar for a ref, the repository for the working tree.
@@ -109,8 +137,112 @@ export function createStack(log: (line: string) => void): Stack {
     if (i >= 0) containers.splice(i, 1);
   }
 
+  /**
+   * A CA made for this run, and a certificate it signs for the issuer's host
+   * name, with the host's openssl. The files live in a directory of the run's
+   * own, removed by its path in teardown().
+   */
+  function makeCertificates(): string {
+    try {
+      execFileSync('openssl', ['version'], { stdio: 'pipe' });
+    } catch {
+      throw new Error('openssl is missing: the run makes its CA and the identity provider\'s certificate with the openssl command');
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'primer-upgrade-'));
+    tempDir = dir;
+    const config = join(dir, 'x509.cnf');
+    writeFileSync(
+      config,
+      [
+        '[req]',
+        'distinguished_name = dn',
+        '[dn]',
+        '[v3_ca]',
+        'basicConstraints = critical, CA:TRUE',
+        'keyUsage = critical, keyCertSign, cRLSign',
+        'subjectKeyIdentifier = hash',
+        '[v3_server]',
+        'basicConstraints = critical, CA:FALSE',
+        'keyUsage = critical, digitalSignature, keyEncipherment',
+        'extendedKeyUsage = serverAuth',
+        `subjectAltName = DNS:${idp}`,
+        'subjectKeyIdentifier = hash',
+        'authorityKeyIdentifier = keyid, issuer',
+        '',
+      ].join('\n'),
+    );
+    const openssl = (args: string[]) => {
+      try {
+        execFileSync('openssl', args, { stdio: 'pipe' });
+      } catch (err) {
+        throw new Error(`openssl ${args[0]} failed: ${tail((err as { stderr?: string }).stderr, 5)}`);
+      }
+    };
+    const at = (f: string) => join(dir, f);
+    openssl(['req', '-x509', '-new', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '2', '-subj', `/CN=primer-upgrade-${run}-ca`,
+      '-config', config, '-extensions', 'v3_ca', '-keyout', at('ca.key'), '-out', at('ca.pem')]);
+    openssl(['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-subj', `/CN=${idp}`, '-config', config,
+      '-keyout', at('server.key'), '-out', at('server.csr')]);
+    openssl(['x509', '-req', '-sha256', '-days', '2', '-set_serial', '2', '-in', at('server.csr'), '-CA', at('ca.pem'),
+      '-CAkey', at('ca.key'), '-extfile', config, '-extensions', 'v3_server', '-out', at('server.pem')]);
+    // Readable by the containers' own users; the directory itself stays private to this user.
+    for (const f of ['ca.pem', 'server.pem', 'server.key']) chmodSync(at(f), 0o644);
+    log(`made the run's CA and a certificate for ${idp} in ${dir}`);
+    return dir;
+  }
+
+  /** The Node image Primer is built on, as apps/api/Dockerfile pins it. */
+  function nodeImage(): string {
+    const arg = /^ARG NODE_IMAGE=(\S+)$/m.exec(readFileSync(join(repoRoot, 'apps/api/Dockerfile'), 'utf8'));
+    if (!arg) throw new Error('apps/api/Dockerfile has no ARG NODE_IMAGE line');
+    return arg[1];
+  }
+
+  async function startProvider(certs: string): Promise<void> {
+    const dockerfile = `FROM ${nodeImage()}\nUSER node\nWORKDIR /idp\nEXPOSE 8443\nCMD ["node", "/idp/idp.ts"]\n`;
+    build(idp, ['-'], Buffer.from(dockerfile));
+    containers.push(idp);
+    docker([
+      'run', '-d', '--name', idp, '--network', network, '-p', '127.0.0.1::8443',
+      '-v', `${join(import.meta.dirname, 'idp.ts')}:/idp/idp.ts:ro`,
+      '-v', `${join(certs, 'server.pem')}:/idp/tls/server.pem:ro`,
+      '-v', `${join(certs, 'server.key')}:/idp/tls/server.key:ro`,
+      '-e', `IDP_ISSUER=${issuer}`,
+      '-e', `IDP_CLIENT_ID=${CLIENT_ID}`,
+      '-e', `IDP_CLIENT_SECRET=${clientSecret}`,
+      '-e', `IDP_REDIRECT_URI=http://127.0.0.1:${primerPort}/auth/callback`,
+      idp,
+    ]);
+    log(`started container ${idp}`);
+    const started: Provider = {
+      issuer,
+      hostPort: docker(['port', idp, '8443/tcp']).trim().split('\n')[0],
+      ca: readFileSync(join(certs, 'ca.pem')),
+    };
+    // Over TLS with the run's CA and the issuer's name, as Primer will reach it.
+    const discovery = new URL(`${issuer}/.well-known/openid-configuration`);
+    for (let i = 0; ; i++) {
+      try {
+        if ((await providerGet(started, discovery)).status === 200) break;
+      } catch (err) {
+        if (i > 60) throw new Error(`the identity provider in ${idp} did not answer discovery: ${(err as Error).message}\n${tail(docker(['logs', idp]))}`);
+      }
+      if (docker(['inspect', '-f', '{{.State.Running}}', idp]).trim() !== 'true') {
+        throw new Error(`${idp} exited:\n${tail(docker(['logs', idp]))}`);
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    provider = started;
+    log(`identity provider ${issuer} answers discovery on ${started.hostPort}`);
+  }
+
   return {
     run,
+
+    get provider() {
+      if (!provider) throw new Error('the identity provider has not been started');
+      return provider;
+    },
 
     buildFromRef(role, ref) {
       const image = `primer-upgrade-${run}:${role}`;
@@ -125,7 +257,9 @@ export function createStack(log: (line: string) => void): Stack {
       return build(image, ['-f', join(repoRoot, 'apps/api/Dockerfile'), repoRoot]);
     },
 
-    startServices(setupImage) {
+    async startServices(setupImage) {
+      primerPort = await freeLocalPort();
+      const certs = makeCertificates();
       docker(['network', 'create', network]);
       networkCreated = true;
       log(`created network ${network}`);
@@ -168,6 +302,8 @@ export function createStack(log: (line: string) => void): Stack {
       } finally {
         removeContainer(bucket);
       }
+
+      await startProvider(certs);
     },
 
     createDatabase(database) {
@@ -177,27 +313,45 @@ export function createStack(log: (line: string) => void): Stack {
     },
 
     async startPrimer(role, image, database = 'primer') {
+      if (!tempDir || primerPort === undefined) throw new Error('startServices has not run');
       const container = name(role);
       containers.push(container);
       const started = performance.now();
+      const base = `http://127.0.0.1:${primerPort}`;
       docker([
-        'run', '-d', '--name', container, '--network', network, '-p', '127.0.0.1::3000',
-        // Mock sign-in, which a release image refuses under its own NODE_ENV=production.
-        '-e', 'NODE_ENV=development',
-        '-e', 'AUTH_MODE=mock',
-        // The same on both versions: mock-user-1 is the admin.
-        '-e', 'ADMIN_EMAILS=mock@polygon.technology',
+        'run', '-d', '--name', container, '--network', network, '-p', `127.0.0.1:${primerPort}:3000`,
+        '-v', `${join(tempDir, 'ca.pem')}:${CA_IN_CONTAINER}:ro`,
+        // As production runs it: real sign-in through the identity provider.
+        '-e', 'NODE_ENV=production',
+        '-e', 'AUTH_MODE=okta',
+        '-e', `OKTA_ISSUER=${issuer}`,
+        '-e', `OKTA_CLIENT_ID=${CLIENT_ID}`,
+        '-e', `OKTA_CLIENT_SECRET=${clientSecret}`,
+        '-e', `NODE_EXTRA_CA_CERTS=${CA_IN_CONTAINER}`,
+        '-e', `AUTH_BASE_URL=${base}`,
+        // Production serves https, so its cookies are Secure; this origin is
+        // http://127.0.0.1, so the flag is asked for by name.
+        '-e', 'COOKIE_SECURE=true',
+        // The same on every version: the first person of the provider's table is the admin.
+        '-e', `ADMIN_EMAILS=${PEOPLE['seed-owner'].email}`,
         '-e', `DATABASE_URL=postgres://primer:primer@${db}:5432/${database}`,
         '-e', 'STORAGE_BACKEND=gcs',
         '-e', `GCS_BUCKET=${BUCKET}`,
         '-e', `STORAGE_EMULATOR_HOST=http://${storage}:4443`,
-        '-e', 'AUTH_BASE_URL=http://localhost:3000',
         '-e', 'LOG_LEVEL=info',
         image,
       ]);
       log(`started container ${container} from ${image}`);
-      const hostPort = docker(['port', container, '3000/tcp']).trim().split('\n')[0];
-      const base = `http://${hostPort}`;
+      if (role !== 'fresh') {
+        // The two versions whose answers are compared, as Docker reports them started.
+        const env = new Map(
+          (JSON.parse(docker(['inspect', '-f', '{{json .Config.Env}}', container])) as string[]).map((e) => {
+            const eq = e.indexOf('=');
+            return [e.slice(0, eq), e.slice(eq + 1)] as const;
+          }),
+        );
+        log(`${container} env NODE_ENV=${env.get('NODE_ENV') ?? '(unset)'} AUTH_MODE=${env.get('AUTH_MODE') ?? '(unset)'}`);
+      }
       for (;;) {
         try {
           const res = await fetch(new URL('/api/ready', base), { signal: AbortSignal.timeout(5_000) });
@@ -242,6 +396,32 @@ export function createStack(log: (line: string) => void): Stack {
           // in use or gone
         }
       }
+      if (tempDir) {
+        rmSync(tempDir, { recursive: true, force: true });
+        log(`removed ${tempDir}`);
+        tempDir = undefined;
+      }
     },
   };
+}
+
+/**
+ * A free port on 127.0.0.1, chosen by the system, for Primer to publish.
+ * Chosen before the first Primer container starts because AUTH_BASE_URL must
+ * name it, and kept for the run: the old and the new version answer on the
+ * same origin, so a session cookie from one is sent to the other as a browser
+ * would send it.
+ */
+function freeLocalPort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(() => {
+        if (address && typeof address === 'object') resolvePort(address.port);
+        else reject(new Error('no port was given'));
+      });
+    });
+  });
 }

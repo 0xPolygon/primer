@@ -22,7 +22,7 @@ export interface Answer {
   body: unknown;
 }
 
-/** Answers keyed by the read's label, `GET /api/tokens as mock-user-1`. */
+/** Answers keyed by the read's label, `GET /api/tokens as seed-owner`. */
 export type Answers = ReadonlyMap<string, Answer>;
 
 export interface Difference {

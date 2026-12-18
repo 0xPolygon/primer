@@ -17,67 +17,76 @@ export interface Read {
 }
 
 export const READS: readonly Read[] = [
-  { path: '/api/me', as: 'mock-user-1' },
-  { path: '/api/me', as: 'mock-user-2' },
-  { path: '/api/tokens', as: 'mock-user-1' },
-  { path: '/api/tokens', as: 'mock-user-2' },
-  { path: '/api/service-accounts', as: 'mock-user-1' },
-  { path: '/api/admin/stats', as: 'mock-user-1' },
+  { path: '/api/me', as: 'seed-owner' },
+  { path: '/api/me', as: 'seed-reviewer' },
+  { path: '/api/tokens', as: 'seed-owner' },
+  { path: '/api/tokens', as: 'seed-reviewer' },
+  { path: '/api/service-accounts', as: 'seed-owner' },
+  { path: '/api/admin/stats', as: 'seed-owner' },
 
-  { path: '/api/documents/:document', as: 'mock-user-1' },
-  { path: '/api/documents/:document', as: 'mock-user-2' },
-  { path: '/api/documents/:private', as: 'mock-user-1' },
-  { path: '/api/documents/:private', as: 'mock-user-2' },
-  { path: '/api/documents/:reviewed', as: 'mock-user-1' },
-  { path: '/api/documents/:reviewed', as: 'mock-user-2' },
-  { path: '/api/documents/:document/versions', as: 'mock-user-1' },
-  { path: '/api/versions/:version/content', as: 'mock-user-1' },
-  { path: '/api/versions/:revision/content', as: 'mock-user-1' },
-  { path: '/api/versions/:version/threads', as: 'mock-user-1' },
-  { path: '/api/versions/:revision/threads', as: 'mock-user-1' },
-  { path: '/api/documents/:document/collaborators', as: 'mock-user-1' },
-  { path: '/api/documents/:private/collaborators', as: 'mock-user-1' },
-  { path: '/api/documents/:reviewed/collaborators', as: 'mock-user-1' },
-  { path: '/api/documents/:document/events', as: 'mock-user-1' },
-  { path: '/api/documents/:document/events', as: 'mock-user-2' },
-  { path: '/api/documents/:reviewed/events', as: 'mock-user-1' },
-  { path: '/api/documents/:document/external-share', as: 'mock-user-1' },
-  { path: '/api/documents/:document/external-share/views', as: 'mock-user-1' },
+  { path: '/api/documents/:document', as: 'seed-owner' },
+  { path: '/api/documents/:document', as: 'seed-reviewer' },
+  { path: '/api/documents/:private', as: 'seed-owner' },
+  { path: '/api/documents/:private', as: 'seed-reviewer' },
+  { path: '/api/documents/:reviewed', as: 'seed-owner' },
+  { path: '/api/documents/:reviewed', as: 'seed-reviewer' },
+  { path: '/api/documents/:document/versions', as: 'seed-owner' },
+  { path: '/api/versions/:version/content', as: 'seed-owner' },
+  { path: '/api/versions/:revision/content', as: 'seed-owner' },
+  { path: '/api/versions/:version/threads', as: 'seed-owner' },
+  { path: '/api/versions/:revision/threads', as: 'seed-owner' },
+  { path: '/api/documents/:document/collaborators', as: 'seed-owner' },
+  { path: '/api/documents/:private/collaborators', as: 'seed-owner' },
+  { path: '/api/documents/:reviewed/collaborators', as: 'seed-owner' },
+  { path: '/api/documents/:document/events', as: 'seed-owner' },
+  { path: '/api/documents/:document/events', as: 'seed-reviewer' },
+  { path: '/api/documents/:reviewed/events', as: 'seed-owner' },
+  { path: '/api/documents/:document/external-share', as: 'seed-owner' },
+  { path: '/api/documents/:document/external-share/views', as: 'seed-owner' },
 
-  { path: '/api/library', as: 'mock-user-1' },
-  { path: '/api/library', as: 'mock-user-2' },
+  { path: '/api/library', as: 'seed-owner' },
+  { path: '/api/library', as: 'seed-reviewer' },
   { path: '/api/library', as: { key: 'laptop script' } },
   { path: '/api/library', as: { key: 'reader' } },
   { path: '/api/library', as: { key: 'writer' } },
   { path: '/api/library', as: { key: 'reviewer script' } },
   { path: '/api/library', as: { key: 'reviewer reader' } },
 
-  { path: '/api/users?q=Mock', as: 'mock-user-1' },
-  { path: '/api/users/lookup?email=mock-reviewer@polygon.technology', as: 'mock-user-1' },
-  { path: '/api/users/mentionable', as: 'mock-user-1' },
+  { path: '/api/users?q=Seed', as: 'seed-owner' },
+  { path: '/api/users/lookup?email=blake.seed@example.com', as: 'seed-owner' },
+  { path: '/api/users/mentionable', as: 'seed-owner' },
 
   // What each old key may still do. A key either keeps answering 200 or changes
   // status as the table says; a key that is refused both before and after is not
   // read, because the refusal's wording is not something the table describes.
-  { path: '/api/users?q=Mock', as: { key: 'laptop script' } },
+  { path: '/api/users?q=Seed', as: { key: 'laptop script' } },
   { path: '/api/documents/:document/collaborators', as: { key: 'laptop script' } },
   { path: '/api/documents/:document/external-share', as: { key: 'laptop script' } },
   { path: '/api/tokens', as: { key: 'laptop script' } },
   { path: '/api/documents/:document/versions', as: { key: 'reader' } },
   { path: '/api/documents/:document/versions', as: { key: 'writer' } },
   { path: '/api/library', as: { key: 'device login' } },
-  { path: '/api/users?q=Mock', as: { key: 'device login' } },
+  { path: '/api/users?q=Seed', as: { key: 'device login' } },
   { path: '/api/documents/:document/collaborators', as: { key: 'device login' } },
   { path: '/api/documents/:document/external-share', as: { key: 'device login' } },
   { path: '/api/tokens', as: { key: 'device login' } },
 ];
 
 /**
+ * Routes the last release does not have, read after the upgrade only. With no
+ * old answer to compare with, what each must answer is written in the table as
+ * literals (rows with this read), and the run checks each row against the
+ * answer. On the last release each must answer 404: when it does not, the route
+ * has been released, and the read belongs in READS.
+ */
+export const NEW_ROUTE_READS: readonly Read[] = [{ path: '/api/authorizations', as: 'seed-owner' }];
+
+/**
  * Routes the upgrade removes. They are not in scopes.ts any more, so they are
  * kept out of READS (coverage.spec.ts compares READS with the routes that
  * exist); the run reads them the same way, before and after.
  */
-export const REMOVED_ROUTE_READS: readonly Read[] = [{ path: '/api/device/pending?userCode=:usercode', as: 'mock-user-1' }];
+export const REMOVED_ROUTE_READS: readonly Read[] = [{ path: '/api/device/pending?userCode=:usercode', as: 'seed-owner' }];
 
 export function readLabel(read: Read): string {
   const who = typeof read.as === 'string' ? read.as : `key "${read.as.key}"`;
@@ -97,13 +106,6 @@ export const NOT_READ: readonly { route: string; reason: string }[] = [
   {
     route: 'GET /api/documents/:documentId/events/stream',
     reason: 'a stream that does not end; the same rows are read from the events list',
-  },
-  {
-    route: 'GET /api/authorizations',
-    reason:
-      'needs a stored session, which the test sign-in cannot make. It does not exist on the last release (it answers 404 there), and the ' +
-      'only grant it would list is an OAuth grant, which mock sign-in cannot create; ' +
-      'oauth_access_tokens.family_id, which no route returns, is not read back either',
   },
 ];
 

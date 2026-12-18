@@ -1,10 +1,17 @@
-import { call, fillPath, type Actor, type Person, type Reply } from './client.ts';
+import { createHash } from 'node:crypto';
+import { call, fillPath, signIn, type Actor, type Person, type Provider, type Reply } from './client.ts';
+import { PEOPLE } from './idp.ts';
 
 /**
  * What the last release is given to hold, created through its own HTTP API.
- * Both people create one of everything a person can create there:
+ * The two people of the identity provider's table (idp.ts) sign in through
+ * the provider first; their sessions are kept, so the same sessions can be
+ * used after the upgrade. Then they create one of everything a person can
+ * create there:
  *
  * - API keys, with and without scopes, for each person, and a key from the old device login;
+ * - an OAuth grant to a connector (register, authorize, consent, token with PKCE), with its
+ *   access and refresh tokens;
  * - a service account with two scoped tokens (an admin makes them);
  * - three documents: one visible to the organisation, with a second version,
  *   two threads on the first (one resolved, one resolved and reopened) and one
@@ -15,8 +22,8 @@ import { call, fillPath, type Actor, type Person, type Reply } from './client.ts
  * Fixed names, titles and bodies in a fixed order, so that two runs create the
  * same things. The ids are the server's own and differ between runs, which
  * does not matter: the comparison is between two answers within one run.
- * None of the names collides with the people migrations create
- * (mock-user-1, mock-user-2, service-claude).
+ * None of the names collides with the users migrations create (the two
+ * development personas and service-claude).
  *
  * A step marked `removedAfter: '<version>'` exists only up to that release. It
  * runs when the old version is at or below it. The same seed is run once more
@@ -34,7 +41,14 @@ export interface Seeded {
   ids: Record<string, string>;
   /** The plaintext keys. Held in memory for the run only; never printed. A step that was skipped has none. */
   keys: Partial<Record<KeyName, { token: string; owner: Person }>>;
+  /** Each person's session cookie, made by signing in on the version seeded. Never printed. */
+  sessions: Record<Person, string>;
+  /** The connector's client id and the tokens its grant was given. Never printed. Absent where the step was skipped. */
+  connector?: { clientId: string; accessToken: string; refreshToken: string; owner: Person };
 }
+
+/** The connector holds no credential of its own when it registers or trades a code. */
+export const CONNECTOR: Actor = { client: 'the connector' };
 
 export interface SeedTarget {
   /** The version being seeded: the last release, or this branch's image on an empty database. */
@@ -48,9 +62,6 @@ export function keyOf(seeded: Seeded, name: KeyName): { token: string; owner: Pe
   if (key === undefined) throw new Error(`the seed made no key "${name}"`);
   return key;
 }
-
-const owner: Actor = { person: 'mock-user-1' };
-const reviewer: Actor = { person: 'mock-user-2' };
 
 function html(title: string, sentence: string): string {
   return [
@@ -82,9 +93,17 @@ function refusal(reply: Reply): string {
   return '';
 }
 
-export async function seed(base: string, on: SeedTarget): Promise<Seeded> {
+export async function seed(base: string, on: SeedTarget, provider: Provider): Promise<Seeded> {
   const ids: Record<string, string> = {};
   const keys: Seeded['keys'] = {};
+  let connector: Seeded['connector'];
+  const sessions: Record<Person, string> = {
+    'seed-owner': await signIn(base, 'seed-owner', provider),
+    'seed-reviewer': await signIn(base, 'seed-reviewer', provider),
+  };
+  const as = (person: Person): Actor => ({ person, session: sessions[person] });
+  const owner = as('seed-owner');
+  const reviewer = as('seed-reviewer');
 
   /** Whether a step marked removedAfter exists on the version being seeded. */
   function runs(removedAfter: string | undefined): boolean {
@@ -111,8 +130,7 @@ export async function seed(base: string, on: SeedTarget): Promise<Seeded> {
     removedAfter?: string,
   ): Promise<void> {
     if (!runs(removedAfter)) return;
-    const actor: Actor = { person };
-    const reply = await step(name, actor, 'POST', '/api/tokens', scopes ? { name, scopes } : { name });
+    const reply = await step(name, as(person), 'POST', '/api/tokens', scopes ? { name, scopes } : { name });
     const minted = reply.body as { token: string; summary: { id: string } };
     ids[name] = minted.summary.id;
     keys[name] = { token: minted.token, owner: person };
@@ -148,14 +166,14 @@ export async function seed(base: string, on: SeedTarget): Promise<Seeded> {
 
   /**
    * A key from the old device login: the client asks for a code, a person approves it, the client
-   * trades the code for a key. The approval is the person's own request (mock sign-in); the key is
+   * trades the code for a key. The approval is the person's own request (their session); the key is
    * named by the client label. The first poll after the approval is the one that mints, since a
    * second poll within the interval is told to slow down. The code and the key stay in memory.
    */
   async function deviceLogin(options: { name: KeyName; person: Person; removedAfter: string }): Promise<void> {
     const { name, person, removedAfter } = options;
     if (!runs(removedAfter)) return;
-    const actor: Actor = { person };
+    const actor = as(person);
     const started = (await step(`${name} authorize`, actor, 'POST', '/api/device/authorize', { clientLabel: name })).body as {
       deviceCode: string;
       userCode: string;
@@ -170,17 +188,90 @@ export async function seed(base: string, on: SeedTarget): Promise<Seeded> {
     keys[name] = { token: minted.token, owner: person };
   }
 
+  /** A redirect the step must answer with; returns where it points. */
+  async function redirectStep(name: string, actor: Actor, method: string, pattern: string, body?: unknown): Promise<URL> {
+    const reply = await call(base, actor, method, fillPath(pattern, ids), body);
+    if (reply.status !== 302 || !reply.location) {
+      throw new Error(`seed step "${name}" (${method} ${pattern}) answered ${reply.status} ${refusal(reply)}, not a redirect`.trim());
+    }
+    return new URL(reply.location, base);
+  }
+
+  /**
+   * An OAuth grant, made the way a connector and its person make one: the
+   * connector registers, sends the person to authorize with a PKCE challenge,
+   * the person (in their session) approves on the consent page, and the
+   * connector trades the code and its verifier for an access and a refresh
+   * token. The verifier and state are fixed strings, as the rest of the seed
+   * is; the tokens stay in memory.
+   */
+  async function connectorGrant(options: { person: Person; removedAfter: string }): Promise<void> {
+    const { person, removedAfter } = options;
+    if (!runs(removedAfter)) return;
+    const redirectUri = 'http://127.0.0.1/upgrade-check/callback';
+    const registered = (
+      await step('connector', CONNECTOR, 'POST', '/oauth/register', {
+        client_name: 'Upgrade check connector',
+        redirect_uris: [redirectUri],
+        grant_types: ['authorization_code', 'refresh_token'],
+      })
+    ).body as { client_id: string };
+    const clientId = registered.client_id;
+    const verifier = 'upgrade-check-code-verifier-0123456789-abcdefghijklmnop';
+    const request = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256',
+      state: 'upgrade-check-state',
+      scope: 'primer',
+    });
+    // The first time, the person is shown the consent page and approves it.
+    await step('connector authorize', as(person), 'GET', `/oauth/authorize?${request.toString()}`);
+    const back = await redirectStep(
+      'connector consent',
+      as(person),
+      'POST',
+      '/oauth/consent',
+      new URLSearchParams([...request, ['decision', 'allow']]),
+    );
+    const code = back.searchParams.get('code');
+    if (back.searchParams.get('state') !== 'upgrade-check-state' || !code) {
+      throw new Error(`seed step "connector consent" redirected without a code and the state it was sent (${back.searchParams.get('error') ?? 'no error'})`);
+    }
+    const tokens = (
+      await step(
+        'connector token',
+        CONNECTOR,
+        'POST',
+        '/oauth/token',
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          code_verifier: verifier,
+          redirect_uri: redirectUri,
+          client_id: clientId,
+        }),
+      )
+    ).body as { access_token: string; refresh_token: string };
+    connector = { clientId, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, owner: person };
+  }
+
   // Keys with no scopes: the release before the cutover allowed them, and read them as unrestricted.
   // This release no longer takes a key without scopes, so the step ends with the release before it.
-  await mintKey('laptop script', 'mock-user-1', undefined, '0.5.0');
-  await mintKey('reader', 'mock-user-1', ['documents:read']);
-  await mintKey('writer', 'mock-user-1', ['documents:read', 'documents:write']);
-  await mintKey('reviewer script', 'mock-user-2', undefined, '0.5.0');
-  await mintKey('reviewer reader', 'mock-user-2', ['documents:read']);
+  await mintKey('laptop script', 'seed-owner', undefined, '0.5.0');
+  await mintKey('reader', 'seed-owner', ['documents:read']);
+  await mintKey('writer', 'seed-owner', ['documents:read', 'documents:write']);
+  await mintKey('reviewer script', 'seed-reviewer', undefined, '0.5.0');
+  await mintKey('reviewer reader', 'seed-reviewer', ['documents:read']);
   // This release has no device login (its routes are gone), so the step ends with the release before it.
-  await deviceLogin({ name: 'device login', person: 'mock-user-1', removedAfter: '0.5.0' });
+  await deviceLogin({ name: 'device login', person: 'seed-owner', removedAfter: '0.5.0' });
+  // This release's consent page is another form (a one-time form token and the bundles ticked), which
+  // a person fills in rather than a client, so the step ends with the release before it.
+  await connectorGrant({ person: 'seed-owner', removedAfter: '0.5.0' });
 
-  // A service account, and tokens an admin makes for it (mock-user-1 is the admin).
+  // A service account, and tokens an admin makes for it (the provider's first person is the admin).
   const account = (await step('account', owner, 'POST', '/api/service-accounts', { name: 'Upgrade check bot' })).body as {
     serviceAccount: { id: string };
   };
@@ -198,7 +289,7 @@ export async function seed(base: string, on: SeedTarget): Promise<Seeded> {
   await upload('document', 'Upgrade check', 'This document was written by the release before the upgrade.');
   ids.version = ids['document version'];
 
-  await step('editor', owner, 'POST', '/api/documents/:document/collaborators', { userId: 'mock-user-2', role: 'editor' });
+  await step('editor', owner, 'POST', '/api/documents/:document/collaborators', { userId: PEOPLE['seed-reviewer'].sub, role: 'editor' });
 
   const folder = (await step('folder', owner, 'POST', '/api/folders', { name: 'Upgrade folder' })).body as { id: string };
   ids.folder = folder.id;
@@ -278,14 +369,20 @@ export async function seed(base: string, on: SeedTarget): Promise<Seeded> {
   // A private document with a commenter (a commenter role only exists on a private document).
   await upload('private', 'Private upgrade check', 'Only its owner and its commenter can read this.');
   await step('made private', owner, 'PATCH', '/api/documents/:private', { visibility: 'private' });
-  await step('commenter', owner, 'POST', '/api/documents/:private/collaborators', { userId: 'mock-user-2', role: 'commenter' });
+  await step('commenter', owner, 'POST', '/api/documents/:private/collaborators', {
+    userId: PEOPLE['seed-reviewer'].sub,
+    role: 'commenter',
+  });
 
   // A document with a responder, who writes an event.
   await upload('reviewed', 'Reviewed upgrade check', 'A responder answers this one through an event.');
-  await step('responder', owner, 'POST', '/api/documents/:reviewed/collaborators', { userId: 'mock-user-2', role: 'responder' });
+  await step('responder', owner, 'POST', '/api/documents/:reviewed/collaborators', {
+    userId: PEOPLE['seed-reviewer'].sub,
+    role: 'responder',
+  });
   await step('responder event', reviewer, 'POST', '/api/documents/:reviewed/events', {
     events: [{ audience: 'author', namespace: 'upgrade-check', type: 'answered', payload: { answer: 'yes' } }],
   });
 
-  return { ids, keys };
+  return { ids, keys, sessions, ...(connector ? { connector } : {}) };
 }

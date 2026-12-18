@@ -12,13 +12,17 @@ migrations the way we meant it to?
    `apps/api/image-tests/upgrade/expected/` for any other old version fails the run with
    "stale table".
 3. It builds the old version's image from its tag (`git archive <tag> | docker build …`) and
-   this branch's image from the working tree, and starts Postgres and a storage emulator on a
-   network of its own.
-4. It starts the old image with mock sign-in (`NODE_ENV=development`, `AUTH_MODE=mock`) and,
-   through that version's HTTP API only, creates one of everything a person can create there,
-   as `mock-user-1` and `mock-user-2` (`image-tests/upgrade/seed.ts`): API keys with and
-   without scopes for each person, and a key from the old device login (authorize, approve as
-   a person, trade the code for a key); a service account with two scoped tokens; documents that are
+   this branch's image from the working tree, and starts Postgres, a storage emulator and a
+   stand-in identity provider (see "Sign-in") on a network of its own.
+4. It starts the old image as production runs it (`NODE_ENV=production`, `AUTH_MODE=okta`;
+   the run prints both values for each version as Docker reports them). Two people of the
+   provider's table, `seed-owner` and `seed-reviewer`, sign in through the provider, and,
+   through that version's HTTP API only, they create one of everything a person can create
+   there (`image-tests/upgrade/seed.ts`): API keys with and without scopes for each person, and
+   a key from the old device login (authorize, approve as a person, trade the code for a key);
+   an OAuth grant to a connector (register, authorize, approve on the consent page, trade the
+   code and its PKCE verifier for an access and a refresh token); a service account with two
+   scoped tokens; documents that are
    visible to the organisation and private, a second version, threads on both versions with
    replies (one resolved, one resolved and reopened), a collaborator of each role, folders and a
    document in one, an external share with a recipient, and events.
@@ -29,18 +33,63 @@ migrations the way we meant it to?
    they are not equal, the run stops with "the reads are not stable" before the upgrade.
 6. It stops the old version and starts this branch's image on the same database. The image's
    start command runs the migrations, exactly as a deploy does; nothing in the test runs SQL.
-7. It answers the same reads again (see "Credential probes"). The differences between the last old answers and the new
+7. It answers the same reads again, as the same people with the sessions they made on the old
+   version (see "Credential probes"). The differences between the last old answers and the new
    ones must equal the table: a difference that no row lists fails the run, and so does a row
    whose difference did not happen. Lists of scopes are compared as sets; everything else
-   exactly. Each old API key must still answer `GET /api/me` as its owner, before and after.
-8. After the comparison come the post-upgrade actions (see below).
+   exactly. Each old API key, and the connector's access token, must still answer
+   `GET /api/me` as its owner, before and after. A route the old version does not have is read
+   on the new one only (see "Routes the last release does not have").
+8. It checks that a session made on the old version still answers `GET /api/me` on the new one.
+   Then come the post-upgrade actions (see below).
 9. Last, it starts this branch's image once more on a second, empty database that the old
    version never touched, and runs the same seed against it (see "The seed is run against this
    branch too"). A create that answers anything but 2xx fails the run and names the step.
 
 Every Docker object is named `primer-upgrade-<run id>-…` and removed at the end, also when
-the run fails. Only Primer publishes a port, an ephemeral one on `127.0.0.1`. The test holds
-no database client: it sees the data only through the API.
+the run fails. Only Primer and the identity provider publish a port, each on `127.0.0.1`. The
+test holds no database client: it sees the data only through the API.
+
+## Sign-in
+
+Both versions run with `AUTH_MODE=okta` and sign people in by real HTTP calls: `GET
+/auth/login`, the identity provider's authorize endpoint, and `GET /auth/callback`, which writes
+the session and the user as it does in production. Sessions, the users a sign-in creates, and the
+connector flow (which needs a stored session) are therefore data the upgrade carries, like
+everything else the seed makes.
+
+The identity provider is a stand-in, `image-tests/upgrade/idp.ts`. It runs in a container of its
+own, `primer-upgrade-<run id>-idp`, built from the Node image Primer is built on
+(`NODE_IMAGE` in `apps/api/Dockerfile`), with that one file mounted; it uses Node built-ins
+only. It is a stand-in for an external system at its boundary: the test asserts nothing about it,
+only about what Primer does with it.
+
+- **Why HTTPS.** Primer's OpenID Connect client accepts only an `https` issuer, and Primer passes
+  it no option to change that, so the provider serves HTTPS as a real one does. Its issuer is
+  `https://primer-upgrade-<run id>-idp:8443`, its name on the run's network. Each run makes a CA
+  and a certificate for that name with the host's `openssl` (the run fails at once without it),
+  in a temporary directory removed at the end. Primer trusts the CA through
+  `NODE_EXTRA_CA_CERTS` and nothing else about TLS is changed. The harness reaches the provider
+  through its published port with the same CA and the issuer's host name, so it checks the
+  certificate as Primer does.
+- **Why RS256.** ID tokens are signed with RS256 by a key pair the provider makes when it starts,
+  and published as a JWKS, as a real provider does. The test does not depend on whether the
+  client checks the signature.
+- **What the provider checks.** The authorize step records the S256 code challenge and the nonce;
+  the token step checks the code verifier and the `redirect_uri`, accepts
+  `client_secret_basic` and `client_secret_post`, and returns the nonce in the ID token. The
+  person is picked from a fixed table by `login_hint`, which the harness adds to the authorize
+  URL Primer redirects to; each has a fixed subject, email and name. `ADMIN_EMAILS` names the
+  first.
+- **One origin.** Every Primer container of a run publishes the same port on `127.0.0.1` and
+  gets the same `AUTH_BASE_URL`, so a session made on the old version is sent to the new one
+  as a browser would send it. The session cookie is `Secure` (`COOKIE_SECURE=true`, since
+  production serves HTTPS); the harness sends it itself over `http://127.0.0.1`, and each
+  sign-in checks the flag and that the server takes the cookie.
+- **What stays out.** There is no mock sign-in and no setting that turns TLS, nonce, PKCE or
+  signature checks off. Settings production does not use are not set either (the
+  service-account claim). What the real identity provider does beyond this (its own sign-in
+  page, groups and other claims, its outages) is not covered.
 
 ## Credential probes
 
@@ -57,14 +106,25 @@ A probe whose refusal is the same status before and after is not in the list. Th
 wording is part of the answer and is compared with everything else, so such a probe would need a
 row for a change that nothing documents.
 
+## Routes the last release does not have
+
+`NEW_ROUTE_READS` in `reads.ts` lists GET routes this branch has and the last release does not
+(today `GET /api/authorizations`, which lists a person's keys and grants). There is no old
+answer to compare with, so the table says, row by row and as literals, what the new answer must
+hold, each row with its source: the grant the seed made has the default bundle (specification
+line 311). The run reads these routes after the upgrade and checks each row against the answer.
+A route here must answer 404 on the last release; once it is released, the run says to move it to
+`READS`.
+
 ## Post-upgrade actions
 
 After the last comparison the run makes a few requests that write, with a credential the old
-version issued, to check that the credential still works for what it was made for. Today there
-is one: an upgraded scoped key that could create documents creates one that the whole
-organisation sees. They run last and are labelled so because writing changes what later reads
-answer; nothing read after the first of them is compared with anything. The action's own
-checks are two reads of the new document, which look at that document only.
+version issued, to check that the credential still works for what it was made for: an old
+refresh token of the connector still rotates (the new access token answers as its person), and
+an upgraded scoped key that could create documents creates one that the whole organisation sees.
+They run last and are labelled so because writing changes what later reads answer; nothing read
+after the first of them is compared with anything. The actions' own checks look at what each
+action made only.
 
 ## The seed is run against this branch too
 
@@ -99,7 +159,7 @@ change what a client sees adds one row per change:
 ```ts
 // docs/superpowers/specs/<the spec>.md:<line>, quoted or summarised
 {
-  read: 'GET /api/tokens as mock-user-1',          // a read from reads.ts, as its label prints
+  read: 'GET /api/tokens as seed-owner',           // a read from reads.ts, as its label prints
   place: 'tokens[name="writer"].scopes',            // where in the answer
   after: ['documents:read', 'documents:write'],     // the literal value after the upgrade
   source: '<the spec>.md:<line>',                   // shown in failure messages
@@ -128,7 +188,7 @@ change what a client sees adds one row per change:
 
 ## How to run it
 
-Docker must be running; the run needs no credentials and no database of your own.
+Docker and `openssl` must be available; the run needs no credentials and no database of your own.
 
 ```sh
 pnpm --filter @primer/api run test:upgrade
@@ -154,15 +214,16 @@ The comparer has its own cases, which need no Docker:
 - **Unreleased migrations on `master`.** If `master` holds a migration newer than the
   branch's, the run starts from the last tag and does not see the ordering problem; the
   journal test (`apps/api/src/db/journal.test.ts`) does.
-- **Real sign-in.** People are the two mock personas; no session row is written and no person
-  is created by a sign-in. Production runs with `NODE_ENV=production` and real sign-in. The
-  connector flow (OAuth authorization with PKCE, and refresh tokens) needs a stored session, so it
-  is not run; a grant made by it, and `GET /api/authorizations`, which lists grants, are not
-  covered.
+- **The real identity provider.** Sign-in goes through a stand-in (see "Sign-in"); anything
+  particular to the provider production uses is not covered.
+- **A connector grant made on this branch.** The consent page of this branch is a different form
+  from the last release's, so the seed run against this branch skips the connector step (its
+  `removedAfter`); the grant made on the last release is the one checked.
 - **What the seed does not create, or the reads do not read.** A resource with no seed step,
-  a column no GET route returns (`users.provisioned_as`, `oauth_access_tokens.family_id`), the
-  stream of events (it does not end; the events list is read instead) and OAuth grants (the last
-  release has no route that lists them) are not compared. The wording of a refusal (the message of
+  a column no GET route returns (`users.provisioned_as`, `oauth_access_tokens.family_id`), and the
+  stream of events (it does not end; the events list is read instead) are not compared. OAuth
+  grants are checked after the upgrade only, as literals (the last release has no route that lists
+  them). The wording of a refusal (the message of
   a 403) is not compared either: it changed with the release, and nothing documents the change.
 - **The published image.** It builds the old version from its tag rather than pulling the
   image that was released.

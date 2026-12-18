@@ -77,13 +77,13 @@ export const expected: readonly ExpectedRow[] = [
   // docs/superpowers/specs/2026-12-09-identity-authorizations-design.md:308
   // "Unscoped API key a person created | everything the principal can do | all five scopes".
   {
-    read: 'GET /api/tokens as mock-user-1',
+    read: 'GET /api/tokens as seed-owner',
     place: 'tokens[name="laptop script"].scopes',
     after: ALL_ELEVEN,
     source: `${SPEC}:308`,
   },
   {
-    read: 'GET /api/tokens as mock-user-2',
+    read: 'GET /api/tokens as seed-reviewer',
     place: 'tokens[name="reviewer script"].scopes',
     after: ALL_ELEVEN,
     source: `${SPEC}:308`,
@@ -92,7 +92,7 @@ export const expected: readonly ExpectedRow[] = [
   // "Scoped API key | ... | exactly its scopes, plus documents:create_org if it could create documents"
   // (documents:write is the scope that creates documents; same spec, lines 318-321).
   {
-    read: 'GET /api/tokens as mock-user-1',
+    read: 'GET /api/tokens as seed-owner',
     place: 'tokens[name="writer"].scopes',
     after: ['documents:read', 'documents:write', 'documents:create_org'],
     source: `${SPEC}:310`,
@@ -102,7 +102,7 @@ export const expected: readonly ExpectedRow[] = [
   // `read`, `write`, `share`". It was issued by the old device login, so it carries a name given by the
   // client label and no scopes before the upgrade.
   {
-    read: 'GET /api/tokens as mock-user-1',
+    read: 'GET /api/tokens as seed-owner',
     place: 'tokens[name="device login"].scopes',
     after: DEFAULT_BUNDLE,
     source: `${SPEC}:309`,
@@ -136,16 +136,35 @@ export const expected: readonly ExpectedRow[] = [
   // login and its `/device` page are removed (keys it issued keep working)"; spec lines 22 and 274. Of its
   // routes only this one is a GET; the others (POST) are not read.
   {
-    read: 'GET /api/device/pending?userCode=:usercode as mock-user-1',
+    read: 'GET /api/device/pending?userCode=:usercode as seed-owner',
     place: '(status)',
     after: 404,
     source: `${CHANGESET}; ${SPEC}:274`,
   },
 
+  // docs/superpowers/specs/2026-12-09-identity-authorizations-design.md:311
+  // "OAuth grant (MCP connectors) | everything the principal can do | the default bundle: `read`, `write`, `share`".
+  // GET /api/authorizations is new (the last release answers it 404), so these rows are literals the
+  // answer after the upgrade must hold, not changes from an old answer. The grant is the one the seed
+  // made, the only grant this person has; an entry with kind "oauth_grant" is a grant and its
+  // clientName is the name its client registered with (packages/api-types/src/index.ts:365-386).
+  {
+    read: 'GET /api/authorizations as seed-owner',
+    place: 'authorizations[kind="oauth_grant"].scopes',
+    after: DEFAULT_BUNDLE,
+    source: `${SPEC}:311`,
+  },
+  {
+    read: 'GET /api/authorizations as seed-owner',
+    place: 'authorizations[kind="oauth_grant"].clientName',
+    after: 'Upgrade check connector',
+    source: 'packages/api-types/src/index.ts:375-377',
+  },
+
   // docs/superpowers/specs/2026-12-09-identity-authorizations-design.md:312
   // "Admin service token | its scopes | exactly its scopes (plus documents:create_org as above)".
   {
-    read: 'GET /api/service-accounts as mock-user-1',
+    read: 'GET /api/service-accounts as seed-owner',
     place: 'serviceAccounts[name="Upgrade check bot"].tokens[name="bot writer"].scopes',
     after: ['documents:read', 'documents:write', 'documents:create_org'],
     source: `${SPEC}:312`,
@@ -154,13 +173,13 @@ export const expected: readonly ExpectedRow[] = [
   // Who a person is: a person is not a service account (the published type
   // MeResponse; spec D11).
   {
-    read: 'GET /api/me as mock-user-1',
+    read: 'GET /api/me as seed-owner',
     place: 'isServiceAccount',
     after: false,
     source: 'packages/api-types/src/index.ts:142, identity-authorizations-design.md D11',
   },
   {
-    read: 'GET /api/me as mock-user-2',
+    read: 'GET /api/me as seed-reviewer',
     place: 'isServiceAccount',
     after: false,
     source: 'packages/api-types/src/index.ts:142, identity-authorizations-design.md D11',
@@ -171,22 +190,22 @@ export const expected: readonly ExpectedRow[] = [
   // (packages/api-types/src/index.ts:415-422; the seeded Claude account says so
   // in apps/api/drizzle/0011_seed_service_user.sql, "cannot log in interactively").
   {
-    read: 'GET /api/service-accounts as mock-user-1',
+    read: 'GET /api/service-accounts as seed-owner',
     place: 'serviceAccounts[name="Upgrade check bot"].canMintKeys',
     after: true,
     source: 'packages/api-types/src/index.ts:415-422',
   },
   {
-    read: 'GET /api/service-accounts as mock-user-1',
+    read: 'GET /api/service-accounts as seed-owner',
     place: 'serviceAccounts[name="Claude"].canMintKeys',
     after: true,
     source: 'packages/api-types/src/index.ts:415-422, 0011_seed_service_user.sql',
   },
 
-  ...noRecord('GET /api/versions/:version/threads as mock-user-1', TWO_THREADS, THREAD_SOURCE),
-  ...noRecord('GET /api/versions/:revision/threads as mock-user-1', ONE_THREAD, THREAD_SOURCE),
+  ...noRecord('GET /api/versions/:version/threads as seed-owner', TWO_THREADS, THREAD_SOURCE),
+  ...noRecord('GET /api/versions/:revision/threads as seed-owner', ONE_THREAD, THREAD_SOURCE),
 
-  ...noRecord('GET /api/documents/:document/events as mock-user-1', ['events[0].via', 'events[1].via'], EVENT_SOURCE),
-  ...noRecord('GET /api/documents/:document/events as mock-user-2', ['events[0].via', 'events[1].via'], EVENT_SOURCE),
-  ...noRecord('GET /api/documents/:reviewed/events as mock-user-1', ['events[0].via'], EVENT_SOURCE),
+  ...noRecord('GET /api/documents/:document/events as seed-owner', ['events[0].via', 'events[1].via'], EVENT_SOURCE),
+  ...noRecord('GET /api/documents/:document/events as seed-reviewer', ['events[0].via', 'events[1].via'], EVENT_SOURCE),
+  ...noRecord('GET /api/documents/:reviewed/events as seed-owner', ['events[0].via'], EVENT_SOURCE),
 ];
