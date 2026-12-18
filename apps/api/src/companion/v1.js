@@ -21,7 +21,7 @@
       .map((a) => (typeof a === 'string' ? a : safeStringify(a)))
       .join(' ');
     // Local iframe console always — useful when inspecting the iframe directly.
-    // eslint-disable-next-line no-console
+     
     console.log('[primer/companion][' + level + ']', ...args);
     if (port) {
       try {
