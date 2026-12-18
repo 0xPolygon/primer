@@ -117,7 +117,9 @@ export async function createGrant(input: {
     INSERT INTO oauth_consents (id, user_id, client_id, scopes, label, resource_path, updated_at)
     VALUES (${id}, ${input.userId}, ${input.clientId}, ${JSON.stringify(input.scopes)}::jsonb, ${label}, ${input.resourcePath}, now())
   `);
-  return (await getGrant(id))!;
+  const created = await getGrant(id);
+  if (!created) throw new Error(`grant ${id} was not found after it was inserted`);
+  return created;
 }
 
 /** The user's grant for this client when it allows `scopes` on `resourcePath`. */
@@ -196,7 +198,8 @@ export async function narrowGrant(
       SELECT id FROM oauth_consents WHERE id = ${id} AND user_id = ${userId} FOR UPDATE
     `)) as unknown as unknown[];
     if (locked.length === 0) return 'not_found' as const;
-    const grant = (await getGrant(id, tx))!;
+    const grant = await getGrant(id, tx);
+    if (!grant) throw new Error(`grant ${id} was locked but could not be read`);
     if (scopes.length === 0 || !covers(grant.scopes, scopes)) return 'wider' as const;
     await tx.execute(sql`
       UPDATE oauth_consents SET scopes = ${JSON.stringify(scopes)}::jsonb, updated_at = now() WHERE id = ${id}

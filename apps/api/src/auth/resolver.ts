@@ -1,5 +1,3 @@
-import type { Context } from 'hono';
-
 import type { Provenance } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AuthUser } from '../app.ts';
@@ -12,9 +10,16 @@ import { lookupSession, refreshSessionIfStale, sessionDueToSlide } from './sessi
  *  method authMiddleware fills in session provenance. */
 export type ResolvedUser = Omit<AuthUser, 'via'> & { via?: Provenance };
 
-export type UserResolver = (
-  c: Context<{ Variables: AppVariables }>
-) => Promise<ResolvedUser | null>;
+/** The part of the Hono context a resolver uses: request headers in, app
+ *  variables out. Narrower than Context so auth/revocation.ts can run the
+ *  chain against bare headers, with no request. `get` admits an unset key. */
+export interface ResolverContext {
+  req: { header(name: string): string | undefined };
+  set<K extends keyof AppVariables>(key: K, value: AppVariables[K]): void;
+  get<K extends keyof AppVariables>(key: K): AppVariables[K] | undefined;
+}
+
+export type UserResolver = (c: ResolverContext) => Promise<ResolvedUser | null>;
 
 export const MOCK_USER: ResolvedUser = {
   id: 'mock-user-1',

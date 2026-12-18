@@ -39,10 +39,12 @@ export interface TextContent {
   text: string;
 }
 
-export interface ToolResult {
+// A type alias, not an interface: the MCP SDK's CallToolResult has an index
+// signature, which only an alias satisfies, so handlers register uncast.
+export type ToolResult = {
   isError?: boolean;
   content: TextContent[];
-}
+};
 
 export type TokenStoreLike = {
   saveToken: (opts: {
@@ -349,7 +351,9 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
         if (versionId) {
           resolvedVersionId = versionId;
         } else {
-          const detail = await auth.client.getDocument(documentId!);
+          // The exactly-one check above leaves documentId set whenever versionId is not.
+          if (!documentId) return err('bad_request', 'Provide exactly one of `versionId` or `documentId`.');
+          const detail = await auth.client.getDocument(documentId);
           resolvedVersionId = detail.latestVersion.id;
           versionNumber = detail.latestVersion.versionNumber;
           resolvedDocumentId = detail.document.id;
@@ -406,7 +410,9 @@ export function buildToolHandlers(deps: ToolDeps): Record<string, ToolHandler> {
         if (versionId) {
           resolvedVersionId = versionId;
         } else {
-          const detail = await auth.client.getDocument(documentId!);
+          // The exactly-one check above leaves documentId set whenever versionId is not.
+          if (!documentId) return err('bad_request', 'Provide exactly one of `versionId` or `documentId`.');
+          const detail = await auth.client.getDocument(documentId);
           resolvedVersionId = detail.latestVersion.id;
           docTitle = detail.document.title;
           versionNumber = detail.latestVersion.versionNumber;
@@ -594,12 +600,6 @@ export function registerTools(
   for (const [name, handler] of Object.entries(handlers)) {
     const config = TOOL_CONFIGS[name];
     if (!config) continue;
-    // The MCP SDK's overload doesn't quite match a runtime-typed handler;
-    // cast at the boundary so the rest of the file stays strongly typed.
-    server.registerTool(
-      name,
-      { description: config.description, inputSchema: config.inputSchema },
-      handler as unknown as Parameters<typeof server.registerTool>[2],
-    );
+    server.registerTool(name, { description: config.description, inputSchema: config.inputSchema }, handler);
   }
 }

@@ -1,4 +1,4 @@
-import type { Context, Hono } from 'hono';
+import type { Context, Env, Hono } from 'hono';
 
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
@@ -97,7 +97,7 @@ export interface TokenRouteOptions {
   issuer: string;
 }
 
-export function registerOAuthTokenRoute(app: Hono, opts: TokenRouteOptions): void {
+export function registerOAuthTokenRoute<E extends Env>(app: Hono<E>, opts: TokenRouteOptions): void {
   app.post('/oauth/token', async (c) => {
     const body = new URLSearchParams(await c.req.text());
     const grantType = body.get('grant_type') ?? '';

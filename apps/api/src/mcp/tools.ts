@@ -50,7 +50,8 @@ export type PrimerErrorCode =
   | 'insufficient_scope';
 
 export interface TextContent { type: 'text'; text: string; }
-export interface ToolResult { isError?: boolean; content: TextContent[]; }
+// A type alias, not an interface: the MCP SDK's CallToolResult has an index signature, which only an alias satisfies.
+export type ToolResult = { isError?: boolean; content: TextContent[] };
 import type { AuthUser } from '../app.ts';
 export type { AuthUser };
 /** `scopes` is the request's bearer scopes; null (or absent) for a session. */
@@ -254,7 +255,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       if (docRows.length === 0) return err('not_found', 'document not found');
       if (docRows[0].deletedAt !== null) return err('not_found', 'document not found');
 
-      const collabRole = await loadCollaboratorRole(documentId!, user.id);
+      const collabRole = await loadCollaboratorRole(documentId, user.id);
       const eff = effectiveRole(docRows[0], user.id, collabRole);
       if (!canRead(docRows[0].visibility as Visibility, eff)) {
         return err('not_found', 'document not found');
@@ -325,10 +326,12 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
 
       // Resolve versionId if we only have documentId (± requestedVersionNumber).
       if (!versionId) {
+        // Every branch above that leaves versionId unset sets documentId.
+        if (documentId === undefined) return err('bad_request', 'versionId, documentId, or url is required');
         const [existingDoc] = await db
           .select({ deletedAt: documents.deletedAt })
           .from(documents)
-          .where(eq(documents.id, documentId!));
+          .where(eq(documents.id, documentId));
         if (!existingDoc) return err('not_found', 'document not found');
         if (existingDoc.deletedAt !== null) return err('not_found', 'document not found');
 
@@ -336,7 +339,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           const [v] = await db
             .select({ id: versions.id })
             .from(versions)
-            .where(and(eq(versions.documentId, documentId!), eq(versions.versionNumber, requestedVersionNumber)))
+            .where(and(eq(versions.documentId, documentId), eq(versions.versionNumber, requestedVersionNumber)))
             .limit(1);
           if (!v) return err('not_found', `version ${requestedVersionNumber} not found`);
           versionId = v.id;
@@ -344,7 +347,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
           const [latest] = await db
             .select({ id: versions.id })
             .from(versions)
-            .where(eq(versions.documentId, documentId!))
+            .where(eq(versions.documentId, documentId))
             .orderBy(desc(versions.versionNumber))
             .limit(1);
           if (!latest) return err('not_found', 'document has no versions');

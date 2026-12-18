@@ -1,47 +1,6 @@
 {
-  "apps/api/src/auth/oauth/grants.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "apps/api/src/auth/oauth/register.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    }
-  },
-  "apps/api/src/auth/oauth/routes.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 5
-    }
-  },
-  "apps/api/src/auth/revocation.ts": {
-    "polygon/no-double-type-assertion": {
-      "count": 1
-    }
-  },
-  "apps/api/src/jobs/provision.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 3
-    }
-  },
-  "apps/api/src/mcp/tools.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
-    }
-  },
-  "apps/api/src/mcp/transport.ts": {
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    },
-    "polygon/require-reasoned-disable": {
-      "count": 1
-    }
-  },
-  "apps/api/src/routes/comments.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
       "count": 1
     }
   },
@@ -56,16 +15,6 @@
       "count": 6
     }
   },
-  "apps/api/src/routes/documents.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/api/src/routes/externalShareAdmin.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "apps/api/src/routes/folders.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
@@ -74,47 +23,9 @@
       "count": 2
     }
   },
-  "apps/api/src/routes/threads.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/api/src/upload/inject.ts": {
-    "polygon/no-double-type-assertion": {
-      "count": 4
-    }
-  },
-  "apps/api/src/upload/sanitize.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    }
-  },
   "apps/mcp/src/tokenStore.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
-    }
-  },
-  "apps/mcp/src/tools.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    },
-    "polygon/no-double-type-assertion": {
-      "count": 1
-    }
-  },
-  "apps/web/src/companion/buffer.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/web/src/components/CommentSidebar.tsx": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/web/src/components/ExternalSharePanel.tsx": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
     }
   },
   "apps/web/src/queries/admin.ts": {
@@ -152,24 +63,9 @@
       "count": 3
     }
   },
-  "apps/web/src/routes/document.tsx": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/web/src/routes/settings-tokens.tsx": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
   "packages/api-types/src/index.ts": {
     "no-restricted-syntax": {
       "count": 2
-    }
-  },
-  "packages/api-types/src/scopes.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
     }
   }
 }

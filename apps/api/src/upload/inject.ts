@@ -1,12 +1,12 @@
 import type { DefaultTreeAdapterMap } from 'parse5';
 
+import { defaultTreeAdapter, html as parse5Html } from 'parse5';
+
 import { EVENT_GUARD_SHIM_JS } from './eventGuardShim.ts';
 import { STORAGE_POLYFILL_JS } from './storagePolyfill.ts';
 
 type Document = DefaultTreeAdapterMap['document'];
 type Element = DefaultTreeAdapterMap['element'];
-type ChildNode = DefaultTreeAdapterMap['childNode'];
-type TextNode = DefaultTreeAdapterMap['textNode'];
 
 function findHtml(doc: Document): Element | null {
   return (
@@ -42,19 +42,11 @@ export function injectCompanionScript(doc: Document): void {
     throw new Error('document has no <body> after parse5 normalization');
   }
 
-  const scriptEl: Element = {
-    nodeName: 'script',
-    tagName: 'script',
-    attrs: [
-      { name: 'src', value: '/companion/v1.js' },
-      { name: 'defer', value: '' },
-    ],
-    namespaceURI: 'http://www.w3.org/1999/xhtml',
-    childNodes: [],
-    parentNode: body,
-  } as unknown as Element;
-
-  body.childNodes.push(scriptEl as ChildNode);
+  const scriptEl = defaultTreeAdapter.createElement('script', parse5Html.NS.HTML, [
+    { name: 'src', value: '/companion/v1.js' },
+    { name: 'defer', value: '' },
+  ]);
+  defaultTreeAdapter.appendChild(body, scriptEl);
 }
 
 // Injects a responsive viewport <meta> into <head> when the artifact doesn't
@@ -80,19 +72,11 @@ export function injectViewportMeta(doc: Document): void {
   );
   if (hasViewport) return;
 
-  const metaEl: Element = {
-    nodeName: 'meta',
-    tagName: 'meta',
-    attrs: [
-      { name: 'name', value: 'viewport' },
-      { name: 'content', value: 'width=device-width, initial-scale=1' },
-    ],
-    namespaceURI: 'http://www.w3.org/1999/xhtml',
-    childNodes: [],
-    parentNode: head,
-  } as unknown as Element;
-
-  head.childNodes.push(metaEl as ChildNode);
+  const metaEl = defaultTreeAdapter.createElement('meta', parse5Html.NS.HTML, [
+    { name: 'name', value: 'viewport' },
+    { name: 'content', value: 'width=device-width, initial-scale=1' },
+  ]);
+  defaultTreeAdapter.appendChild(head, metaEl);
 }
 
 // Marks the artifact as Primer-theme-managed by setting
@@ -147,21 +131,8 @@ function unshiftInlineHeadScript(doc: Document, source: string): void {
     throw new Error('document has no <head> after parse5 normalization');
   }
 
-  const scriptEl: Element = {
-    nodeName: 'script',
-    tagName: 'script',
-    attrs: [],
-    namespaceURI: 'http://www.w3.org/1999/xhtml',
-    childNodes: [],
-    parentNode: head,
-  } as unknown as Element;
-
-  const textNode: TextNode = {
-    nodeName: '#text',
-    value: source,
-    parentNode: scriptEl,
-  } as unknown as TextNode;
-
-  scriptEl.childNodes.push(textNode as ChildNode);
-  head.childNodes.unshift(scriptEl as ChildNode);
+  const scriptEl = defaultTreeAdapter.createElement('script', parse5Html.NS.HTML, []);
+  defaultTreeAdapter.appendChild(scriptEl, defaultTreeAdapter.createTextNode(source));
+  head.childNodes.unshift(scriptEl);
+  scriptEl.parentNode = head;
 }

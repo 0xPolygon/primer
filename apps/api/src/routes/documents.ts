@@ -230,7 +230,9 @@ export function registerDocumentRoutes(
     });
     // A publish-only credential learns the outcome, never the document's metadata.
     if (!hasScope(c, 'documents:read') && !hasScope(c, 'documents:write')) {
-      return c.json({ id: docId, visibility: updates.visibility! }, 200);
+      // The scope checks above let a credential without documents:write through only to change visibility.
+      if (updates.visibility === undefined) throw new Error('a credential without documents:write updated a document without changing its visibility');
+      return c.json({ id: docId, visibility: updates.visibility }, 200);
     }
 
     const [updated] = await db

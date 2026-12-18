@@ -701,7 +701,7 @@ function DocumentPageInner() {
       </div>
     );
   }
-  if (!docQuery.data) return null;
+  if (!docQuery.data || !docId) return null;
 
   if (versionNotFound) {
     return (
@@ -724,7 +724,7 @@ function DocumentPageInner() {
   const { document } = docQuery.data;
 
   const headerActionsProps = {
-    docId: docId!,
+    docId,
     versions,
     currentVersionNumber,
     isViewingLatest,
