@@ -730,3 +730,149 @@ describe('an authorization edits only its own comments', () => {
     });
   });
 });
+
+// Each refusal is pinned as the literal status and body clients receive, so a
+// change in how the request is validated cannot change what a refused client sees.
+describe('comment writes — refusals', () => {
+  const MALFORMED = { error: 'invalid_body', message: 'JSON parse failed' };
+  const INVALID_BODY = { error: 'invalid_body', message: 'Body must be 1–5000 chars after trim.' };
+
+  function send(
+    app: ReturnType<typeof createApp>,
+    { method, path, raw }: { method: 'POST' | 'PATCH'; path: string; raw: string },
+  ): Promise<Response> {
+    return Promise.resolve(
+      app.request(path, {
+        method,
+        headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
+        body: raw,
+      }),
+    );
+  }
+
+  it('POST reply: answers a body that is not JSON with 400 invalid_body', async () => {
+    await withApp(async (app) => {
+      const { threadId } = await seedDocVersionThread();
+      const res = await send(app, { method: 'POST', path: `/api/threads/${threadId}/comments`, raw: '{not json' });
+      expect(res.status).equal(400);
+      expect(await res.json()).deep.equal(MALFORMED);
+    });
+  });
+
+  it('POST reply: answers a bad body, or a JSON value that is not an object, with 400 invalid_body', async () => {
+    await withApp(async (app) => {
+      const { threadId } = await seedDocVersionThread();
+      const raws = [
+        JSON.stringify({ body: '   ' }),
+        JSON.stringify({ body: 5 }),
+        JSON.stringify({ body: 'x'.repeat(5001) }),
+        JSON.stringify({}),
+        '[]',
+        '"text"',
+        'null',
+      ];
+      for (const raw of raws) {
+        const res = await send(app, { method: 'POST', path: `/api/threads/${threadId}/comments`, raw });
+        expect(res.status).equal(400);
+        expect(await res.json()).deep.equal(INVALID_BODY);
+      }
+    });
+  });
+
+  it('POST reply: answers an unknown thread with 404 before reading the body', async () => {
+    await withApp(async (app) => {
+      const res = await send(app, { method: 'POST', path: `/api/threads/${uuidv7()}/comments`, raw: '{not json' });
+      expect(res.status).equal(404);
+      expect(await res.json()).deep.equal({ error: 'not_found' });
+    });
+  });
+
+  it('POST reply: answers mentions that are not an array with 400 invalid_mention', async () => {
+    await withApp(async (app) => {
+      const { threadId } = await seedDocVersionThread();
+      const res = await send(app, {
+        method: 'POST',
+        path: `/api/threads/${threadId}/comments`,
+        raw: JSON.stringify({ body: 'hi', mentions: 'not-an-array' }),
+      });
+      expect(res.status).equal(400);
+      expect(await res.json()).deep.equal({ error: 'invalid_mention', message: 'mentions must be an array' });
+    });
+  });
+
+  it('PATCH: answers a body that is not JSON with 400 invalid_body', async () => {
+    await withApp(async (app) => {
+      const { commentId } = await seedDocVersionThread();
+      const res = await send(app, { method: 'PATCH', path: `/api/comments/${commentId}`, raw: '{not json' });
+      expect(res.status).equal(400);
+      expect(await res.json()).deep.equal(MALFORMED);
+    });
+  });
+
+  it('PATCH: answers a bad body, or a JSON value that is not an object, with 400 invalid_body', async () => {
+    await withApp(async (app) => {
+      const { commentId } = await seedDocVersionThread();
+      for (const raw of [JSON.stringify({ body: '' }), JSON.stringify({ mentions: [] }), '5', 'null']) {
+        const res = await send(app, { method: 'PATCH', path: `/api/comments/${commentId}`, raw });
+        expect(res.status).equal(400);
+        expect(await res.json()).deep.equal(INVALID_BODY);
+      }
+    });
+  });
+
+  it('PATCH: checks the body before whether the caller may edit the comment', async () => {
+    await withApp(async (app) => {
+      const { threadId } = await seedDocVersionThread();
+      const otherUserId = 'other-user-test';
+      await db.insert(users).values({ id: otherUserId, email: 'o@p.t', displayName: 'Other' }).onConflictDoNothing();
+      const otherCommentId = uuidv7();
+      await db.insert(comments).values({ id: otherCommentId, threadId, authorId: otherUserId, body: 'theirs', mentions: [] });
+      const bad = await send(app, { method: 'PATCH', path: `/api/comments/${otherCommentId}`, raw: JSON.stringify({ body: ' ' }) });
+      expect(bad.status).equal(400);
+      expect(await bad.json()).deep.equal(INVALID_BODY);
+      const good = await send(app, { method: 'PATCH', path: `/api/comments/${otherCommentId}`, raw: JSON.stringify({ body: 'edit' }) });
+      expect(good.status).equal(403);
+      expect(await good.json()).deep.equal({ error: 'forbidden' });
+    });
+  });
+
+  it('PATCH: checks the shape of mentions before whether the caller may edit the comment', async () => {
+    await withApp(async (app) => {
+      const { threadId } = await seedDocVersionThread();
+      const otherUserId = 'other-user-test';
+      await db.insert(users).values({ id: otherUserId, email: 'o@p.t', displayName: 'Other' }).onConflictDoNothing();
+      const otherCommentId = uuidv7();
+      await db.insert(comments).values({ id: otherCommentId, threadId, authorId: otherUserId, body: 'theirs', mentions: [] });
+      const res = await send(app, {
+        method: 'PATCH',
+        path: `/api/comments/${otherCommentId}`,
+        raw: JSON.stringify({ body: 'edit', mentions: [5] }),
+      });
+      expect(res.status).equal(400);
+      expect(await res.json()).deep.equal({ error: 'invalid_mention', message: 'mention ids must be non-empty strings' });
+    });
+  });
+
+  it('POST reply: answers a bad body with invalid_body before looking at mentions, and malformed ids over the limit with invalid_mention', async () => {
+    await withApp(async (app) => {
+      const { threadId } = await seedDocVersionThread();
+      const path = `/api/threads/${threadId}/comments`;
+      const bad = await send(app, { method: 'POST', path, raw: JSON.stringify({ body: '', mentions: 'not-an-array' }) });
+      expect(bad.status).equal(400);
+      expect(await bad.json()).deep.equal(INVALID_BODY);
+      const overLimit = [...Array.from({ length: 30 }, (_, i) => `mock-user-${i}`), 7];
+      const res = await send(app, { method: 'POST', path, raw: JSON.stringify({ body: 'hi', mentions: overLimit }) });
+      expect(res.status).equal(400);
+      expect(await res.json()).deep.equal({ error: 'invalid_mention', message: 'mention ids must be non-empty strings' });
+    });
+  });
+
+  it('PATCH: trims the body it stores', async () => {
+    await withApp(async (app) => {
+      const { commentId } = await seedDocVersionThread();
+      const res = await send(app, { method: 'PATCH', path: `/api/comments/${commentId}`, raw: JSON.stringify({ body: '  edited  ' }) });
+      expect(res.status).equal(200);
+      expect(((await res.json()) as CommentDTO).body).equal('edited');
+    });
+  });
+});

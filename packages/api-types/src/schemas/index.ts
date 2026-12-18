@@ -53,3 +53,4 @@ export {
   CreateTokenRequest,
   UpdateAuthorizationRequest
 } from './tokens.js';
+export { CommentBodyRequest, CreateThreadRequest, MAX_COMMENT_BODY_LENGTH } from './threads.js';

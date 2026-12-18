@@ -1,14 +1,16 @@
 import type { Hono } from 'hono';
+import type { z } from 'zod';
 
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-import type { CommentBodyRequest, CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
+import type { CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
 
-import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
+import { COMMENT_UNDO_WINDOW_MS, CommentBodyRequest, MAX_COMMENT_BODY_LENGTH } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AppDeps } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { db } from '../db/client.ts';
 import { threads, comments, users } from '../db/schema.ts';
@@ -22,8 +24,9 @@ import {
   mayEditComment
 } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
+import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
-import { validateAndCleanMentions } from '../notifications/mentions.ts';
+import { mentionsRefusal, validateAndCleanMentions } from '../notifications/mentions.ts';
 
 async function loadDocContextForThread(
   threadId: string,
@@ -70,14 +73,17 @@ async function loadDocContextForComment(
   return { ok: true, docId: r.docId, uploaderId: r.uploaderId, visibility: r.visibility };
 }
 
-const MAX_BODY = 5000;
-
-function validateBody(raw: unknown): { ok: true; body: string } | { ok: false } {
-  if (typeof raw !== 'string') return { ok: false };
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_BODY) return { ok: false };
-  return { ok: true, body: trimmed };
-}
+// Both comment writes answer a body that is not JSON, and any body the schema
+// refuses (including one that is not an object), with these literals. The body
+// is checked before mentions, so only a request whose sole problem is its
+// mentions answers invalid_mention.
+const MALFORMED: Refusal = { status: 400, body: { error: 'invalid_body', message: 'JSON parse failed' } };
+const INVALID_BODY: Refusal = {
+  status: 400,
+  body: { error: 'invalid_body', message: `Body must be 1–${MAX_COMMENT_BODY_LENGTH} chars after trim.` }
+};
+const invalidCommentBody = (error: z.ZodError): Refusal =>
+  error.issues.some((issue) => issue.path[0] !== 'mentions') ? INVALID_BODY : (mentionsRefusal(error) ?? INVALID_BODY);
 
 interface ThreadRow {
   id: string;
@@ -203,16 +209,9 @@ export function registerCommentRoutes(
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canComment(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
-    let payload: Partial<CommentBodyRequest>;
-    try {
-      payload = (await c.req.json()) as Partial<CommentBodyRequest>;
-    } catch {
-      return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
-    }
-    const validation = validateBody(payload.body);
-    if (!validation.ok) {
-      return c.json({ error: 'invalid_body', message: `Body must be 1–${MAX_BODY} chars after trim.` }, 400);
-    }
+    const parsed = await validateJsonBody(c, { schema: CommentBodyRequest, malformed: MALFORMED, invalid: invalidCommentBody });
+    if (!parsed.ok) return parsed.response;
+    const { body, mentions: rawMentions } = parsed.data;
 
     // Load thread context (existence check + doc/version info for notifier).
     // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
@@ -237,14 +236,13 @@ export function registerCommentRoutes(
     }
 
     // Validate mentions before touching the DB.
-    const rawMentions = (payload as { mentions?: unknown }).mentions;
     let validated;
-    if (rawMentions === undefined || (Array.isArray(rawMentions) && rawMentions.length === 0)) {
+    if (rawMentions === undefined || rawMentions.length === 0) {
       validated = { ok: true as const, mentions: [] };
     } else {
       const userRows = await db.select({ id: users.id }).from(users);
       const knownUserIds = new Set(userRows.map((r) => r.id));
-      validated = validateAndCleanMentions(rawMentions as string[], user.id, knownUserIds);
+      validated = validateAndCleanMentions(rawMentions, user.id, knownUserIds);
     }
     if (!validated.ok) {
       return c.json({ error: validated.error, message: validated.message }, 400);
@@ -273,7 +271,7 @@ export function registerCommentRoutes(
         id: commentId,
         threadId,
         authorId: user.id,
-        body: validation.body,
+        body,
         mentions: cleanedMentions,
         via: user.via,
       });
@@ -292,7 +290,7 @@ export function registerCommentRoutes(
         doc: { id: threadCtx.doc_id, title: threadCtx.doc_title },
         version: { id: threadCtx.version_id, versionNumber: threadCtx.version_number },
         thread: { id: threadId },
-        comment: { id: commentId, body: validation.body, createdAt: insertedAt },
+        comment: { id: commentId, body, createdAt: insertedAt },
         mentionedUserIds: cleanedMentions,
         participantUserIds,
         uploaderUserId: threadCtx.uploader_id,
@@ -317,26 +315,18 @@ export function registerCommentRoutes(
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
-    let payload: Partial<CommentBodyRequest>;
-    try {
-      payload = (await c.req.json()) as Partial<CommentBodyRequest>;
-    } catch {
-      return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
-    }
-    const validation = validateBody(payload.body);
-    if (!validation.ok) {
-      return c.json({ error: 'invalid_body', message: `Body must be 1–${MAX_BODY} chars after trim.` }, 400);
-    }
+    const parsed = await validateJsonBody(c, { schema: CommentBodyRequest, malformed: MALFORMED, invalid: invalidCommentBody });
+    if (!parsed.ok) return parsed.response;
+    const { body, mentions: rawMentions } = parsed.data;
 
     // Validate mentions before touching the DB.
-    const rawMentions = (payload as { mentions?: unknown }).mentions;
     let validated;
-    if (rawMentions === undefined || (Array.isArray(rawMentions) && rawMentions.length === 0)) {
+    if (rawMentions === undefined || rawMentions.length === 0) {
       validated = { ok: true as const, mentions: [] };
     } else {
       const userRows = await db.select({ id: users.id }).from(users);
       const knownUserIds = new Set(userRows.map((r) => r.id));
-      validated = validateAndCleanMentions(rawMentions as string[], user.id, knownUserIds);
+      validated = validateAndCleanMentions(rawMentions, user.id, knownUserIds);
     }
     if (!validated.ok) {
       return c.json({ error: validated.error, message: validated.message }, 400);
@@ -356,7 +346,7 @@ export function registerCommentRoutes(
     await transactionWithRecord(user, async (tx, record) => {
       await tx
         .update(comments)
-        .set({ body: validation.body, mentions: cleanedMentions, updatedAt })
+        .set({ body, mentions: cleanedMentions, updatedAt })
         .where(eq(comments.id, commentId));
       record({ documentId: ctx.docId, type: 'comment-edited', payload: { threadId: existing.threadId, commentId } });
     });
@@ -384,7 +374,7 @@ export function registerCommentRoutes(
             doc: { id: editCtx.doc_id, title: editCtx.doc_title },
             version: { id: editCtx.version_id, versionNumber: editCtx.version_number },
             thread: { id: existing.threadId },
-            comment: { id: commentId, body: validation.body, createdAt: existing.createdAt },
+            comment: { id: commentId, body, createdAt: existing.createdAt },
             mentionedUserIds: newlyAdded,
             participantUserIds: [],   // edits never re-notify participants
             uploaderUserId: null,

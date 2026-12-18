@@ -4,12 +4,13 @@ import { createHash } from 'node:crypto';
 
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
-import type { AnchorData, CommentDTO, CreateThreadRequest, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { CommentDTO, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
 
-import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
+import { CreateThreadRequest, MAX_COMMENT_BODY_LENGTH } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AppDeps } from '../app.ts';
 import type { Visibility } from '../lib/permissions.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { db } from '../db/client.ts';
 import { threads, comments, users } from '../db/schema.ts';
@@ -17,8 +18,9 @@ import { transactionWithRecord } from '../lib/events.ts';
 import { effectiveRole, canRead, canComment, loadCollaboratorRole } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
 import { createThread } from '../lib/threads.ts';
+import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
-import { validateAndCleanMentions } from '../notifications/mentions.ts';
+import { mentionsRefusal, validateAndCleanMentions } from '../notifications/mentions.ts';
 
 async function loadDocContextForVersion(
   versionId: string,
@@ -150,19 +152,6 @@ async function computeVersionEtag(versionId: string): Promise<string> {
     .digest('hex')
     .slice(0, 16);
   return `W/"${hash}"`;
-}
-
-const MAX_BODY = 5000;
-
-function validateBody(raw: unknown): { ok: true; body: string } | { ok: false } {
-  if (typeof raw !== 'string') return { ok: false };
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_BODY) return { ok: false };
-  return { ok: true, body: trimmed };
-}
-
-function validateAnchor(raw: unknown): raw is AnchorData {
-  return isTextRangeAnchor(raw) || isElementPathAnchor(raw);
 }
 
 async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
@@ -299,28 +288,29 @@ export function registerThreadRoutes(
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canComment(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
-    let payload: Partial<CreateThreadRequest>;
-    try {
-      payload = (await c.req.json()) as Partial<CreateThreadRequest>;
-    } catch {
-      return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
-    }
-
-    const anchor = payload.anchor;
-    if (!validateAnchor(anchor)) {
-      return c.json(
-        { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor or ElementPathAnchor.' },
-        400
-      );
-    }
-
-    const bodyValidation = validateBody(payload.body);
-    if (!bodyValidation.ok) {
-      return c.json(
-        { error: 'invalid_body', message: `Body must be 1–${MAX_BODY} chars after trim.` },
-        400
-      );
-    }
+    // The anchor is checked before the body, and the body before mentions, so
+    // an anchor problem (or a body that is not an object at all) answers
+    // invalid_anchor whatever else is wrong.
+    const parsed = await validateJsonBody(c, {
+      schema: CreateThreadRequest,
+      malformed: { status: 400, body: { error: 'invalid_body', message: 'JSON parse failed' } },
+      invalid: (error) => {
+        if (error.issues.some((issue) => issue.path.length === 0 || issue.path[0] === 'anchor')) {
+          return {
+            status: 400,
+            body: { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor or ElementPathAnchor.' }
+          };
+        }
+        const invalidBody: Refusal = {
+          status: 400,
+          body: { error: 'invalid_body', message: `Body must be 1–${MAX_COMMENT_BODY_LENGTH} chars after trim.` }
+        };
+        if (error.issues.some((issue) => issue.path[0] === 'body')) return invalidBody;
+        return mentionsRefusal(error) ?? invalidBody;
+      }
+    });
+    if (!parsed.ok) return parsed.response;
+    const { anchor, body, mentions: rawMentions } = parsed.data;
 
     // Reject posting to a non-latest version, and fetch doc/version context for notifier.
     // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
@@ -353,14 +343,13 @@ export function registerThreadRoutes(
     }
 
     // Validate mentions before touching the DB.
-    const rawMentions = (payload as { mentions?: unknown }).mentions;
     let validated;
-    if (rawMentions === undefined || (Array.isArray(rawMentions) && rawMentions.length === 0)) {
+    if (rawMentions === undefined || rawMentions.length === 0) {
       validated = { ok: true as const, mentions: [] };
     } else {
       const userRows = await db.select({ id: users.id }).from(users);
       const knownUserIds = new Set(userRows.map((r) => r.id));
-      validated = validateAndCleanMentions(rawMentions as string[], user.id, knownUserIds);
+      validated = validateAndCleanMentions(rawMentions, user.id, knownUserIds);
     }
     if (!validated.ok) {
       return c.json({ error: validated.error, message: validated.message }, 400);
@@ -373,7 +362,7 @@ export function registerThreadRoutes(
       documentId: ctx.docId,
       versionId,
       anchor,
-      body: bodyValidation.body,
+      body,
       mentions: cleanedMentions,
     });
     if (!created) return c.json({ error: 'internal' }, 500);
@@ -384,7 +373,7 @@ export function registerThreadRoutes(
         doc: { id: latestRow.doc_id, title: latestRow.doc_title },
         version: { id: latestRow.version_id, versionNumber: latestRow.this_n },
         thread: { id: threadId },
-        comment: { id: commentId, body: bodyValidation.body, createdAt: insertedAt },
+        comment: { id: commentId, body, createdAt: insertedAt },
         mentionedUserIds: cleanedMentions,
         participantUserIds: [],
         uploaderUserId: latestRow.uploader_id,

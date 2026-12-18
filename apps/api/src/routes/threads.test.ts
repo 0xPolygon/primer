@@ -563,3 +563,141 @@ describe('threads under visibility + collab', () => {
     });
   });
 });
+
+// Each refusal is pinned as the literal status and body clients receive, so a
+// change in how the request is validated cannot change what a refused client sees.
+describe('POST /api/versions/:vid/threads — refusals', () => {
+  const ANCHOR = { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' };
+  const INVALID_ANCHOR = {
+    error: 'invalid_anchor',
+    message: 'Anchor must be a TextRangeAnchor or ElementPathAnchor.',
+  };
+  const INVALID_BODY = { error: 'invalid_body', message: 'Body must be 1–5000 chars after trim.' };
+
+  async function post(app: ReturnType<typeof createApp>, versionId: string, raw: string): Promise<Response> {
+    return app.request(`/api/versions/${versionId}/threads`, {
+      method: 'POST',
+      headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
+      body: raw,
+    });
+  }
+
+  it('answers a body that is not JSON with 400 invalid_body', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocument();
+      const res = await post(app, versionId, '{not json');
+      expect(res.status).equal(400);
+      expect(await res.json()).deep.equal({ error: 'invalid_body', message: 'JSON parse failed' });
+    });
+  });
+
+  it('answers a bad anchor with 400 invalid_anchor, before looking at the body', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocument();
+      const res = await post(
+        app,
+        versionId,
+        JSON.stringify({ anchor: { type: 'text-range', selectorText: 'x' }, body: '' }),
+      );
+      expect(res.status).equal(400);
+      expect(await res.json()).deep.equal(INVALID_ANCHOR);
+    });
+  });
+
+  it('answers a JSON value that is not an object with 400 invalid_anchor', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocument();
+      for (const raw of ['[]', '"text"', '5', 'null']) {
+        const res = await post(app, versionId, raw);
+        expect(res.status).equal(400);
+        expect(await res.json()).deep.equal(INVALID_ANCHOR);
+      }
+    });
+  });
+
+  it('answers a body that is not 1–5000 characters after trimming with 400 invalid_body', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocument();
+      for (const body of [5, '   ', 'x'.repeat(5001)]) {
+        const res = await post(app, versionId, JSON.stringify({ anchor: ANCHOR, body }));
+        expect(res.status).equal(400);
+        expect(await res.json()).deep.equal(INVALID_BODY);
+      }
+    });
+  });
+
+  it('trims the body and accepts exactly 5000 characters after trimming', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocument();
+      const text = 'y'.repeat(5000);
+      const res = await post(app, versionId, JSON.stringify({ anchor: ANCHOR, body: `  ${text}  ` }));
+      expect(res.status).equal(201);
+      const thread = (await res.json()) as ThreadDTO;
+      expect(thread.comments[0].body).equal(text);
+    });
+  });
+
+  it('stores the anchor as sent, keys the guard does not name included', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocument();
+      // A valid legacy anchor whose start is not a number is accepted today.
+      const anchor = { ...ANCHOR, start: 'not-a-number', note: 'kept' };
+      const res = await post(app, versionId, JSON.stringify({ anchor, body: 'hi' }));
+      expect(res.status).equal(201);
+      const thread = (await res.json()) as ThreadDTO;
+      const [row] = await db.select({ anchor: threads.anchor }).from(threads).where(eq(threads.id, thread.id));
+      expect(row.anchor).deep.equal(anchor);
+    });
+  });
+
+  it('answers an unknown version with 404 before reading the body', async () => {
+    await withApp(async (app) => {
+      const res = await post(app, uuidv7(), '{not json');
+      expect(res.status).equal(404);
+      expect(await res.json()).deep.equal({ error: 'not_found' });
+    });
+  });
+
+  it('checks the shape of mentions with the body, before the latest-version guard', async () => {
+    await withApp(async (app) => {
+      const { documentId, versionId } = await seedDocument();
+      const v2Id = uuidv7();
+      await db.insert(versions).values({
+        id: v2Id,
+        documentId,
+        versionNumber: 2,
+        storageKey: `v1/${v2Id}.html`,
+        sizeBytes: 0,
+        versionNote: null,
+      });
+      const body = JSON.stringify({ anchor: ANCHOR, body: 'hi', mentions: 'not-an-array' });
+      const stale = await post(app, versionId, body);
+      expect(stale.status).equal(400);
+      expect(await stale.json()).deep.equal({ error: 'invalid_mention', message: 'mentions must be an array' });
+      const latest = await post(app, v2Id, body);
+      expect(latest.status).equal(400);
+      expect(await latest.json()).deep.equal({ error: 'invalid_mention', message: 'mentions must be an array' });
+    });
+  });
+
+  it('answers a mention id that is not a non-empty string with 400 invalid_mention, even over the limit', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocument();
+      const overLimit = [...Array.from({ length: 30 }, (_, i) => `mock-user-${i}`), ''];
+      for (const mentions of [['mock-user-2', 5], ['ghost-user', 5], overLimit]) {
+        const res = await post(app, versionId, JSON.stringify({ anchor: ANCHOR, body: 'hi', mentions }));
+        expect(res.status).equal(400);
+        expect(await res.json()).deep.equal({ error: 'invalid_mention', message: 'mention ids must be non-empty strings' });
+      }
+    });
+  });
+
+  it('answers a bad body with invalid_body before looking at mentions', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocument();
+      const res = await post(app, versionId, JSON.stringify({ anchor: ANCHOR, body: ' ', mentions: 'not-an-array' }));
+      expect(res.status).equal(400);
+      expect(await res.json()).deep.equal(INVALID_BODY);
+    });
+  });
+});

@@ -42,7 +42,9 @@ export {
   BearerAuthorization,
   COLLABORATOR_ROLES,
   CollaboratorRole,
+  CommentBodyRequest,
   CreateServiceAccountRequest,
+  CreateThreadRequest,
   CreateTokenRequest,
   DocumentPatchRequest,
   EVENT_NAMESPACE_RE,
@@ -54,6 +56,7 @@ export {
   EventTypeFilter,
   FolderNameRequest,
   isCollaboratorRole,
+  MAX_COMMENT_BODY_LENGTH,
   MAX_EVENT_NAMESPACE_LENGTH,
   MAX_EVENT_PAYLOAD_BYTES,
   MAX_EVENT_TYPE_LENGTH,
@@ -121,44 +124,10 @@ export interface ElementPathAnchor {
 export type AnchorData = TextRangeAnchor | ElementPathAnchor;
 
 // ───────────────────── Validation helpers ─────────────────────
-// Moved from packages/shared/src/companion-protocol.ts, along with the
-// private helpers they depend on. Dependency-free — the package's only
-// runtime exports.
+// The anchor guards, used to check untrusted anchor payloads at the edges of
+// the system. They live in anchors.ts so the request schemas can use them.
 
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null;
-}
-
-function isString(v: unknown): v is string {
-  return typeof v === 'string';
-}
-
-function isNumber(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v);
-}
-
-export function isTextRangeAnchor(v: unknown): v is TextRangeAnchor {
-  if (!isObject(v) || v.type !== 'text-range' || !isString(v.selectorText)) {
-    return false;
-  }
-  // Position-based shape: start AND end must be finite numbers AND end > start.
-  // (A zero-length range would resolve to an invisible "ghost" highlight.)
-  const hasPosition =
-    isNumber(v.start) && isNumber(v.end) && (v.end as number) > (v.start as number);
-  // Legacy shape: prefix AND suffix AND containerPath must all be strings.
-  const hasLegacy =
-    isString(v.prefix) && isString(v.suffix) && isString(v.containerPath);
-  return hasPosition || hasLegacy;
-}
-
-export function isElementPathAnchor(v: unknown): v is ElementPathAnchor {
-  return (
-    isObject(v) &&
-    v.type === 'element-path' &&
-    isString(v.path) &&
-    isString(v.innerHash)
-  );
-}
+export { isElementPathAnchor, isTextRangeAnchor } from './anchors.js';
 
 // ───────────────────── REST API DTOs ─────────────────────
 // Moved verbatim from packages/shared/src/api.ts. AnchorData is now local
@@ -272,17 +241,6 @@ export interface ThreadDTO {
 export interface ThreadsListResponse {
   threads: ThreadDTO[];
   asOf: string;
-}
-
-export interface CreateThreadRequest {
-  anchor: AnchorData;
-  body: string;
-  mentions?: string[];
-}
-
-export interface CommentBodyRequest {
-  body: string;
-  mentions?: string[];
 }
 
 export interface MentionableUser {
