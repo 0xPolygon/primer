@@ -354,6 +354,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
 
       // Load the version row + soft-delete check via JOIN, same shape as
       // apps/api/src/routes/versionContent.ts.
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const [row] = (await db.execute(sql`
         SELECT v.storage_key AS "storageKey", v.document_id AS "documentId",
                v.version_number AS "versionNumber", v.size_bytes AS "sizeBytes",
@@ -475,6 +476,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
 
       // Load the doc-of-record for the permission gate. Both branches (versionId
       // direct and documentId-resolved) converge here with `versionId` set.
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const [docRow] = (await db.execute(sql`
         SELECT d.id AS "documentId", d.uploader_id AS "uploaderId", d.visibility AS "visibility"
         FROM versions v
@@ -646,6 +648,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const storageKey = `v1/${versionId}.html`;
       const transformedBytes = new TextEncoder().encode(transformed.html);
 
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const [maxRow] = (await db.execute(sql`
         SELECT COALESCE(MAX(version_number), 0)::int AS max_n
         FROM versions
@@ -948,6 +951,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       // canRead filter: exclude comments on private docs the caller can't read.
       const canReadFilter = sql`AND (d.visibility = 'org' OR d.uploader_id = ${user.id} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = d.id AND dc.user_id = ${user.id}))`;
 
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const rows = (await db.execute(sql`
         SELECT c.id AS "id",
                c.thread_id AS "threadId",

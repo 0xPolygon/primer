@@ -109,6 +109,7 @@ export interface EventDocContext {
 
 export async function loadEventDocContext(documentId: string): Promise<EventDocContext | null> {
   if (!UUID_RE.test(documentId)) return null;
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [row] = (await db.execute(sql`
     SELECT d.id, d.uploader_id AS "uploaderId", d.visibility, d.deleted_at AS "deletedAt"
     FROM documents d WHERE d.id = ${documentId} LIMIT 1
@@ -293,6 +294,7 @@ export async function findForeignVersionIds(
     distinct.map((id) => sql`${id}::uuid`),
     sql`, `,
   );
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT id FROM versions
     WHERE document_id = ${documentId} AND id IN (${idList})
@@ -351,6 +353,7 @@ async function insertRows(
   const viaJson = JSON.stringify(author.via);
   const rows: EventRowDTO[] = [];
   for (const ev of batch) {
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [row] = (await tx.execute(sql`
       INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
       VALUES (${documentId}, ${ev.versionId}, ${author.id}, ${ev.audience},
@@ -576,6 +579,7 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
 
   const where = sql.join(conditions, sql` AND `);
   // Fetch one extra row to learn whether another page exists.
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT ${SELECT_COLUMNS}
     FROM events

@@ -49,6 +49,7 @@ export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): vo
     const userId = c.get('user').id;
 
     // Docs in the caller's library: own OR collaborator OR org-doc-they've-opened.
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const docRows = (await db.execute(sql`
       WITH version_threads AS (
         SELECT v.document_id, t.id AS thread_id, t.resolved_at,
@@ -107,6 +108,7 @@ export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): vo
       ORDER BY "lastActivityAt" DESC
     `)) as unknown as DocRow[];
 
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const folderRows = (await db.execute(sql`
       SELECT f.id,
              f.name,
@@ -136,6 +138,7 @@ export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): vo
     ORDER BY lower(f.name) ASC
     `)) as unknown as FolderRow[];
 
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const deletedRows = (await db.execute(sql`
       SELECT id, title, deleted_at AS "deletedAt"
         FROM documents

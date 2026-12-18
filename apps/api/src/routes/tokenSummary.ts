@@ -60,6 +60,7 @@ export function toSummary(row: TokenRow): ApiTokenSummary {
 }
 
 export async function listTokensForUser(userId: string): Promise<ApiTokenSummary[]> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT id,
            name,
@@ -177,6 +178,7 @@ export async function mintTokenForUser(
   expiresAt: Date | null,
 ): Promise<CreateTokenResponse | 'token_limit' | 'full_access_refused'> {
   if (await refusesFullAccess(userId, scopes)) return 'full_access_refused';
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const countRows = (await db.execute(sql`
     SELECT count(*)::int AS count
     FROM api_tokens
@@ -222,6 +224,7 @@ export async function mintTokenForUser(
  * "doesn't exist"). Idempotent: revoking an already-revoked token succeeds.
  */
 export async function revokeTokenForUser(userId: string, id: string): Promise<boolean> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT id, token_hash AS "tokenHash" FROM api_tokens
     WHERE id = ${id} AND user_id = ${userId}

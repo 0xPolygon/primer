@@ -79,6 +79,7 @@ export function registerDocumentRoutes(
     const doc = docRows[0];
     const v = versionRows[0];
 
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [ext] = (await db.execute(sql`
       SELECT EXISTS(
         SELECT 1 FROM external_shares
@@ -332,6 +333,7 @@ export function registerDocumentRoutes(
     // documents:share_external too. Checked under the row lock, so the share
     // state read is the one the restore acts on.
     const outcome = await transactionWithRecord(user, async (tx, record) => {
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const [locked] = (await tx.execute(sql`
         SELECT deleted_at AS "deletedAt",
                EXISTS(SELECT 1 FROM external_shares WHERE document_id = ${docId} AND revoked_at IS NULL) AS "shared"
@@ -502,6 +504,7 @@ export function registerDocumentRoutes(
     const storageKey = `v1/${versionId}.html`;
     const transformedBytes = new TextEncoder().encode(transformed.html);
 
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [maxRow] = (await db.execute(sql`
       SELECT COALESCE(MAX(version_number), 0)::int AS max_n
       FROM versions

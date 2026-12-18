@@ -34,6 +34,7 @@ export async function issueOtp(recipientId: string): Promise<{ code: string }> {
  * attempt limit, preserving the "at most 5 guesses total per code" guarantee.
  */
 export async function verifyOtp(recipientId: string, code: string): Promise<boolean> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     UPDATE external_otps
     SET attempt_count = attempt_count + 1

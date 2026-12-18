@@ -30,6 +30,7 @@ export function err(c: Context, error: string, description: string, status: numb
 /** Locks the grant a code or refresh token belongs to, so
  *  rotation, reuse detection, narrowing and revocation serialize on it. */
 export async function lockGrant(tx: Tx, grantId: string): Promise<GrantRow | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const locked = (await tx.execute(sql`SELECT id FROM oauth_consents WHERE id = ${grantId} FOR UPDATE`)) as unknown as unknown[];
   if (locked.length === 0) return null;
   return getGrant(grantId, tx);
@@ -119,6 +120,7 @@ async function handleAuthCode(c: Context, body: URLSearchParams, issuer: string)
   const client = await getClient(clientId);
   if (!client) return err(c, 'invalid_client', 'unknown client_id');
 
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const consumed = (await db.execute(sql`
     UPDATE oauth_authorization_codes
     SET consumed_at = now()
@@ -165,6 +167,7 @@ interface RefreshRow {
 }
 
 const refreshByHash = (tx: Tx, tokenHash: string, lock: boolean) =>
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   tx.execute(sql`
     SELECT id, family_id AS "familyId", user_id AS "userId", client_id AS "clientId",
            scopes, expires_at AS "expiresAt", rotated_at AS "rotatedAt",

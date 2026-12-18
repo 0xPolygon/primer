@@ -41,6 +41,7 @@ export async function createSession(input: SessionCreate): Promise<SessionCreate
 }
 
 export async function lookupSession(id: string): Promise<SessionLookup | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [row] = (await db.execute(sql`
     SELECT
       s.id          AS s_id,
@@ -84,6 +85,7 @@ export function sessionDueToSlide(expiresAt: Date): boolean {
  * Updates last_seen_at every call. Returns the expiry afterwards.
  */
 export async function refreshSessionIfStale(id: string): Promise<Date | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [row] = (await db.execute(sql`
     UPDATE sessions
     SET last_seen_at = now(),

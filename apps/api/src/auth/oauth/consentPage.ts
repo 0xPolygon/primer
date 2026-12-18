@@ -124,6 +124,7 @@ export async function createConsentRequest(input: {
  */
 export async function consumeConsentRequest(csrf: string, sid: string): Promise<ConsentRequestRow | null> {
   if (!csrf) return null;
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     UPDATE oauth_consent_requests SET consumed_at = now()
     WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}
@@ -142,6 +143,7 @@ export async function consumeConsentRequest(csrf: string, sid: string): Promise<
  */
 export async function confirmConsentRequest(csrf: string, sid: string): Promise<{ clientId: string; redirectUri: string } | null> {
   if (!csrf) return null;
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     UPDATE oauth_consent_requests SET confirmed_at = now()
     WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}

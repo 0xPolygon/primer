@@ -31,6 +31,7 @@ async function loadDocContextForThread(
   | { ok: false }
   | { ok: true; docId: string; uploaderId: string; visibility: Visibility }
 > {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [r] = (await db.execute(sql`
     SELECT d.id AS "docId", d.uploader_id AS "uploaderId",
            d.visibility AS "visibility", d.deleted_at AS "deletedAt"
@@ -52,6 +53,7 @@ async function loadDocContextForComment(
   | { ok: false }
   | { ok: true; docId: string; uploaderId: string; visibility: Visibility }
 > {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [r] = (await db.execute(sql`
     SELECT d.id AS "docId", d.uploader_id AS "uploaderId",
            d.visibility AS "visibility", d.deleted_at AS "deletedAt"
@@ -213,6 +215,7 @@ export function registerCommentRoutes(
     }
 
     // Load thread context (existence check + doc/version info for notifier).
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [threadCtx] = (await db.execute(sql`
       SELECT d.id AS doc_id, d.title AS doc_title,
              d.uploader_id AS uploader_id,
@@ -252,6 +255,7 @@ export function registerCommentRoutes(
     const insertedAt = new Date();
 
     // Prior thread participants (only non-deleted comments).
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const priorRows = (await db.execute(sql`
       SELECT DISTINCT author_id AS author_id
       FROM comments
@@ -357,6 +361,7 @@ export function registerCommentRoutes(
     });
 
     if (newlyAdded.length > 0) {
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const [editCtx] = (await db.execute(sql`
         SELECT d.id AS doc_id, d.title AS doc_title,
                v.id AS version_id, v.version_number::int AS version_number

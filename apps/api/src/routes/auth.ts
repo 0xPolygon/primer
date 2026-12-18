@@ -123,6 +123,7 @@ export function registerAuthRoutes(
       claims.serviceAccountClaim,
       deps.serviceAccountClaim,
     );
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const upserted = (await db.execute(sql`
       WITH prior AS (
         SELECT is_service_account FROM users WHERE id = ${claims.sub}

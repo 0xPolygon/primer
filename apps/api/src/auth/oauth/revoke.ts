@@ -19,6 +19,7 @@ export function registerOAuthRevocationRoute(app: Hono): void {
     let revoked: { token_hash: string }[] = [];
     if (token.startsWith(REFRESH_TOKEN_PREFIX)) {
       revoked = await db.transaction(async (tx) => {
+        // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
         const [presented] = (await tx.execute(
           sql`SELECT family_id, grant_id FROM oauth_refresh_tokens WHERE token_hash = ${tokenHash}`,
         )) as unknown as { family_id: string; grant_id: string | null }[];
@@ -30,11 +31,13 @@ export function registerOAuthRevocationRoute(app: Hono): void {
           UPDATE oauth_refresh_tokens SET revoked_at = now()
           WHERE family_id = ${presented.family_id} AND revoked_at IS NULL
         `);
+        // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
         return (await tx.execute(sql`
           DELETE FROM oauth_access_tokens WHERE family_id = ${presented.family_id} RETURNING token_hash
         `)) as unknown as { token_hash: string }[];
       });
     } else if (token.startsWith(ACCESS_TOKEN_PREFIX)) {
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       revoked = (await db.execute(
         sql`DELETE FROM oauth_access_tokens WHERE token_hash = ${tokenHash} RETURNING token_hash`,
       )) as unknown as { token_hash: string }[];

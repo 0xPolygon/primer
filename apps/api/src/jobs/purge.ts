@@ -24,6 +24,7 @@ export async function purgeExpiredDocuments(deps: { storage: Storage }): Promise
     durationMs: 0,
   };
 
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const candidates = (await db.execute(sql`
     SELECT id FROM documents
     WHERE deleted_at IS NOT NULL

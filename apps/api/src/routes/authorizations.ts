@@ -108,6 +108,7 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
       const found =
         kind === 'oauth_grant'
           ? await renameGrant(userId, id, label)
+          // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
           : ((await db.execute(sql`
               UPDATE api_tokens SET name = ${label}
               WHERE id = ${id} AND user_id = ${userId} AND revoked_at IS NULL

@@ -35,6 +35,7 @@ async function findActiveRecipient(
   shareToken: string,
   email: string,
 ): Promise<{ recipientId: string } | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [row] = (await db.execute(sql`
     SELECT r.id AS "recipientId"
     FROM external_recipients r
@@ -163,6 +164,7 @@ export function registerExternalShareRoutes(
 
     // Keyed by the share row's own pointer — this endpoint cannot be steered
     // to any other version or document.
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [version] = (await db.execute(sql`
       SELECT id, storage_key AS "storageKey"
       FROM versions
@@ -181,6 +183,7 @@ export function registerExternalShareRoutes(
     if (ctx.recipient.firstViewedAt === null) {
       // RETURNING guards the race: only the request that flips the flag
       // sends the notification.
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const updated = (await db.execute(sql`
         UPDATE external_recipients
         SET first_viewed_at = now()

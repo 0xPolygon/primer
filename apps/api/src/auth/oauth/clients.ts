@@ -121,6 +121,7 @@ export interface OAuthClientRow {
 }
 
 export async function getClient(clientId: string): Promise<OAuthClientRow | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT id, client_id AS "clientId", client_name AS "clientName",
            redirect_uris AS "redirectUris", grant_types AS "grantTypes",

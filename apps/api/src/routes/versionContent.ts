@@ -52,6 +52,7 @@ export function registerVersionContentRoute(
 
     // Enforce soft-delete and permissions: a deleted doc's content must not be
     // served, and private docs are only accessible to the owner and collabs.
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [versionWithDoc] = (await db.execute(sql`
       SELECT v.storage_key AS "storageKey",
              d.uploader_id  AS "uploaderId",
