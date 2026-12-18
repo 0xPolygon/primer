@@ -120,7 +120,8 @@ A key holds the scope bundles you tick: `read`, `write` (including folders),
 `share` (collaborators and making documents visible to the organization),
 `share_external` and `delete`. The "Full access" switch ticks all of them,
 except for a service account, where no single key or grant holds full access. New
-keys expire after 90 days unless you pick another expiry, or none. OAuth
+keys expire after 90 days unless you pick another expiry, or none; a service account's own key has no
+default expiry. OAuth
 clients (the remote MCP connector, the stdio MCP server's browser sign-in) get the same five
 bundles on a consent page (`read`, `write` and `share` ticked) and show up in
 the same list, where you can rename, narrow or revoke them. Documents created through an authorization are private
