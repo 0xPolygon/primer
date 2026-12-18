@@ -4,7 +4,7 @@ import { call, fillPath, type Actor, type Person, type Reply } from './client.ts
  * What the last release is given to hold, created through its own HTTP API.
  * Both people create one of everything a person can create there:
  *
- * - API keys, with and without scopes, for each person;
+ * - API keys, with and without scopes, for each person, and a key from the old device login;
  * - a service account with two scoped tokens (an admin makes them);
  * - three documents: one visible to the organisation, with a second version,
  *   two threads on the first (one resolved, one resolved and reopened) and one
@@ -26,7 +26,7 @@ import { call, fillPath, type Actor, type Person, type Reply } from './client.ts
  * and its author fixes the route or marks the step.
  */
 
-export const KEY_NAMES = ['laptop script', 'reader', 'writer', 'reviewer script', 'reviewer reader'] as const;
+export const KEY_NAMES = ['laptop script', 'reader', 'writer', 'reviewer script', 'reviewer reader', 'device login'] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
 
 export interface Seeded {
@@ -146,6 +146,30 @@ export async function seed(base: string, on: SeedTarget): Promise<Seeded> {
     await step(`${name} reply`, replier, 'POST', `/api/threads/:${id}/comments`, { body: answer });
   }
 
+  /**
+   * A key from the old device login: the client asks for a code, a person approves it, the client
+   * trades the code for a key. The approval is the person's own request (mock sign-in); the key is
+   * named by the client label. The first poll after the approval is the one that mints, since a
+   * second poll within the interval is told to slow down. The code and the key stay in memory.
+   */
+  async function deviceLogin(options: { name: KeyName; person: Person; removedAfter: string }): Promise<void> {
+    const { name, person, removedAfter } = options;
+    if (!runs(removedAfter)) return;
+    const actor: Actor = { person };
+    const started = (await step(`${name} authorize`, actor, 'POST', '/api/device/authorize', { clientLabel: name })).body as {
+      deviceCode: string;
+      userCode: string;
+    };
+    ids.usercode = started.userCode;
+    await step(`${name} approve`, actor, 'POST', '/api/device/approve', { userCode: started.userCode });
+    const minted = (await step(`${name} token`, actor, 'POST', '/api/device/token', { deviceCode: started.deviceCode })).body as {
+      token: string;
+      tokenId: string;
+    };
+    ids[name] = minted.tokenId;
+    keys[name] = { token: minted.token, owner: person };
+  }
+
   // Keys with no scopes: the release before the cutover allowed them, and read them as unrestricted.
   // This release no longer takes a key without scopes, so the step ends with the release before it.
   await mintKey('laptop script', 'mock-user-1', undefined, '0.5.0');
@@ -153,6 +177,8 @@ export async function seed(base: string, on: SeedTarget): Promise<Seeded> {
   await mintKey('writer', 'mock-user-1', ['documents:read', 'documents:write']);
   await mintKey('reviewer script', 'mock-user-2', undefined, '0.5.0');
   await mintKey('reviewer reader', 'mock-user-2', ['documents:read']);
+  // This release has no device login (its routes are gone), so the step ends with the release before it.
+  await deviceLogin({ name: 'device login', person: 'mock-user-1', removedAfter: '0.5.0' });
 
   // A service account, and tokens an admin makes for it (mock-user-1 is the admin).
   const account = (await step('account', owner, 'POST', '/api/service-accounts', { name: 'Upgrade check bot' })).body as {

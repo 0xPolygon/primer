@@ -55,7 +55,29 @@ export const READS: readonly Read[] = [
   { path: '/api/users?q=Mock', as: 'mock-user-1' },
   { path: '/api/users/lookup?email=mock-reviewer@polygon.technology', as: 'mock-user-1' },
   { path: '/api/users/mentionable', as: 'mock-user-1' },
+
+  // What each old key may still do. A key either keeps answering 200 or changes
+  // status as the table says; a key that is refused both before and after is not
+  // read, because the refusal's wording is not something the table describes.
+  { path: '/api/users?q=Mock', as: { key: 'laptop script' } },
+  { path: '/api/documents/:document/collaborators', as: { key: 'laptop script' } },
+  { path: '/api/documents/:document/external-share', as: { key: 'laptop script' } },
+  { path: '/api/tokens', as: { key: 'laptop script' } },
+  { path: '/api/documents/:document/versions', as: { key: 'reader' } },
+  { path: '/api/documents/:document/versions', as: { key: 'writer' } },
+  { path: '/api/library', as: { key: 'device login' } },
+  { path: '/api/users?q=Mock', as: { key: 'device login' } },
+  { path: '/api/documents/:document/collaborators', as: { key: 'device login' } },
+  { path: '/api/documents/:document/external-share', as: { key: 'device login' } },
+  { path: '/api/tokens', as: { key: 'device login' } },
 ];
+
+/**
+ * Routes the upgrade removes. They are not in scopes.ts any more, so they are
+ * kept out of READS (coverage.spec.ts compares READS with the routes that
+ * exist); the run reads them the same way, before and after.
+ */
+export const REMOVED_ROUTE_READS: readonly Read[] = [{ path: '/api/device/pending?userCode=:usercode', as: 'mock-user-1' }];
 
 export function readLabel(read: Read): string {
   const who = typeof read.as === 'string' ? read.as : `key "${read.as.key}"`;
@@ -79,8 +101,9 @@ export const NOT_READ: readonly { route: string; reason: string }[] = [
   {
     route: 'GET /api/authorizations',
     reason:
-      'does not exist on the last release (it answers 404 there), so there is no earlier answer to compare; ' +
-      'the rows it lists, and oauth_access_tokens.family_id, which no route returns, are not read back',
+      'needs a stored session, which the test sign-in cannot make. It does not exist on the last release (it answers 404 there), and the ' +
+      'only grant it would list is an OAuth grant, which mock sign-in cannot create; ' +
+      'oauth_access_tokens.family_id, which no route returns, is not read back either',
   },
 ];
 

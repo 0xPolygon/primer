@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { call, fillPath, type Actor } from './client.ts';
 import { compareUpgrade, findDifferences, formatDifference, type Answers, type ExpectedRow } from './compare.ts';
-import { READS, VOLATILE, readLabel } from './reads.ts';
+import { READS, REMOVED_ROUTE_READS, VOLATILE, readLabel } from './reads.ts';
 import { KEY_NAMES, keyOf, seed, type Seeded } from './seed.ts';
 import { createStack, resolveOldVersion, type OldVersion, type Stack } from './stack.ts';
 
@@ -15,6 +15,10 @@ import { createStack, resolveOldVersion, type OldVersion, type Stack } from './s
 // the same database (its start command runs the migrations, as a deploy does)
 // and answers the same reads. The differences must equal the table in
 // expected/from-<old version>.ts; no file there means none are expected.
+//
+// After the last comparison come the post-upgrade actions: a few requests that
+// write, made with a credential the old version issued. They run last because
+// writing changes what a read answers, so nothing read after one is compared.
 //
 // Last, this branch's image is started once more on a second, empty database
 // and the same seed is run against it (skipping the steps the old version
@@ -33,6 +37,8 @@ let tableName = '';
 let stack: Stack | undefined;
 let oldImage = '';
 let newImage = '';
+/** Set when the comparison has finished: the new version, still running, and what was seeded. */
+let upgraded: { base: string; seeded: Seeded } | undefined;
 
 /** A table is for one release step. Any other file in expected/ is left over from an earlier step. */
 async function loadTable(version: string): Promise<void> {
@@ -61,7 +67,7 @@ function actorFor(seeded: Seeded, as: (typeof READS)[number]['as']): Actor {
 
 async function readAll(base: string, seeded: Seeded): Promise<Answers> {
   const answers = new Map<string, { status: number; body: unknown }>();
-  for (const read of READS) {
+  for (const read of [...READS, ...REMOVED_ROUTE_READS]) {
     answers.set(readLabel(read), await call(base, actorFor(seeded, read.as), 'GET', fillPath(read.path, seeded.ids)));
   }
   return answers;
@@ -124,9 +130,46 @@ describe('upgrade from the last release', () => {
     const problems = compareUpgrade(second, after, VOLATILE, table, tableName);
     expect(problems.join('\n')).toBe('');
     await checkKeys(newBase, seeded, 'after the upgrade');
+    upgraded = { base: newBase, seeded };
+  });
 
-    // Last, after the final comparison: the same seed on this branch's image, on a
-    // database the old version never touched.
+  describe('post-upgrade actions', () => {
+    it('an upgraded scoped key creates an organisation-visible document', async () => {
+      if (!upgraded) throw new Error('the comparison above did not finish, so there is no upgraded version to act on');
+      const { base, seeded } = upgraded;
+      // "writer" held documents:write, which the upgrade turns into documents:write
+      // plus documents:create_org: it can still ask for a document the whole
+      // organisation sees. A key without create_org would get a private one.
+      const writer: Actor = { key: 'writer', ...keyOf(seeded, 'writer') };
+      const form = new FormData();
+      form.set(
+        'file',
+        new Blob(['<!doctype html><html><head><title>Made after</title></head><body><p>A key from before.</p></body></html>'], {
+          type: 'text/html',
+        }),
+        'after.html',
+      );
+      form.set('title', 'Made after the upgrade');
+      form.set('visibility', 'org');
+      const made = await call(base, writer, 'POST', '/api/upload', form);
+      expect(made.status, 'POST /api/upload as key "writer" after the upgrade').toBe(200);
+      const { documentId } = made.body as { documentId: string };
+
+      // Not a comparison: these two reads check this action only. The key's owner
+      // is the author, and the other person sees the document because it is
+      // visible to the organisation (a private one would not be).
+      const asOwner = await call(base, { person: 'mock-user-1' }, 'GET', `/api/documents/${documentId}`);
+      expect(asOwner.status, 'the author reads the document the key made').toBe(200);
+      expect(asOwner.body).toMatchObject({ myRole: 'owner' });
+      const asOther = await call(base, { person: 'mock-user-2' }, 'GET', `/api/documents/${documentId}`);
+      expect(asOther.status, 'the other person reads the document the key made').toBe(200);
+      log('post-upgrade actions: an upgraded scoped key created an organisation-visible document: passed');
+    });
+  });
+
+  it('runs the same seed on this branch\'s image, on a database the old version never touched', async () => {
+    if (!upgraded) throw new Error('the comparison above did not finish, so the upgraded version is not running');
+    const s = stack!;
     s.stopPrimer('new');
     s.createDatabase('primer_fresh');
     log(`starting the new image ${newImage} on an empty database`);

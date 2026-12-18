@@ -14,6 +14,7 @@ import type { ExpectedRow } from '../compare.ts';
  */
 
 const SPEC = 'identity-authorizations-design.md';
+const CHANGESET = '.changeset/identity-authorizations.md';
 
 // The five scope bundles as eleven fine scopes (same spec, D2, lines 55-66;
 // packages/api-types/src/scopes.ts:52-58).
@@ -29,6 +30,21 @@ const ALL_ELEVEN = [
   'documents:create_org',
   'documents:share_external',
   'documents:delete',
+];
+
+// The default bundle (`read`, `write`, `share`) as fine scopes: same spec, D2, lines 55-66, and
+// SCOPE_BUNDLES in packages/api-types/src/scopes.ts. It leaves out `delete` and
+// `share_external` (same spec, declared difference 4, line 329).
+const DEFAULT_BUNDLE = [
+  'documents:read',
+  'users:read',
+  'documents:write',
+  'comments:write',
+  'events:write',
+  'folders:write',
+  'collaborators:manage',
+  'documents:publish',
+  'documents:create_org',
 ];
 
 /**
@@ -81,6 +97,51 @@ export const expected: readonly ExpectedRow[] = [
     after: ['documents:read', 'documents:write', 'documents:create_org'],
     source: `${SPEC}:310`,
   },
+  // docs/superpowers/specs/2026-12-09-identity-authorizations-design.md:309
+  // "Key from the old device login (`/api/device`) | everything the principal can do | the default bundle:
+  // `read`, `write`, `share`". It was issued by the old device login, so it carries a name given by the
+  // client label and no scopes before the upgrade.
+  {
+    read: 'GET /api/tokens as mock-user-1',
+    place: 'tokens[name="device login"].scopes',
+    after: DEFAULT_BUNDLE,
+    source: `${SPEC}:309`,
+  },
+  // docs/superpowers/specs/2026-12-09-identity-authorizations-design.md:329
+  // "4. Connectors and old device-login keys lose `delete` and `share_external`." A route that needs
+  // `share_external` answers a device-login key 403 after the upgrade; an unscoped key people created
+  // keeps all five scopes and is not refused (line 308).
+  {
+    read: 'GET /api/documents/:document/external-share as key "device login"',
+    place: '(status)',
+    after: 403,
+    source: `${SPEC}:329 and :309`,
+  },
+  // docs/superpowers/specs/2026-12-09-identity-authorizations-design.md:324
+  // "1. Managing keys and grants becomes session-only (D2)." Listing keys was open to an unscoped key
+  // (and so to a device-login key); after the upgrade every key is refused.
+  {
+    read: 'GET /api/tokens as key "laptop script"',
+    place: '(status)',
+    after: 403,
+    source: `${SPEC}:324`,
+  },
+  {
+    read: 'GET /api/tokens as key "device login"',
+    place: '(status)',
+    after: 403,
+    source: `${SPEC}:324`,
+  },
+  // The old device login routes are gone: ".changeset/identity-authorizations.md": "the old `/api/device`
+  // login and its `/device` page are removed (keys it issued keep working)"; spec lines 22 and 274. Of its
+  // routes only this one is a GET; the others (POST) are not read.
+  {
+    read: 'GET /api/device/pending?userCode=:usercode as mock-user-1',
+    place: '(status)',
+    after: 404,
+    source: `${CHANGESET}; ${SPEC}:274`,
+  },
+
   // docs/superpowers/specs/2026-12-09-identity-authorizations-design.md:312
   // "Admin service token | its scopes | exactly its scopes (plus documents:create_org as above)".
   {
