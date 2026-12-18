@@ -205,3 +205,34 @@ describe('provision', () => {
     );
   });
 });
+
+describe('provision refuses a spec that is not the documented shape', () => {
+  const sha256 = 'a'.repeat(64);
+  const key = { sha256, prefix: 'pfx', label: 'Agent platform', scopes: ['read'] };
+  const cases: [name: string, spec: unknown, message: string][] = [
+    ['a null spec', null, 'principal needs email and name'],
+    ['a spec without a principal', {}, 'principal needs email and name'],
+    ['a principal without a name', { principal: { ...principal, name: undefined } }, 'principal needs email and name'],
+    ['a principal without an issuer', { principal: { ...principal, issuer: '' } }, 'principal needs issuer and subject'],
+    [
+      'a missing email before a bad key, in provision\'s order',
+      { principal: { ...principal, email: '' }, key: { ...key, sha256: 'x' } },
+      'principal needs email and name',
+    ],
+    ['a key that is not an object', { principal, key: 0 }, 'key.sha256 must be 64 lowercase hex characters'],
+    ['an upper-case sha256', { principal, key: { ...key, sha256: 'A'.repeat(64) } }, 'key.sha256 must be 64 lowercase hex characters'],
+    ['an empty prefix', { principal, key: { ...key, prefix: '' } }, 'key.prefix is required'],
+    ['a label that is not text', { principal, key: { ...key, label: 7 } }, 'key.label is required'],
+    ['a label empty once sanitized', { principal, key: { ...key, label: '   ' } }, 'key.label is required'],
+    ['an unknown scope', { principal, key: { ...key, scopes: ['read', 'admin'] } }, "key.scopes must be bundle names or 'full'"],
+    ['no scopes', { principal, key: { ...key, scopes: [] } }, "key.scopes must be bundle names or 'full'"],
+    ['a numeric expiry', { principal, key: { ...key, expiresAt: 1_900_000_000_000 } }, 'key.expiresAt is not a date'],
+    ['an expiry that is not a date', { principal, key: { ...key, expiresAt: 'soon' } }, 'key.expiresAt is not a date'],
+  ];
+
+  for (const [name, spec, message] of cases) {
+    it(`refuses ${name}`, async () => {
+      await expect(provision(spec)).rejects.toThrow(new Error(message));
+    });
+  }
+});

@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 
 import { sql } from 'drizzle-orm';
 
-import { AuthCallbackQuery, ReturnTo } from '@polygonlabs/primer-api-types';
+import { AuthCallbackQuery, AuthStateCookie, ReturnTo } from '@polygonlabs/primer-api-types';
 
 import type { AppDeps, AppVariables } from '../app.ts';
 import type {OktaAdapter} from '../auth/okta.ts';
@@ -21,30 +21,15 @@ const STATE_COOKIE_MAX_AGE_SEC = 10 * 60;            // 10 minutes
 const DEFAULT_SESSION_COOKIE = 'primer_sid';
 const DEFAULT_STATE_COOKIE = 'primer_auth_state';
 
-interface StateCookiePayload {
-  state: string;
-  nonce: string;
-  codeVerifier: string;
-  returnTo: string;
-}
-
-function encodeState(p: StateCookiePayload): string {
+function encodeState(p: AuthStateCookie): string {
   return Buffer.from(JSON.stringify(p), 'utf-8').toString('base64url');
 }
 
-function decodeState(raw: string): StateCookiePayload | null {
+function decodeState(raw: string): AuthStateCookie | null {
   try {
     const json = Buffer.from(raw, 'base64url').toString('utf-8');
-    const parsed = JSON.parse(json) as Partial<StateCookiePayload>;
-    if (
-      typeof parsed.state === 'string' &&
-      typeof parsed.nonce === 'string' &&
-      typeof parsed.codeVerifier === 'string' &&
-      typeof parsed.returnTo === 'string'
-    ) {
-      return parsed as StateCookiePayload;
-    }
-    return null;
+    const parsed = AuthStateCookie.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
@@ -178,4 +163,4 @@ export function registerAuthRoutes(
 }
 
 export { decodeState };
-export type { StateCookiePayload };
+export type { AuthStateCookie };

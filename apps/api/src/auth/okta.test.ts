@@ -112,3 +112,22 @@ describe('OpenIdClientAdapter', () => {
     expect(claims).to.not.have.property('serviceAccountClaim');
   });
 });
+
+describe('OpenIdClientAdapter identity claims', () => {
+  it('refuses an ID token without an email claim', async () => {
+    await expect(signIn(adapter(), { email: undefined })).rejects.toThrow(
+      new Error('missing required claims (sub/email/name)'),
+    );
+  });
+
+  it('refuses an ID token whose name claim is empty', async () => {
+    await expect(signIn(adapter(), { name: '' })).rejects.toThrow(
+      new Error('missing required claims (sub/email/name)'),
+    );
+  });
+
+  it('reads a non-string identity claim as text, as sign-in always has', async () => {
+    const { claims } = await signIn(adapter(), { name: 42 });
+    expect(claims).to.deep.equal({ sub: 'sub-1', email: 'svc@example.test', name: '42' });
+  });
+});

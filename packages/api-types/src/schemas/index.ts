@@ -1,6 +1,7 @@
 // Zod schemas for the wire contract. Each schema's type is inferred from it,
 // so the runtime check and the static type cannot drift apart. Re-exports are
 // explicit so the package's public surface is visible in one place.
+export { AuthStateCookie, OidcIdentityClaims } from './auth.js';
 export { ApiErrorBody } from './errors.js';
 export {
   AddCollaboratorRequest,

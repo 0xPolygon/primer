@@ -89,6 +89,22 @@ describe('GET /auth/callback', () => {
     });
   });
 
+  it('refuses a state cookie that does not decode to the sign-in state', async () => {
+    await withAppForAuth(async (app) => {
+      const missingField = Buffer.from(JSON.stringify({ state: 'mock-state', nonce: 'n', codeVerifier: 'c' })).toString('base64url');
+      const jsonNull = Buffer.from('null').toString('base64url');
+      const notJson = Buffer.from('not json').toString('base64url');
+      for (const value of [missingField, jsonNull, notJson]) {
+        const res = await app.request('/auth/callback?code=abc&state=mock-state', {
+          redirect: 'manual',
+          headers: { cookie: `primer_auth_state=${value}` },
+        });
+        expect(res.status).toBe(400);
+        expect(await res.json()).to.deep.equal({ error: 'invalid_state', message: 'Malformed state cookie' });
+      }
+    });
+  });
+
   it('happy path: creates user + session, sets primer_sid cookie, redirects to returnTo', async () => {
     await withAppForAuth(async (app) => {
       const loginRes = await app.request('/auth/login?return_to=%2Fd%2Fdest', { redirect: 'manual' });

@@ -2,8 +2,6 @@ import '../env.ts';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
-import type {ProvisionSpec} from './provision.ts';
-
 import { listKeys, provision, revokeKey  } from './provision.ts';
 
 const usage = `usage:
@@ -19,7 +17,7 @@ try {
   const [command] = positionals;
   let result: unknown;
   if (command === 'ensure' && values.spec) {
-    result = await provision(JSON.parse(await readFile(values.spec, 'utf8')) as ProvisionSpec);
+    result = await provision(JSON.parse(await readFile(values.spec, 'utf8')));
   } else if (command === 'list' && values.principal) {
     result = await listKeys(values.principal);
   } else if (command === 'revoke' && values.key) {

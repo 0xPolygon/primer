@@ -236,6 +236,27 @@ describe('token store file IO', () => {
     logSpy.mockRestore();
   });
 
+  it('loadToken reads an entry that is not a stored login as signed out', async () => {
+    await fsp.mkdir(path.dirname(storePath), { recursive: true });
+    await fsp.writeFile(
+      storePath,
+      JSON.stringify({ 'https://primer.up.railway.app': { token: 5, prefix: 'p', savedAt: 's' } }),
+      { mode: 0o600 },
+    );
+    expect(await loadToken('https://primer.up.railway.app', { path: storePath })).toBeNull();
+  });
+
+  it('saveToken keeps another entry exactly as stored, even one that is not a stored login', async () => {
+    const other = { token: 5, extra: ['kept'] };
+    await fsp.mkdir(path.dirname(storePath), { recursive: true });
+    await fsp.writeFile(storePath, JSON.stringify({ 'https://other.example': other }), { mode: 0o600 });
+
+    await saveToken({ baseUrl: 'https://primer.up.railway.app', token: 'tok', prefix: 'tok' }, { path: storePath });
+
+    const raw = JSON.parse(await fsp.readFile(storePath, 'utf-8'));
+    expect(raw).property('https://other.example').deep.equal(other);
+  });
+
   it('loadToken returns null when the file exists but the key is missing', async () => {
     await saveToken(
       { baseUrl: 'http://localhost:3000', tokenId: 't2', token: 'tok2', prefix: 'p2aaaaaa' },
