@@ -75,7 +75,7 @@ export function useCreateThread(versionId: string) {
     onSuccess: (newThread) => {
       mergeThreadIntoCache(qc, versionId, newThread);
       clearThreadsEtag(versionId);
-      qc.invalidateQueries({ queryKey: ['threads', versionId] });
+      void qc.invalidateQueries({ queryKey: ['threads', versionId] });
     },
   });
 }
@@ -94,7 +94,7 @@ export function useReply(versionId: string, threadId: string) {
     onSuccess: (out) => {
       mergeThreadIntoCache(qc, versionId, out.thread);
       clearThreadsEtag(versionId);
-      qc.invalidateQueries({ queryKey: ['threads', versionId] });
+      void qc.invalidateQueries({ queryKey: ['threads', versionId] });
     },
   });
 }
@@ -109,7 +109,7 @@ export function useResolveThread(versionId: string, threadId: string) {
     onSuccess: (thread) => {
       mergeThreadIntoCache(qc, versionId, thread);
       clearThreadsEtag(versionId);
-      qc.invalidateQueries({ queryKey: ['threads', versionId] });
+      void qc.invalidateQueries({ queryKey: ['threads', versionId] });
     },
   });
 }
@@ -124,7 +124,7 @@ export function useReopenThread(versionId: string, threadId: string) {
     onSuccess: (thread) => {
       mergeThreadIntoCache(qc, versionId, thread);
       clearThreadsEtag(versionId);
-      qc.invalidateQueries({ queryKey: ['threads', versionId] });
+      void qc.invalidateQueries({ queryKey: ['threads', versionId] });
     },
   });
 }
@@ -143,7 +143,7 @@ export function useEditComment(versionId: string, commentId: string) {
     onSuccess: (updated) => {
       applyCommentToCache(qc, versionId, updated);
       clearThreadsEtag(versionId);
-      qc.invalidateQueries({ queryKey: ['threads', versionId] });
+      void qc.invalidateQueries({ queryKey: ['threads', versionId] });
     },
   });
 }
@@ -158,7 +158,7 @@ export function useDeleteComment(versionId: string, commentId: string) {
     onSuccess: (tombstone) => {
       applyCommentToCache(qc, versionId, tombstone);
       clearThreadsEtag(versionId);
-      qc.invalidateQueries({ queryKey: ['threads', versionId] });
+      void qc.invalidateQueries({ queryKey: ['threads', versionId] });
     },
   });
 }
@@ -175,7 +175,7 @@ export function useRestoreComment(versionId: string, commentId: string) {
     onSuccess: (restored) => {
       applyCommentToCache(qc, versionId, restored);
       clearThreadsEtag(versionId);
-      qc.invalidateQueries({ queryKey: ['threads', versionId] });
+      void qc.invalidateQueries({ queryKey: ['threads', versionId] });
     },
   });
 }

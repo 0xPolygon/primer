@@ -53,9 +53,9 @@ export function VersionSelector({
   function pick(v: VersionSummaryDTO) {
     setOpen(false);
     if (v.versionNumber === latestNumber) {
-      navigate(`/d/${docId}`);
+      void navigate(`/d/${docId}`);
     } else {
-      navigate(`/d/${docId}/v/${v.versionNumber}`);
+      void navigate(`/d/${docId}/v/${v.versionNumber}`);
     }
   }
 
@@ -80,7 +80,7 @@ export function VersionSelector({
               type="button"
               onClick={() => {
                 setOpen(false);
-                navigate(`/d/${docId}/compare`);
+                void navigate(`/d/${docId}/compare`);
               }}
               className="block w-full border-b border-neutral-200 px-3 py-2 text-left text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >

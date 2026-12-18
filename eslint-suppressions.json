@@ -107,11 +107,6 @@
       "count": 1
     }
   },
-  "apps/web/src/components/AddVersionModal.tsx": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    }
-  },
   "apps/web/src/components/CommentSidebar.tsx": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -122,28 +117,17 @@
       "count": 2
     }
   },
-  "apps/web/src/components/VersionSelector.tsx": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 3
-    }
-  },
   "apps/web/src/queries/admin.ts": {
     "@typescript-eslint/no-unsafe-return": {
       "count": 1
     }
   },
   "apps/web/src/queries/collaborators.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 6
-    },
     "@typescript-eslint/no-unsafe-return": {
       "count": 3
     }
   },
   "apps/web/src/queries/documents.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 6
-    },
     "@typescript-eslint/no-unsafe-return": {
       "count": 4
     }
@@ -163,54 +147,18 @@
       "count": 1
     }
   },
-  "apps/web/src/queries/mutations.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 7
-    }
-  },
-  "apps/web/src/queries/tokens.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 6
-    }
-  },
   "apps/web/src/queries/versions.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unsafe-return": {
       "count": 3
     }
   },
-  "apps/web/src/routes/compare.tsx": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
-    }
-  },
-  "apps/web/src/routes/compareSelect.tsx": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    }
-  },
   "apps/web/src/routes/document.tsx": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
-    },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
     }
   },
   "apps/web/src/routes/settings-tokens.tsx": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
-  "apps/web/src/routes/share.tsx": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    }
-  },
-  "apps/web/src/routes/upload.tsx": {
-    "@typescript-eslint/no-floating-promises": {
       "count": 1
     }
   },

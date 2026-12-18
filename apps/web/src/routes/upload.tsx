@@ -69,7 +69,7 @@ export function UploadPage() {
         return;
       }
       const body = (await res.json()) as UploadResponse;
-      navigate(body.url);
+      void navigate(body.url);
     } catch (err) {
       setError((err as Error).message);
     } finally {

@@ -36,8 +36,8 @@ export function useEditDocument(docId: string) {
       return res.json();
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['document', docId] });
-      qc.invalidateQueries({ queryKey: ['library'] });
+      void qc.invalidateQueries({ queryKey: ['document', docId] });
+      void qc.invalidateQueries({ queryKey: ['library'] });
     },
   });
 }
@@ -51,8 +51,8 @@ export function useDeleteDocument(docId: string) {
       return res.json();
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['document', docId] });
-      qc.invalidateQueries({ queryKey: ['library'] });
+      void qc.invalidateQueries({ queryKey: ['document', docId] });
+      void qc.invalidateQueries({ queryKey: ['library'] });
     },
   });
 }
@@ -69,8 +69,8 @@ export function useRestoreDocument(docId: string) {
       return res.json();
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['document', docId] });
-      qc.invalidateQueries({ queryKey: ['library'] });
+      void qc.invalidateQueries({ queryKey: ['document', docId] });
+      void qc.invalidateQueries({ queryKey: ['library'] });
     },
   });
 }

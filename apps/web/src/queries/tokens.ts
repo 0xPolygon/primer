@@ -53,7 +53,7 @@ export function useCreateToken() {
   return useMutation({
     mutationFn: (req: CreateTokenRequest) => createToken('/api/tokens', req),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['authorizations'] });
+      void qc.invalidateQueries({ queryKey: ['authorizations'] });
     },
   });
 }
@@ -66,7 +66,7 @@ export function useRevokeAuthorization() {
   return useMutation({
     mutationFn: (a: AuthorizationRef) => revokeToken(authorizationPath(a)),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['authorizations'] });
+      void qc.invalidateQueries({ queryKey: ['authorizations'] });
     },
   });
 }
@@ -84,7 +84,7 @@ export function useUpdateAuthorization() {
       if (!res.ok) throw new Error(`update failed: ${res.status}`);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['authorizations'] });
+      void qc.invalidateQueries({ queryKey: ['authorizations'] });
     },
   });
 }
@@ -121,7 +121,7 @@ export function useCreateServiceAccount() {
       return (await res.json()) as CreateServiceAccountResponse;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
+      void qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
     },
   });
 }
@@ -135,7 +135,7 @@ export function useCreateServiceAccountToken(accountId: string) {
   return useMutation({
     mutationFn: (req: CreateTokenRequest) => createToken(serviceAccountTokensPath(accountId), req),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
+      void qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
     },
   });
 }
@@ -146,7 +146,7 @@ export function useRevokeServiceAccountToken(accountId: string) {
     mutationFn: (tokenId: string) =>
       revokeToken(`${serviceAccountTokensPath(accountId)}/${encodeURIComponent(tokenId)}`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
+      void qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });
     },
   });
 }

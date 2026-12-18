@@ -55,7 +55,7 @@ export function useAddCollaborator(docId: string) {
       return res.json();
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['collaborators', docId] });
+      void qc.invalidateQueries({ queryKey: ['collaborators', docId] });
     },
   });
 }
@@ -76,7 +76,7 @@ export function useUpdateCollaboratorRole(docId: string) {
       return res.json();
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['collaborators', docId] });
+      void qc.invalidateQueries({ queryKey: ['collaborators', docId] });
     },
   });
 }
@@ -91,7 +91,7 @@ export function useRemoveCollaborator(docId: string) {
       if (!res.ok) throw new Error(`remove collaborator failed: ${res.status}`);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['collaborators', docId] });
+      void qc.invalidateQueries({ queryKey: ['collaborators', docId] });
     },
   });
 }
@@ -112,9 +112,9 @@ export function useSetVisibility(docId: string) {
       return res.json();
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['document', docId] });
-      qc.invalidateQueries({ queryKey: ['collaborators', docId] });
-      qc.invalidateQueries({ queryKey: ['library'] });
+      void qc.invalidateQueries({ queryKey: ['document', docId] });
+      void qc.invalidateQueries({ queryKey: ['collaborators', docId] });
+      void qc.invalidateQueries({ queryKey: ['library'] });
     },
   });
 }

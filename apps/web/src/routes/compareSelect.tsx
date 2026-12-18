@@ -54,7 +54,7 @@ export default function CompareSelectPage() {
 
   function onCompare() {
     if (!canCompare) return;
-    navigate(`/d/${docId}/compare/${fromV}/${toV}`);
+    void navigate(`/d/${docId}/compare/${fromV}/${toV}`);
   }
 
   function setFrom(n: number) {

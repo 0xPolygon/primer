@@ -92,7 +92,7 @@ export function AddVersionModal({ open, preselectedDocId, preselectedDocTitle, o
       const trimmed = versionNote.trim();
       await addVersion.mutateAsync({ file, versionNote: trimmed.length === 0 ? null : trimmed });
       onClose();
-      navigate(`/d/${selectedDocId}`);
+      void navigate(`/d/${selectedDocId}`);
     } catch (err) {
       setError((err as Error).message);
     }
