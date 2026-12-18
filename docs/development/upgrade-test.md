@@ -15,9 +15,12 @@ migrations the way we meant it to?
    this branch's image from the working tree, and starts Postgres and a storage emulator on a
    network of its own.
 4. It starts the old image with mock sign-in (`NODE_ENV=development`, `AUTH_MODE=mock`) and,
-   through that version's HTTP API only, creates a fixed set of things as `mock-user-1` and
-   `mock-user-2` (`image-tests/upgrade/seed.ts`): API keys with and without scopes, and a
-   document with a version, a thread with a reply, and a collaborator.
+   through that version's HTTP API only, creates one of everything a person can create there,
+   as `mock-user-1` and `mock-user-2` (`image-tests/upgrade/seed.ts`): API keys with and
+   without scopes for each person; a service account with two scoped tokens; documents that are
+   visible to the organisation and private, a second version, threads on both versions with
+   replies (one resolved, one resolved and reopened), a collaborator of each role, folders and a
+   document in one, an external share with a recipient, and events.
 5. It answers a fixed list of GET requests (`image-tests/upgrade/reads.ts`) three times on the
    old version. The first answers are thrown away, because some reads write (opening a
    document records a view). The other two must be equal, apart from the fields in
@@ -29,10 +32,37 @@ migrations the way we meant it to?
    ones must equal the table: a difference that no row lists fails the run, and so does a row
    whose difference did not happen. Lists of scopes are compared as sets; everything else
    exactly. Each old API key must still answer `GET /api/me` as its owner, before and after.
+8. Last, it starts this branch's image once more on a second, empty database that the old
+   version never touched, and runs the same seed against it (see "The seed is run against this
+   branch too"). A create that answers anything but 2xx fails the run and names the step.
 
 Every Docker object is named `primer-upgrade-<run id>-…` and removed at the end, also when
 the run fails. Only Primer publishes a port, an ephemeral one on `127.0.0.1`. The test holds
 no database client: it sees the data only through the API.
+
+## The seed is run against this branch too
+
+A seed that only the last release has ever run would rot: a branch could remove or change a
+route the seed uses and nothing would notice until the next release step. So the run ends by
+creating the same things on this branch's own image. A pull request that removes or breaks a
+create route the seed uses fails this step, until its author either fixes the route or marks
+the seed step. **That is a cost of the test, and a deliberate one**: a pull request that
+changes a create route the seed uses fails until the seed is updated.
+
+A seed step may carry `removedAfter: '<version>'`, the last release that has the route or
+accepts the request. It runs on the old version when that version is at or below it, and it is
+skipped on this branch when it is at or below the old version. Keys made with no scopes are the
+example: the last release took them, this branch answers `scopes_required`, so those steps say
+`removedAfter: '0.5.0'`. When the next release is tagged, a step whose `removedAfter` is below
+the new old version is dead code: delete it with the table.
+
+## Every GET route is read, or says why not
+
+`coverage.spec.ts` needs no Docker. Every GET route in `ROUTE_SCOPES` and `SESSION_ONLY`
+(`apps/api/src/auth/scopes.ts`, the tables the server itself requires every route to be in) is
+either in the read list (`reads.ts`) or in `NOT_READ` there, with a reason. A new GET route
+that nobody reads back fails it, so adding one means deciding how a migration would show up in
+it. The same file fails if `READS` or `NOT_READ` names a route that does not exist.
 
 ## How to add a row to the table
 
@@ -56,12 +86,17 @@ change what a client sees adds one row per change:
   the HTTP status: a route the upgrade removes is `place: '(status)', after: 404`.
 - `after` is a literal. A field the upgrade removes is `after: ABSENT` (from `compare.ts`). A
   field it adds is a row like any other, with the value existing rows get.
-- **Every row cites its source in a comment**: the design spec, the changeset, or the
-  migration's own comment. Write the row from that source before you run the test. **Never
+- **Every row cites its source in a comment**, and the source is one of four things: the design
+  spec, a changeset, a migration's own text, or the published types in `packages/api-types/src`
+  (the interface clients compile against). Never the server's own code, a test, or a run's
+  output: the code and the tests are what is being checked, so they cannot also say what was
+  meant. Write the row from that source before you run the test. **Never
   take a row from a run's output**: the test exists to catch the run being wrong, so copying
   what it printed into the table makes it pass whatever the migration did. If a run shows a
-  difference and no document says it should happen, that is a question for the branch, not a
-  row to add. The test has no mode that writes the table.
+  difference and none of the four sources says it should happen, that is a question for the
+  branch, not a row to add: put the read in `NOT_READ` with the reason "undocumented change"
+  and tell the branch's author. Never add it to `VOLATILE` to make it pass. The test has no mode
+  that writes the table.
 - When the next release is tagged, its branch deletes the old file: the stale-table rule fails
   the run until it does.
 
@@ -96,7 +131,8 @@ The comparer has its own cases, which need no Docker:
 - **Real sign-in.** People are the two mock personas; no session row is written and no person
   is created by a sign-in. Production runs with `NODE_ENV=production` and real sign-in.
 - **What the seed does not create, or the reads do not read.** A resource with no seed step,
-  a column no GET route returns, and OAuth grants (the last release has no route that lists
-  them) are not compared.
+  a column no GET route returns (`users.provisioned_as`, `oauth_access_tokens.family_id`), the
+  stream of events (it does not end; the events list is read instead) and OAuth grants (the last
+  release has no route that lists them) are not compared.
 - **The published image.** It builds the old version from its tag rather than pulling the
   image that was released.

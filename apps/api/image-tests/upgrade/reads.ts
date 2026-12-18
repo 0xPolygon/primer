@@ -6,6 +6,9 @@ import type { KeyName } from './seed.ts';
  * The fixed list of GET requests answered before and after the upgrade, in
  * the order they run. Paths name seed steps where an id goes. A read as a key
  * also proves the key still works, with its scopes, on both versions.
+ *
+ * Every GET route that scopes.ts lists is either here or in NOT_READ
+ * (coverage.spec.ts fails otherwise), so a new route has to be decided.
  */
 
 export interface Read {
@@ -14,24 +17,72 @@ export interface Read {
 }
 
 export const READS: readonly Read[] = [
+  { path: '/api/me', as: 'mock-user-1' },
+  { path: '/api/me', as: 'mock-user-2' },
   { path: '/api/tokens', as: 'mock-user-1' },
+  { path: '/api/tokens', as: 'mock-user-2' },
+  { path: '/api/service-accounts', as: 'mock-user-1' },
+  { path: '/api/admin/stats', as: 'mock-user-1' },
+
   { path: '/api/documents/:document', as: 'mock-user-1' },
   { path: '/api/documents/:document', as: 'mock-user-2' },
+  { path: '/api/documents/:private', as: 'mock-user-1' },
+  { path: '/api/documents/:private', as: 'mock-user-2' },
+  { path: '/api/documents/:reviewed', as: 'mock-user-1' },
+  { path: '/api/documents/:reviewed', as: 'mock-user-2' },
   { path: '/api/documents/:document/versions', as: 'mock-user-1' },
   { path: '/api/versions/:version/content', as: 'mock-user-1' },
+  { path: '/api/versions/:revision/content', as: 'mock-user-1' },
   { path: '/api/versions/:version/threads', as: 'mock-user-1' },
+  { path: '/api/versions/:revision/threads', as: 'mock-user-1' },
   { path: '/api/documents/:document/collaborators', as: 'mock-user-1' },
+  { path: '/api/documents/:private/collaborators', as: 'mock-user-1' },
+  { path: '/api/documents/:reviewed/collaborators', as: 'mock-user-1' },
+  { path: '/api/documents/:document/events', as: 'mock-user-1' },
+  { path: '/api/documents/:document/events', as: 'mock-user-2' },
+  { path: '/api/documents/:reviewed/events', as: 'mock-user-1' },
+  { path: '/api/documents/:document/external-share', as: 'mock-user-1' },
+  { path: '/api/documents/:document/external-share/views', as: 'mock-user-1' },
+
   { path: '/api/library', as: 'mock-user-1' },
   { path: '/api/library', as: 'mock-user-2' },
   { path: '/api/library', as: { key: 'laptop script' } },
   { path: '/api/library', as: { key: 'reader' } },
   { path: '/api/library', as: { key: 'writer' } },
+  { path: '/api/library', as: { key: 'reviewer script' } },
+  { path: '/api/library', as: { key: 'reviewer reader' } },
+
+  { path: '/api/users?q=Mock', as: 'mock-user-1' },
+  { path: '/api/users/lookup?email=mock-reviewer@polygon.technology', as: 'mock-user-1' },
+  { path: '/api/users/mentionable', as: 'mock-user-1' },
 ];
 
 export function readLabel(read: Read): string {
   const who = typeof read.as === 'string' ? read.as : `key "${read.as.key}"`;
   return `GET ${read.path} as ${who}`;
 }
+
+/**
+ * GET routes (the ones scopes.ts lists) that are not read back, each with the
+ * reason. A route that is not read cannot show what a migration did to its
+ * rows, so a reason has to say why that is acceptable.
+ *
+ * Columns that no GET route returns at all are invisible to every read, and
+ * so to this test: users.provisioned_as and oauth_access_tokens.family_id
+ * (both added by migration 0017).
+ */
+export const NOT_READ: readonly { route: string; reason: string }[] = [
+  {
+    route: 'GET /api/documents/:documentId/events/stream',
+    reason: 'a stream that does not end; the same rows are read from the events list',
+  },
+  {
+    route: 'GET /api/authorizations',
+    reason:
+      'does not exist on the last release (it answers 404 there), so there is no earlier answer to compare; ' +
+      'the rows it lists, and oauth_access_tokens.family_id, which no route returns, are not read back',
+  },
+];
 
 /**
  * Fields that change because time passes or a key was used, not because of a
@@ -41,6 +92,11 @@ export function readLabel(read: Read): string {
 export const VOLATILE: readonly Volatile[] = [
   {
     read: 'GET /api/versions/:version/threads',
+    place: 'asOf',
+    reason: 'the server clock at the moment of the read (routes/threads.ts)',
+  },
+  {
+    read: 'GET /api/versions/:revision/threads',
     place: 'asOf',
     reason: 'the server clock at the moment of the read (routes/threads.ts)',
   },

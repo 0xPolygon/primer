@@ -64,9 +64,14 @@ export interface Stack {
   buildFromRef(role: 'old', ref: string): string;
   buildFromWorkingTree(role: 'new'): string;
   startServices(setupImage: string): void;
-  /** Starts Primer on the run's database and returns its base URL once `GET /api/ready` answers 200. */
-  startPrimer(role: 'old' | 'new', image: string): Promise<string>;
-  stopPrimer(role: 'old' | 'new'): void;
+  /** An empty database next to the run's own, for a start the old version never touched. */
+  createDatabase(database: string): void;
+  /**
+   * Starts Primer on a database (the run's own by default) and returns its
+   * base URL once `GET /api/ready` answers 200.
+   */
+  startPrimer(role: 'old' | 'new' | 'fresh', image: string, database?: string): Promise<string>;
+  stopPrimer(role: 'old' | 'new' | 'fresh'): void;
   teardown(): void;
 }
 
@@ -165,7 +170,13 @@ export function createStack(log: (line: string) => void): Stack {
       }
     },
 
-    async startPrimer(role, image) {
+    createDatabase(database) {
+      if (!/^[a-z_]+$/.test(database)) throw new Error(`not a database name: ${database}`);
+      docker(['exec', db, 'psql', '-h', '127.0.0.1', '-U', 'primer', '-d', 'primer', '-c', `CREATE DATABASE ${database}`]);
+      log(`created database ${database} in ${db}`);
+    },
+
+    async startPrimer(role, image, database = 'primer') {
       const container = name(role);
       containers.push(container);
       const started = performance.now();
@@ -176,7 +187,7 @@ export function createStack(log: (line: string) => void): Stack {
         '-e', 'AUTH_MODE=mock',
         // The same on both versions: mock-user-1 is the admin.
         '-e', 'ADMIN_EMAILS=mock@polygon.technology',
-        '-e', `DATABASE_URL=postgres://primer:primer@${db}:5432/primer`,
+        '-e', `DATABASE_URL=postgres://primer:primer@${db}:5432/${database}`,
         '-e', 'STORAGE_BACKEND=gcs',
         '-e', `GCS_BUCKET=${BUCKET}`,
         '-e', `STORAGE_EMULATOR_HOST=http://${storage}:4443`,
