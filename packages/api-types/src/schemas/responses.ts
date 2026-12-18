@@ -703,13 +703,18 @@ export const OAuthServerMetadata = z.object({
 
 export type OAuthServerMetadata = z.infer<typeof OAuthServerMetadata>;
 
-/** POST /oauth/token, for both the authorization-code and refresh grants. */
+/**
+ * POST /oauth/token, for both the authorization-code and refresh grants. The
+ * required and optional fields follow RFC 6749 sections 5.1 and 6: a server
+ * may omit the lifetime and the scope, and a refresh need not rotate the
+ * refresh token. Primer's own server sends all five.
+ */
 export const OAuthTokenResponse = z.object({
   access_token: z.string(),
   token_type: z.string(),
-  expires_in: z.number(),
-  refresh_token: z.string(),
-  scope: z.string()
+  expires_in: z.number().optional(),
+  refresh_token: z.string().optional(),
+  scope: z.string().optional()
 });
 
 export type OAuthTokenResponse = z.infer<typeof OAuthTokenResponse>;

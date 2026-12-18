@@ -32,6 +32,8 @@ This package is consumed as raw TypeScript source (`src/index.ts`) within the
 Primer pnpm workspace — no build step is required for local development.
 `publishConfig` points npm consumers at the compiled `dist/` output instead.
 
+The MCP client validates responses with these schemas, so a field added to a response is optional until every server it talks to sends it.
+
 ```sh
 pnpm --filter @polygonlabs/primer-api-types run typecheck
 pnpm --filter @polygonlabs/primer-api-types run build

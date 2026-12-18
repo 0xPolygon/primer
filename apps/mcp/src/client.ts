@@ -1,9 +1,14 @@
-import type {
+import type { z } from 'zod';
+
+import type { CollaboratorRole, EventInput } from '@polygonlabs/primer-api-types';
+
+import {
   AddVersionResponse,
-  CollaboratorRole,
+  ApiErrorBody,
+  Collaborator,
   DocumentDetailResponse,
-  EventInput,
   EventsListResponse,
+  OkResponse,
   SendEventsResponse,
   ThreadsListResponse,
   UploadResponse,
@@ -76,12 +81,6 @@ interface RequestOptions {
   json?: unknown;
 }
 
-/** Carries the parsed body of a non-2xx response, when JSON-decodable. */
-interface ApiErrorBody {
-  error?: string;
-  message?: string;
-}
-
 function statusToCode(status: number): PrimerErrorCode {
   if (status === 401) return 'not_authenticated';
   if (status === 403) return 'forbidden';
@@ -98,23 +97,27 @@ async function parseErrorBody(res: Response): Promise<ApiErrorBody | null> {
   const contentType = res.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().includes('application/json')) return null;
   try {
-    const parsed = (await res.json()) as unknown;
-    if (parsed && typeof parsed === 'object') return parsed as ApiErrorBody;
-    return null;
+    const parsed = ApiErrorBody.safeParse(await res.json());
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 }
 
-async function parseSuccessBody<T>(res: Response): Promise<T> {
+/** Parses a 2xx body with the endpoint's response schema. A body that does
+ *  not match (a non-JSON body included: every endpoint this client calls
+ *  answers JSON) is a `bad_request` PrimerApiError naming the operation and
+ *  the first mismatched field, so the tool layer gets a typed code rather than
+ *  a value of the wrong shape. */
+async function parseSuccessBody<T>(res: Response, schema: z.ZodType<T>, operation: string): Promise<T> {
   const contentType = res.headers.get('content-type') ?? '';
-  if (!contentType.toLowerCase().includes('application/json')) {
-    // The API always returns JSON on success today (no 204s on the endpoints
-    // this client uses). If a future endpoint changes that, the caller can
-    // cast appropriately — but for now we treat a non-JSON success as empty.
-    return undefined as T;
+  const body: unknown = contentType.toLowerCase().includes('application/json') ? await res.json() : undefined;
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path.join('.') || '(body)';
+    throw new PrimerApiError('bad_request', `Unexpected response to ${operation}: ${field} does not match`, res.status);
   }
-  return (await res.json()) as T;
+  return parsed.data;
 }
 
 export class PrimerClient {
@@ -134,25 +137,25 @@ export class PrimerClient {
   // ────────────────────────────── Public API ──────────────────────────────
 
   whoami(): Promise<UserDTO> {
-    return this.request<UserDTO>({ method: 'GET', path: '/api/me' });
+    return this.request(UserDTO, { method: 'GET', path: '/api/me' });
   }
 
   getDocument(documentId: string): Promise<DocumentDetailResponse> {
-    return this.request<DocumentDetailResponse>({
+    return this.request(DocumentDetailResponse, {
       method: 'GET',
       path: `/api/documents/${encodeURIComponent(documentId)}`,
     });
   }
 
   listVersions(documentId: string): Promise<VersionsListResponse> {
-    return this.request<VersionsListResponse>({
+    return this.request(VersionsListResponse, {
       method: 'GET',
       path: `/api/documents/${encodeURIComponent(documentId)}/versions`,
     });
   }
 
   getVersionThreads(versionId: string): Promise<ThreadsListResponse> {
-    return this.request<ThreadsListResponse>({
+    return this.request(ThreadsListResponse, {
       method: 'GET',
       path: `/api/versions/${encodeURIComponent(versionId)}/threads`,
     });
@@ -168,7 +171,7 @@ export class PrimerClient {
     if (input.visibility !== undefined) {
       fd.append('visibility', input.visibility);
     }
-    return this.request<UploadResponse>({
+    return this.request(UploadResponse, {
       method: 'POST',
       path: '/api/upload',
       body: fd,
@@ -181,7 +184,7 @@ export class PrimerClient {
     if (input.versionNote !== undefined) {
       fd.append('versionNote', input.versionNote);
     }
-    return this.request<AddVersionResponse>({
+    return this.request(AddVersionResponse, {
       method: 'POST',
       path: `/api/documents/${encodeURIComponent(input.documentId)}/versions`,
       body: fd,
@@ -216,7 +219,7 @@ export class PrimerClient {
     if (opts.pageToken !== undefined) params.set('pageToken', opts.pageToken);
     if (opts.limit !== undefined) params.set('limit', String(opts.limit));
     const qs = params.size > 0 ? `?${params.toString()}` : '';
-    return this.request<EventsListResponse>({
+    return this.request(EventsListResponse, {
       method: 'GET',
       path: `/api/documents/${encodeURIComponent(documentId)}/events${qs}`,
     });
@@ -226,7 +229,7 @@ export class PrimerClient {
    *  increasing server-assigned ids); returns the created rows. Each event
    *  carries its own namespace/type/payload and a REQUIRED audience. */
   sendEvents(documentId: string, events: EventInput[]): Promise<SendEventsResponse> {
-    return this.request<SendEventsResponse>({
+    return this.request(SendEventsResponse, {
       method: 'POST',
       path: `/api/documents/${encodeURIComponent(documentId)}/events`,
       json: { events },
@@ -236,15 +239,15 @@ export class PrimerClient {
   /** Resolves a human-entered email to the canonical server user id —
    *  the id space row authorship is attributed in. */
   lookupUser(email: string): Promise<UserLookupResponse> {
-    return this.request<UserLookupResponse>({
+    return this.request(UserLookupResponse, {
       method: 'GET',
       path: `/api/users/lookup?email=${encodeURIComponent(email)}`,
     });
   }
 
   /** Adds a user as a document collaborator (owner-only operation). */
-  addCollaborator(documentId: string, userId: string, role: CollaboratorRole): Promise<void> {
-    return this.request<void>({
+  async addCollaborator(documentId: string, userId: string, role: CollaboratorRole): Promise<void> {
+    await this.request(Collaborator, {
       method: 'POST',
       path: `/api/documents/${encodeURIComponent(documentId)}/collaborators`,
       json: { userId, role },
@@ -253,7 +256,7 @@ export class PrimerClient {
 
   /** Server responds `{ ok: true }` on success; we discard the body. */
   async revokeToken(tokenId: string): Promise<void> {
-    await this.request<{ ok: true }>({
+    await this.request(OkResponse, {
       method: 'DELETE',
       path: `/api/tokens/${encodeURIComponent(tokenId)}`,
     });
@@ -271,9 +274,11 @@ export class PrimerClient {
 
   // ─────────────────────────────── Internals ───────────────────────────────
 
-  private async request<T>(opts: RequestOptions): Promise<T> {
+  private async request<T>(schema: z.ZodType<T>, opts: RequestOptions): Promise<T> {
     const res = await this.send(opts);
-    return parseSuccessBody<T>(res);
+    // The query string is left out: it can carry what the caller typed.
+    const operation = `${opts.method} ${opts.path.split('?')[0]}`;
+    return parseSuccessBody(res, schema, operation);
   }
 
   /** Fetch + error mapping shared by the JSON (`request`) and text
