@@ -195,8 +195,8 @@ A session edits and deletes its principal's comments. An authorization edits and
 - `is_service_account` marks a principal that is a service account, before and after it moves to the identity
   provider. It keeps service accounts out of people search and notification email, and it is how the no-full-access
   rule finds them. A flagged row that cannot sign in is one that has not moved yet.
-  No single key or grant of a flagged principal holds full access: every place that creates one refuses it (the admin
-  routes, its own key in a session, `provision`, consent), and Settings offers it no full-access switch.
+  No place that creates a key or a grant gives a flagged principal full access (the admin routes, its own key in a
+  session, `provision`, consent), and Settings offers it no full-access switch.
 - A principal whose sign-in carries the configured service-account claim is flagged `users.is_service_account` at that
   sign-in. Which claim and which value mean "service account" is deployment configuration: for example a group in
   Okta; another issuer names its own. The claim only sets the flag; its absence never clears it. A deployment that
