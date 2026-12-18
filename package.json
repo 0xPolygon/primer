@@ -25,7 +25,8 @@
     "codegen-drift-check": "pnpm run sync:plugin-versions && git diff --exit-code -- 'plugins/*/.claude-plugin/plugin.json'",
     "ci:version": "changeset version && pnpm run sync:plugin-versions",
     "ci:publish": "pnpm exec changeset publish",
-    "lint": "eslint . --max-warnings 0"
+    "lint": "eslint . --max-warnings 0",
+    "lint:ratchet": "node .github/scripts/lint-ratchet.mjs"
   },
   "devDependencies": {
     "@changesets/changelog-github": "^0.7.0",
