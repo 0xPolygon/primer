@@ -14,7 +14,7 @@ export interface OktaClaims {
   email: string;
   name: string;
   /**
-   * The raw value of the configured service-account claim in the ID token from the token endpoint (issuer, audience, expiry and nonce checked)
+   * The raw value of the configured service-account claim in the ID token from the token endpoint (issuer, audience, expiry, nonce and signature checked)
    * (any type; absent when no claim is configured or the token lacks it). The sign-in
    * callback decides what it means.
    */
@@ -24,7 +24,7 @@ export interface OktaClaims {
 export interface OktaAdapter {
   /** Returns the authorization URL the user should be redirected to, plus the state/nonce/codeVerifier to persist. */
   buildAuthorizationUrl(): Promise<AuthorizationParams>;
-  /** Validates the callback and returns the claims of the ID token from the token endpoint (issuer, audience, expiry and nonce checked). */
+  /** Validates the callback and returns the claims of the ID token from the token endpoint (issuer, audience, expiry, nonce and signature checked). */
   exchangeCode(input: {
     code: string;
     state: string;
@@ -55,11 +55,9 @@ export class OpenIdClientAdapter implements OktaAdapter {
 
   private async config(): Promise<oidc.Configuration> {
     if (!this.configPromise) {
-      this.configPromise = oidc.discovery(
-        new URL(this.cfg.issuer),
-        this.cfg.clientId,
-        this.cfg.clientSecret
-      );
+      this.configPromise = oidc.discovery(new URL(this.cfg.issuer), this.cfg.clientId, this.cfg.clientSecret, undefined, {
+        execute: [oidc.enableNonRepudiationChecks],
+      });
     }
     return this.configPromise;
   }
@@ -112,7 +110,7 @@ export class OpenIdClientAdapter implements OktaAdapter {
       throw new Error('missing required claims (sub/email/name)');
     }
     const { sub, email, name } = identity.data;
-    // Only the ID token from the token endpoint (issuer, audience, expiry and nonce checked): never userinfo or the access token.
+    // Only the ID token from the token endpoint (issuer, audience, expiry, nonce and signature checked): never userinfo or the access token.
     const serviceAccountClaim = this.cfg.serviceAccountClaimName
       ? claims[this.cfg.serviceAccountClaimName]
       : undefined;

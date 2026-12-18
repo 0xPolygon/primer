@@ -1,6 +1,6 @@
 # Service accounts from the sign-in claim
 
-A principal can be flagged as a service account (`users.is_service_account`) at sign-in, from a claim in the ID token from the token endpoint (issuer, audience, expiry and nonce checked) that the identity provider sends. The flag keeps the principal out of people search and notification email, and it is how the rule that no single key or grant of a service account holds full access finds it. This page configures which claim and value mean "service account". Without it, nobody is flagged at sign-in; `provision` with `"serviceAccount": true` and the admin "Service accounts" section flag principals by other routes, see [provisioning](provision.md).
+A principal can be flagged as a service account (`users.is_service_account`) at sign-in, from a claim in the ID token from the token endpoint (issuer, audience, expiry, nonce and signature checked) that the identity provider sends. The flag keeps the principal out of people search and notification email, and it is how the rule that no single key or grant of a service account holds full access finds it. This page configures which claim and value mean "service account". Without it, nobody is flagged at sign-in; `provision` with `"serviceAccount": true` and the admin "Service accounts" section flag principals by other routes, see [provisioning](provision.md).
 
 ## Configuration
 
@@ -16,7 +16,7 @@ A principal can be flagged as a service account (`users.is_service_account`) at 
 
 ## What matches
 
-The claim is read from the ID token from the token endpoint (issuer, audience, expiry and nonce checked) only: not from the access token, the token response or the userinfo endpoint. The match is exact and case-sensitive:
+The claim is read from the ID token from the token endpoint (issuer, audience, expiry, nonce and signature checked) only: not from the access token, the token response or the userinfo endpoint. The match is exact and case-sensitive:
 
 - a string claim marks the principal when it equals the value;
 - a list claim marks the principal when one of its items equals the value.

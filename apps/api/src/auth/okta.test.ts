@@ -1,3 +1,7 @@
+import type { KeyObject } from 'node:crypto';
+
+import { generateKeyPairSync, sign } from 'node:crypto';
+
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
 import { OpenIdClientAdapter } from './okta.ts';
@@ -8,9 +12,15 @@ const ISSUER = 'https://idp.example.test';
 const CLIENT_ID = 'primer-client';
 const REDIRECT_URI = 'https://primer.example.test/auth/callback';
 
-function jwt(payload: Record<string, unknown>): string {
+// The adapter checks the ID token's signature against the provider's published keys, so the
+// tokens are signed for real. KEY_ID is the one key the stubbed provider publishes.
+const KEY_ID = 'key-1';
+const publishedKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+
+function jwt(payload: Record<string, unknown>, signingKey: KeyObject = publishedKey.privateKey): string {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${part({ alg: 'RS256', typ: 'JWT' })}.${part(payload)}.signature`;
+  const signingInput = `${part({ alg: 'RS256', typ: 'JWT', kid: KEY_ID })}.${part(payload)}`;
+  return `${signingInput}.${sign('RSA-SHA256', Buffer.from(signingInput), signingKey).toString('base64url')}`;
 }
 
 function stubIdentityProvider(tokenResponse: (nonce: string) => Record<string, unknown>, nonce: () => string) {
@@ -26,6 +36,9 @@ function stubIdentityProvider(tokenResponse: (nonce: string) => Record<string, u
         userinfo_endpoint: `${ISSUER}/userinfo`,
         jwks_uri: `${ISSUER}/keys`,
       });
+    }
+    if (url.pathname === '/keys') {
+      return Response.json({ keys: [{ ...publishedKey.publicKey.export({ format: 'jwk' }), kid: KEY_ID, alg: 'RS256', use: 'sig' }] });
     }
     if (url.pathname === '/token') return Response.json(tokenResponse(nonce()));
     if (url.pathname === '/userinfo') return Response.json({ groups: ['primer-service-accounts'] });
@@ -49,7 +62,12 @@ function adapter(overrides: { scope?: string; serviceAccountClaimName?: string }
   });
 }
 
-async function signIn(a: OpenIdClientAdapter, idTokenExtra: Record<string, unknown>, tokenResponseExtra: Record<string, unknown> = {}) {
+async function signIn(
+  a: OpenIdClientAdapter,
+  idTokenExtra: Record<string, unknown>,
+  tokenResponseExtra: Record<string, unknown> = {},
+  idTokenSigningKey?: KeyObject,
+) {
   let nonce = '';
   const requested = stubIdentityProvider(
     (n) => ({
@@ -66,7 +84,7 @@ async function signIn(a: OpenIdClientAdapter, idTokenExtra: Record<string, unkno
         exp: Math.floor(Date.now() / 1000) + 600,
         nonce: n,
         ...idTokenExtra,
-      }),
+      }, idTokenSigningKey),
       ...tokenResponseExtra,
     }),
     () => nonce,
@@ -110,6 +128,12 @@ describe('OpenIdClientAdapter', () => {
   it('returns no claim when none is configured, even if the ID token carries it', async () => {
     const { claims } = await signIn(adapter(), { groups: ['primer-service-accounts'] });
     expect(claims).to.not.have.property('serviceAccountClaim');
+  });
+
+  it('refuses an ID token that the provider\'s published key did not sign', async () => {
+    // Same kid as the published key, so key selection succeeds and only the signature check can refuse it.
+    const otherKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    await expect(signIn(adapter(), {}, {}, otherKey.privateKey)).rejects.toThrow();
   });
 });
 
