@@ -54,7 +54,7 @@ migrations the way we meant it to?
    branch too"). A create that answers anything but 2xx fails the run and names the step.
 
 Every Docker object is named `primer-upgrade-<run id>-…` and removed at the end, also when
-the run fails, and, best effort, when it is interrupted (see "How to run"). Only Primer and the identity provider publish a port, each on `127.0.0.1`. The
+the run fails (an interrupted run is the exception; see "How to run"). Only Primer and the identity provider publish a port, each on `127.0.0.1`. The
 test holds no database client: it sees the data only through the API.
 
 ## Sign-in
@@ -75,7 +75,9 @@ only about what Primer does with it.
   it no option to change that, so the provider serves HTTPS as a real one does. Its issuer is
   `https://primer-upgrade-<run id>-idp:8443`, its name on the run's network. Each run makes a CA
   and a certificate for that name with the host's `openssl` (the run fails at once without it),
-  in a temporary directory removed at the end. Primer trusts the CA through
+  in a temporary directory removed at the end. The two private keys do not wait for that: the CA's
+  key is deleted as soon as it has signed the provider's certificate, and the provider's key as
+  soon as the provider answers discovery. Primer trusts the CA through
   `NODE_EXTRA_CA_CERTS` and nothing else about TLS is changed. The harness reaches the provider
   through its published port with the same CA and the issuer's host name, so it checks the
   certificate as Primer does.
@@ -257,17 +259,19 @@ takes a few minutes. These variables choose what is tested; none switches a chec
 - `PRIMER_TEST_IMAGE`: an image of this branch already built (as for `test:image`). Leave it
   unset after changing a migration, or the run tests the image you built before.
 
-An interrupt (Ctrl-C, SIGINT, or SIGTERM sent to the test process) removes what the run made, as
-the end of a run does. That is best effort: the removal waits for the docker command the run is
-in the middle of, and a run killed harder (SIGKILL, or a signal sent to the test runner's main
-process alone, which ends the worker that holds the containers) leaves its objects behind. They
-are all named with the prefix `primer-upgrade-`, so a run that was killed is cleaned up by name:
+The run's private keys are deleted as soon as they are used (the CA's key once it has signed
+the provider's certificate, the provider's key once the provider answers discovery), so only the
+first few seconds of a run, before the provider is ready, can leave one behind. The run does not
+handle signals: an interrupted or killed run (Ctrl-C, SIGINT, SIGTERM, SIGKILL) leaves its Docker
+objects and the temporary directory of public certificates behind. Docker objects are named with
+the prefix `primer-upgrade-` and the run's id (`primer-upgrade-<run>-...`), and the temporary
+directory with the prefix `primer-upgrade-harness-`, so an interrupted run is cleaned up by name:
 
 ```sh
 docker ps -aq --filter name=primer-upgrade- | xargs docker rm -f -v
 docker network ls -q --filter name=primer-upgrade- | xargs docker network rm
 docker images -q 'primer-upgrade-*' | xargs docker rmi
-rm -rf "${TMPDIR:-/tmp}"/primer-upgrade-*   # the run's CA and certificates
+rm -rf "${TMPDIR:-/tmp}"/primer-upgrade-harness-*   # the run's CA and certificates
 ```
 
 (Another run in progress would lose its containers to the first line; clean up only when none

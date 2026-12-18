@@ -15,9 +15,11 @@ import { PEOPLE } from './idp.ts';
  * Primer and the provider publish a port each, an ephemeral one on 127.0.0.1;
  * Postgres and the emulator are reached by name on the run's network.
  * teardown() removes exactly what this run created, and the run's temporary
- * directory (the CA, the provider's certificate and key) by its path. It runs
- * when the suite ends, and, best effort, when the process is sent SIGINT or
- * SIGTERM (not while a docker command it is waiting for is still running).
+ * directory (the CA and the provider's certificate) by its path. It runs when
+ * the suite ends. The run's private keys do not wait for it: ca.key is deleted
+ * as soon as it has signed the provider's certificate, and server.key as soon
+ * as the provider answers discovery, so an interrupted run can leave a key
+ * behind only in the first few seconds before the provider is ready.
  *
  * Every Primer container runs as production does: NODE_ENV=production and
  * AUTH_MODE=okta, signing people in through the provider. Its issuer is
@@ -150,7 +152,9 @@ export function createStack(log: (line: string) => void): Stack {
     } catch {
       throw new Error('openssl is missing: the run makes its CA and the identity provider\'s certificate with the openssl command');
     }
-    const dir = mkdtempSync(join(tmpdir(), 'primer-upgrade-'));
+    // Not `primer-upgrade-`: that prefix is also the migration unit test's, and the
+    // cleanup by prefix in docs/development/upgrade-test.md must not reach its directories.
+    const dir = mkdtempSync(join(tmpdir(), 'primer-upgrade-harness-'));
     tempDir = dir;
     const config = join(dir, 'x509.cnf');
     writeFileSync(
@@ -187,6 +191,8 @@ export function createStack(log: (line: string) => void): Stack {
       '-keyout', at('server.key'), '-out', at('server.csr')]);
     openssl(['x509', '-req', '-sha256', '-days', '2', '-set_serial', '2', '-in', at('server.csr'), '-CA', at('ca.pem'),
       '-CAkey', at('ca.key'), '-extfile', config, '-extensions', 'v3_server', '-out', at('server.pem')]);
+    // The CA has nothing left to sign: its key goes now, so no later step can leak it.
+    rmSync(at('ca.key'), { force: true });
     // Readable by the containers' own users; the directory itself stays private to this user.
     for (const f of ['ca.pem', 'server.pem', 'server.key']) chmodSync(at(f), 0o644);
     log(`made the run's CA and a certificate for ${idp} in ${dir}`);
@@ -234,14 +240,15 @@ export function createStack(log: (line: string) => void): Stack {
       }
       await new Promise((r) => setTimeout(r, 500));
     }
+    // The provider reads its key once, in serve(), before it listens, so an answer to
+    // discovery proves the read is done; nothing needs the key after that.
+    rmSync(join(certs, 'server.key'), { force: true });
     provider = started;
     log(`identity provider ${issuer} answers discovery on ${started.hostPort}`);
   }
 
   /** Removes what this run created. Safe to call twice. */
   function teardown(): void {
-    process.off('SIGINT', onInterrupt);
-    process.off('SIGTERM', onTerminate);
     for (const container of [...containers].reverse()) removeContainer(container);
     if (networkCreated) {
       try {
@@ -266,19 +273,6 @@ export function createStack(log: (line: string) => void): Stack {
       tempDir = undefined;
     }
   }
-
-  /** Tears down, then lets the signal do what it would have done. */
-  function stopOn(signal: 'SIGINT' | 'SIGTERM'): () => void {
-    return () => {
-      log(`${signal}: removing what this run created`);
-      teardown();
-      process.kill(process.pid, signal);
-    };
-  }
-  const onInterrupt = stopOn('SIGINT');
-  const onTerminate = stopOn('SIGTERM');
-  process.on('SIGINT', onInterrupt);
-  process.on('SIGTERM', onTerminate);
 
   return {
     run,
