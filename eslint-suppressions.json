@@ -1,9 +1,4 @@
 {
-  "apps/api/src/auth/oauth/register.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    }
-  },
   "apps/mcp/src/tokenStore.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1

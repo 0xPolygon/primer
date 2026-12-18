@@ -41,3 +41,9 @@ export {
   ReturnTo,
   UserLookupEmail
 } from './reads.js';
+export {
+  OAuthAuthorizationCodeTokenRequest,
+  OAuthClientRegistrationRequest,
+  OAuthRefreshTokenRequest,
+  OAuthTokenGrantType
+} from './oauth.js';

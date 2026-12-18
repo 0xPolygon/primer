@@ -315,3 +315,47 @@ describe('POST /oauth/token — grant_type=refresh_token', () => {
     expect((await res.json()).error).toBe('unsupported_grant_type');
   });
 });
+
+describe('POST /oauth/token — refusals keep their RFC 6749 bodies', () => {
+  const post = (form: string) =>
+    makeApp().request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: form,
+    });
+
+  it('names the grant type it does not support, reading the first value sent', async () => {
+    const cases: [string, string][] = [
+      ['', 'grant_type='],
+      ['grant_type=password', 'grant_type=password'],
+      ['grant_type=password&grant_type=refresh_token', 'grant_type=password'],
+    ];
+    for (const [form, description] of cases) {
+      const res = await post(form);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'unsupported_grant_type', error_description: description });
+    }
+  });
+
+  it('requires every authorization_code field, non-empty', async () => {
+    for (const form of [
+      'grant_type=authorization_code',
+      'grant_type=authorization_code&code=c&code_verifier=v&redirect_uri=r&client_id=',
+    ]) {
+      const res = await post(form);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: 'invalid_request',
+        error_description: 'code, code_verifier, redirect_uri, client_id required',
+      });
+    }
+  });
+
+  it('requires a refresh token and a client, non-empty', async () => {
+    for (const form of ['grant_type=refresh_token&client_id=x', 'grant_type=refresh_token&refresh_token=&client_id=x']) {
+      const res = await post(form);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'invalid_request', error_description: 'refresh_token, client_id required' });
+    }
+  });
+});
