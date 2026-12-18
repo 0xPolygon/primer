@@ -47,3 +47,9 @@ export {
   OAuthRefreshTokenRequest,
   OAuthTokenGrantType
 } from './oauth.js';
+export {
+  AuthorizationKind,
+  CreateServiceAccountRequest,
+  CreateTokenRequest,
+  UpdateAuthorizationRequest
+} from './tokens.js';

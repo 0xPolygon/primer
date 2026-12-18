@@ -1,7 +1,15 @@
+import type { z } from 'zod';
+
 import { desc, inArray, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-import type { ApiTokenScope, ApiTokenSummary, CreateTokenResponse } from '@polygonlabs/primer-api-types';
+import type {
+  ApiTokenScope,
+  ApiTokenSummary,
+  ConsentScope,
+  CreateTokenRequest,
+  CreateTokenResponse,
+} from '@polygonlabs/primer-api-types';
 
 import {
   canonicalScopes,
@@ -11,6 +19,8 @@ import {
   isConsentScope,
 } from '@polygonlabs/primer-api-types';
 
+import type { Refusal } from '../lib/validate.ts';
+
 import { recheckAccess } from '../auth/revocation.ts';
 import { parseStoredScopes } from '../auth/scopes.ts';
 import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
@@ -19,7 +29,6 @@ import { db } from '../db/client.ts';
 import { apiTokens } from '../db/schema.ts';
 
 export const MAX_ACTIVE_TOKENS_PER_USER = 25;
-export const MAX_TOKEN_NAME_LENGTH = 100;
 /** A new key's expiry when the request names none (D5). */
 export const DEFAULT_KEY_TTL_DAYS = 90;
 
@@ -103,65 +112,52 @@ export async function listTokensForUsers(userIds: string[]): Promise<Map<string,
   return byUser;
 }
 
-/** Trims and validates a token name from an untrusted request body. */
-export function parseTokenName(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const name = raw.trim();
-  if (name.length === 0 || name.length > MAX_TOKEN_NAME_LENGTH) return null;
-  return name;
-}
+const INVALID_NAME: Refusal = { status: 400, body: { error: 'invalid_name' } };
+const SCOPES_REQUIRED: Refusal = { status: 400, body: { error: 'scopes_required' } };
+const INVALID_SCOPES: Refusal = { status: 400, body: { error: 'invalid_scopes' } };
+const INVALID_EXPIRY: Refusal = { status: 400, body: { error: 'invalid_expiry' } };
 
-export type ParsedCreateToken =
-  | { ok: true; name: string; scopes: ApiTokenScope[]; expiresAt: Date | null }
-  | { ok: false; error: 'invalid_name' | 'invalid_scopes' | 'scopes_required' | 'invalid_expiry' };
+/** A create-token body that is not JSON is answered as a bad name. */
+export const CREATE_TOKEN_MALFORMED = INVALID_NAME;
 
 /**
- * Validates a create-token request body ({ name, scopes, expiresAt? }).
- * Scopes are required: bundle or fine names, or 'full'. Whether the principal
- * may hold them is mintTokenForUser's rule, not this parser's.
- * `expiresAt` absent = 90 days from now (never where `defaultExpiry` is false:
- * a service account's key, made by an admin or by the account itself, keeps no
- * expiry unless one is given, D5); null = never; a
- * string must be a future ISO time.
+ * The refusal for a create-token body that fails `CreateTokenRequest`. The
+ * fields are answered in the order name, scopes, expiry, so a body with
+ * several problems gets the first; a body that is not an object is a bad name.
+ * A schema issue only selects which literal is sent.
  */
-export function parseCreateTokenBody(
-  raw: unknown,
+export function createTokenRefusal(error: z.ZodError): Refusal {
+  const issueAt = (field: string) => error.issues.find((issue) => issue.path[0] === field);
+  if (error.issues.some((issue) => issue.path.length === 0) || issueAt('name')) return INVALID_NAME;
+  const scopes = issueAt('scopes');
+  if (scopes) return scopes.code === 'custom' ? SCOPES_REQUIRED : INVALID_SCOPES;
+  return INVALID_EXPIRY;
+}
+
+/** Scope names as a request gives them (bundles or fine) to canonical fine scopes. */
+export function fineScopes(names: readonly (ApiTokenScope | ConsentScope)[]): ApiTokenScope[] {
+  return canonicalScopes([...names.filter(isApiTokenScope), ...expandBundles(names.filter(isConsentScope))]);
+}
+
+/**
+ * The scopes and expiry a valid create-token request asks for. `'full'` is
+ * every scope. Whether the principal may hold them is mintTokenForUser's rule.
+ * `expiresAt` absent = 90 days from now, or never where `defaultExpiry` is
+ * false (a service account's key, made by an admin or by the account itself,
+ * keeps no expiry unless one is given, D5); null = never.
+ */
+export function resolveCreateToken(
+  request: CreateTokenRequest,
   opts: { defaultExpiry: boolean },
-): ParsedCreateToken {
-  const body = (raw ?? null) as { name?: unknown; scopes?: unknown; expiresAt?: unknown } | null;
-  const name = parseTokenName(body?.name);
-  if (name === null) return { ok: false, error: 'invalid_name' };
-
-  const rawScopes = body?.scopes;
-  let scopes: ApiTokenScope[];
-  if (rawScopes === undefined) {
-    return { ok: false, error: 'scopes_required' };
-  } else if (rawScopes === 'full') {
-    scopes = [...FULL_ACCESS];
-  } else if (Array.isArray(rawScopes) && rawScopes.length > 0) {
-    if (!rawScopes.every((s) => isApiTokenScope(s) || isConsentScope(s))) {
-      return { ok: false, error: 'invalid_scopes' };
-    }
-    scopes = canonicalScopes([
-      ...rawScopes.filter(isApiTokenScope),
-      ...expandBundles(rawScopes.filter(isConsentScope)),
-    ]);
-  } else {
-    return { ok: false, error: 'invalid_scopes' };
-  }
-
+): { scopes: ApiTokenScope[]; expiresAt: Date | null } {
+  const scopes = request.scopes === 'full' ? [...FULL_ACCESS] : fineScopes(request.scopes);
   let expiresAt: Date | null;
-  const rawExpiry = body?.expiresAt;
-  if (rawExpiry === undefined) {
+  if (request.expiresAt === undefined) {
     expiresAt = opts.defaultExpiry ? new Date(Date.now() + DEFAULT_KEY_TTL_DAYS * 86_400_000) : null;
-  } else if (rawExpiry === null) {
-    expiresAt = null;
-  } else if (typeof rawExpiry === 'string' && !Number.isNaN(Date.parse(rawExpiry)) && Date.parse(rawExpiry) > Date.now()) {
-    expiresAt = new Date(rawExpiry);
   } else {
-    return { ok: false, error: 'invalid_expiry' };
+    expiresAt = request.expiresAt === null ? null : new Date(request.expiresAt);
   }
-  return { ok: true, name, scopes, expiresAt };
+  return { scopes, expiresAt };
 }
 
 /**

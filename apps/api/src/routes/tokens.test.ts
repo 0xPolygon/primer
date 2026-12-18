@@ -453,3 +453,73 @@ describe('POST /api/tokens', () => {
     });
   });
 });
+
+describe('POST /api/tokens: request bodies', () => {
+  const INVALID_NAME = { error: 'invalid_name' };
+  const SCOPES_REQUIRED = { error: 'scopes_required' };
+  const INVALID_SCOPES = { error: 'invalid_scopes' };
+  const INVALID_EXPIRY = { error: 'invalid_expiry' };
+  const PAST = '2001-01-01T00:00:00Z';
+
+  it('answers each refusal with its own body, checking the name, then the scopes, then the expiry', async () => {
+    const userId = await seedUser();
+    await withApp(async (app) => {
+      const cases: [string, Record<string, string>][] = [
+        ['not-json', INVALID_NAME],
+        ['', INVALID_NAME],
+        ['null', INVALID_NAME],
+        ['[]', INVALID_NAME],
+        ['"a name"', INVALID_NAME],
+        ['5', INVALID_NAME],
+        [JSON.stringify({ name: null, scopes: ['read'] }), INVALID_NAME],
+        [JSON.stringify({ name: 'x'.repeat(101), scopes: ['read'] }), INVALID_NAME],
+        [JSON.stringify({ name: ' ', scopes: 'bad', expiresAt: 5 }), INVALID_NAME],
+        [JSON.stringify({ name: 'k' }), SCOPES_REQUIRED],
+        [JSON.stringify({ name: 'k', expiresAt: 5 }), SCOPES_REQUIRED],
+        [JSON.stringify({ name: 'k', scopes: null }), INVALID_SCOPES],
+        [JSON.stringify({ name: 'k', scopes: 'read' }), INVALID_SCOPES],
+        [JSON.stringify({ name: 'k', scopes: ['full'] }), INVALID_SCOPES],
+        [JSON.stringify({ name: 'k', scopes: [] }), INVALID_SCOPES],
+        [JSON.stringify({ name: 'k', scopes: ['read', 'admin'] }), INVALID_SCOPES],
+        [JSON.stringify({ name: 'k', scopes: 'bad', expiresAt: 'bad' }), INVALID_SCOPES],
+        [JSON.stringify({ name: 'k', scopes: ['read'], expiresAt: 5 }), INVALID_EXPIRY],
+        [JSON.stringify({ name: 'k', scopes: ['read'], expiresAt: '' }), INVALID_EXPIRY],
+        [JSON.stringify({ name: 'k', scopes: ['read'], expiresAt: 'next week' }), INVALID_EXPIRY],
+        [JSON.stringify({ name: 'k', scopes: ['read'], expiresAt: PAST }), INVALID_EXPIRY],
+        [JSON.stringify({ name: 'k', scopes: ['read'], expiresAt: {} }), INVALID_EXPIRY],
+      ];
+      for (const [body, expected] of cases) {
+        const res = await app.request('/api/tokens', { method: 'POST', headers: asUserJson(userId), body });
+        expect({ body, status: res.status, json: await res.json() }).toEqual({ body, status: 400, json: expected });
+      }
+      expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, userId))).toHaveLength(0);
+    });
+  });
+
+  it('trims the name before checking its length, and expands bundles to fine scopes', async () => {
+    const userId = await seedUser();
+    await withApp(async (app) => {
+      const res = await app.request('/api/tokens', {
+        method: 'POST',
+        headers: asUserJson(userId),
+        body: JSON.stringify({ name: `  ${'n'.repeat(100)}  `, scopes: ['documents:delete', 'read', 'users:read'] }),
+      });
+      expect(res.status).toBe(201);
+      const { summary } = (await res.json()) as CreateTokenResponse;
+      expect(summary.name).toBe('n'.repeat(100));
+      expect(summary.scopes).toEqual(['documents:read', 'users:read', 'documents:delete']);
+    });
+  });
+
+  it('reads the body as JSON without a JSON content type', async () => {
+    const userId = await seedUser();
+    await withApp(async (app) => {
+      const res = await app.request('/api/tokens', {
+        method: 'POST',
+        headers: Object.fromEntries(Object.entries(asUserJson(userId)).filter(([key]) => key !== 'content-type')),
+        body: new TextEncoder().encode(JSON.stringify({ name: 'raw', scopes: ['read'] })),
+      });
+      expect(res.status).toBe(201);
+    });
+  });
+});

@@ -330,3 +330,85 @@ describe('provenance snapshot', () => {
     });
   });
 });
+
+describe('authorization request bodies', () => {
+  const INVALID_REQUEST = { error: 'invalid_request' };
+  const INVALID_LABEL = { error: 'invalid_label' };
+  const INVALID_SCOPES = { error: 'invalid_scopes' };
+  const NOT_FOUND = { error: 'not_found' };
+
+  it('answers an unknown kind 404 before reading the body, on PATCH and DELETE', async () => {
+    const s = await seed();
+    await withApp(async (app) => {
+      const patch = await app.request(`/api/authorizations/session/${s.keyId}`, {
+        method: 'PATCH',
+        headers: asUserJson(s.userId),
+        body: 'not json',
+      });
+      expect({ status: patch.status, json: await patch.json() }).toEqual({ status: 404, json: NOT_FOUND });
+      const del = await app.request(`/api/authorizations/session/${s.keyId}`, { method: 'DELETE', headers: asUser(s.userId) });
+      expect({ status: del.status, json: await del.json() }).toEqual({ status: 404, json: NOT_FOUND });
+    });
+  });
+
+  it('PATCH answers each refusal with its own body, the label before the scopes', async () => {
+    const s = await seed();
+    await withApp(async (app) => {
+      const cases: [string, string, Record<string, string>][] = [
+        ['oauth_grant', 'not json', INVALID_REQUEST],
+        ['oauth_grant', '', INVALID_REQUEST],
+        ['oauth_grant', 'null', INVALID_REQUEST],
+        ['oauth_grant', '[]', INVALID_REQUEST],
+        ['oauth_grant', '"label"', INVALID_REQUEST],
+        ['oauth_grant', '5', INVALID_REQUEST],
+        ['oauth_grant', JSON.stringify({}), INVALID_REQUEST],
+        ['oauth_grant', JSON.stringify({ name: 'x' }), INVALID_REQUEST],
+        ['oauth_grant', JSON.stringify({ label: 5 }), INVALID_LABEL],
+        ['oauth_grant', JSON.stringify({ label: null }), INVALID_LABEL],
+        ['oauth_grant', JSON.stringify({ label: '   ' }), INVALID_LABEL],
+        ['oauth_grant', JSON.stringify({ label: '\u200b\u202e' }), INVALID_LABEL],
+        ['oauth_grant', JSON.stringify({ label: 5, scopes: 'bad' }), INVALID_LABEL],
+        ['oauth_grant', JSON.stringify({ label: '   ', scopes: ['admin'] }), INVALID_LABEL],
+        ['api_key', JSON.stringify({ label: '   ', scopes: ['documents:read'] }), INVALID_LABEL],
+        ['oauth_grant', JSON.stringify({ scopes: null }), INVALID_SCOPES],
+        ['oauth_grant', JSON.stringify({ scopes: 'read' }), INVALID_SCOPES],
+        ['oauth_grant', JSON.stringify({ scopes: [] }), INVALID_SCOPES],
+        ['oauth_grant', JSON.stringify({ scopes: ['full'] }), INVALID_SCOPES],
+        ['oauth_grant', JSON.stringify({ label: 'ok', scopes: ['read', 'admin'] }), INVALID_SCOPES],
+        ['api_key', JSON.stringify({ scopes: ['documents:read'] }), INVALID_SCOPES],
+        ['api_key', JSON.stringify({ scopes: ['admin'] }), INVALID_SCOPES],
+      ];
+      for (const [kind, body, expected] of cases) {
+        const id = kind === 'api_key' ? s.keyId : s.grantId;
+        const res = await app.request(`/api/authorizations/${kind}/${id}`, {
+          method: 'PATCH',
+          headers: asUserJson(s.userId),
+          body,
+        });
+        expect({ kind, body, status: res.status, json: await res.json() }).toEqual({ kind, body, status: 400, json: expected });
+      }
+      const listed = ((await (await app.request('/api/authorizations', { headers: asUser(s.userId) })).json()) as AuthorizationsListResponse)
+        .authorizations;
+      expect(listed.map((a) => [a.kind, a.label, a.scopes]).sort()).toEqual([
+        ['api_key', 'padd', ['documents:read', 'users:read']],
+        ['oauth_grant', 'Claude', ['documents:read', 'users:read']],
+      ]);
+    });
+  });
+
+  it('PATCH renames a key with a cleaned label and narrows a grant by bundle', async () => {
+    const s = await seed();
+    await withApp(async (app) => {
+      const patch = (kind: string, id: string, body: unknown) =>
+        app.request(`/api/authorizations/${kind}/${id}`, { method: 'PATCH', headers: asUserJson(s.userId), body: JSON.stringify(body) });
+      expect((await patch('api_key', s.keyId, { label: '  my\u200b  key ' })).status).toBe(200);
+      expect((await patch('oauth_grant', s.grantId, { scopes: ['read'] })).status).toBe(200);
+      const listed = ((await (await app.request('/api/authorizations', { headers: asUser(s.userId) })).json()) as AuthorizationsListResponse)
+        .authorizations;
+      expect(listed.map((a) => [a.kind, a.label, a.scopes]).sort()).toEqual([
+        ['api_key', 'my key', ['documents:read', 'users:read']],
+        ['oauth_grant', 'Claude', ['documents:read', 'users:read']],
+      ]);
+    });
+  });
+});

@@ -482,3 +482,109 @@ describe('DELETE /api/service-accounts/:accountId/tokens/:tokenId', () => {
     });
   });
 });
+
+describe('service account request bodies', () => {
+  const INVALID_NAME = { error: 'invalid_name' };
+
+  it('POST /api/service-accounts answers every bad body with invalid_name', async () => {
+    await withApp(async (app) => {
+      const bodies = [
+        'not json',
+        '',
+        'null',
+        '[]',
+        '"Glean"',
+        '5',
+        JSON.stringify({}),
+        JSON.stringify({ name: null }),
+        JSON.stringify({ name: 7 }),
+        JSON.stringify({ name: ' \t ' }),
+        JSON.stringify({ name: 'x'.repeat(MAX_SERVICE_ACCOUNT_NAME_LENGTH + 1) }),
+        JSON.stringify({ name: '日本語' }),
+      ];
+      for (const body of bodies) {
+        const res = await app.request('/api/service-accounts', { method: 'POST', headers: asUserJson(ADMIN_ID), body });
+        expect({ body, status: res.status, json: await res.json() }).toEqual({ body, status: 400, json: INVALID_NAME });
+      }
+      expect(await listAccounts(app)).toEqual([]);
+    });
+  });
+
+  it('POST /api/service-accounts trims the name before checking its length', async () => {
+    await withApp(async (app) => {
+      const name = 'x'.repeat(MAX_SERVICE_ACCOUNT_NAME_LENGTH);
+      const res = await app.request('/api/service-accounts', {
+        method: 'POST',
+        headers: asUserJson(ADMIN_ID),
+        body: JSON.stringify({ name: `  ${name}  ` }),
+      });
+      expect(res.status).toBe(201);
+      expect(((await res.json()) as CreateServiceAccountResponse).serviceAccount.name).toBe(name);
+    });
+  });
+
+  it('POST /api/service-accounts answers 403 to a non-admin before reading the body', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/service-accounts', { method: 'POST', headers: asUserJson(NON_ADMIN_ID), body: 'not json' });
+      expect({ status: res.status, json: await res.json() }).toEqual({ status: 403, json: { error: 'forbidden' } });
+    });
+  });
+
+  it('POST tokens answers each refusal with its own body, the name first, then the scopes, then the expiry', async () => {
+    await withApp(async (app) => {
+      const glean = await createServiceAccount(app, ADMIN_ID, 'Glean');
+      const cases: [string, Record<string, string>][] = [
+        ['not json', INVALID_NAME],
+        ['null', INVALID_NAME],
+        ['[]', INVALID_NAME],
+        [JSON.stringify({ name: 7, scopes: ['read'] }), INVALID_NAME],
+        [JSON.stringify({ name: 'k', expiresAt: 'bad' }), { error: 'scopes_required' }],
+        [JSON.stringify({ name: 'k', scopes: 'read' }), { error: 'invalid_scopes' }],
+        [JSON.stringify({ name: 'k', scopes: 'full' }), { error: 'invalid_scopes' }],
+        [JSON.stringify({ name: 'k', scopes: ['read'], expiresAt: 'bad' }), { error: 'invalid_expiry' }],
+        [JSON.stringify({ name: 'k', scopes: ['read'], expiresAt: '2001-01-01T00:00:00Z' }), { error: 'invalid_expiry' }],
+      ];
+      for (const [body, expected] of cases) {
+        const res = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
+          method: 'POST',
+          headers: asUserJson(ADMIN_ID),
+          body,
+        });
+        expect({ body, status: res.status, json: await res.json() }).toEqual({ body, status: 400, json: expected });
+      }
+      expect(await db.select().from(apiTokens)).toHaveLength(0);
+    });
+  });
+
+  it('POST tokens answers 404 for an unknown account before reading the body', async () => {
+    await withApp(async (app) => {
+      const res = await app.request('/api/service-accounts/service-nobody/tokens', {
+        method: 'POST',
+        headers: asUserJson(ADMIN_ID),
+        body: 'not json',
+      });
+      expect({ status: res.status, json: await res.json() }).toEqual({ status: 404, json: { error: 'not_found' } });
+    });
+  });
+
+  it('POST tokens gives a key no expiry unless one is asked for, and keeps the one asked for', async () => {
+    await withApp(async (app) => {
+      const glean = await createServiceAccount(app, ADMIN_ID, 'Glean');
+      const post = (body: unknown) =>
+        app.request(`/api/service-accounts/${glean.id}/tokens`, {
+          method: 'POST',
+          headers: asUserJson(ADMIN_ID),
+          body: JSON.stringify(body),
+        });
+      const undated = await post({ name: '  undated  ', scopes: ['read'] });
+      expect(undated.status).toBe(201);
+      const undatedSummary = ((await undated.json()) as CreateTokenResponse).summary;
+      expect(undatedSummary).toMatchObject({ name: 'undated', expiresAt: null, scopes: ['documents:read', 'users:read'] });
+
+      const chosen = new Date(Date.now() + 7 * 86_400_000).toISOString();
+      const dated = await post({ name: 'dated', scopes: ['documents:read'], expiresAt: chosen });
+      expect(dated.status).toBe(201);
+      expect(((await dated.json()) as CreateTokenResponse).summary.expiresAt).toBe(chosen);
+    });
+  });
+});

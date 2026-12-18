@@ -10,7 +10,7 @@
 
 import type { ProvenanceDTO } from './provenance.js';
 import type { CollaboratorRole } from './schemas/index.js';
-import type { ApiTokenScope, ConsentScope } from './scopes.js';
+import type { ApiTokenScope } from './scopes.js';
 
 export {
   API_TOKEN_SCOPE_DESCRIPTIONS,
@@ -38,9 +38,12 @@ export {
   AddVersionForm,
   ApiErrorBody,
   AuthCallbackQuery,
+  AuthorizationKind,
   BearerAuthorization,
   COLLABORATOR_ROLES,
   CollaboratorRole,
+  CreateServiceAccountRequest,
+  CreateTokenRequest,
   DocumentPatchRequest,
   EVENT_NAMESPACE_RE,
   EVENT_TYPE_RE,
@@ -66,6 +69,7 @@ export {
   ReturnTo,
   SendEventsRequest,
   SetDocumentFolderRequest,
+  UpdateAuthorizationRequest,
   UpdateCollaboratorRequest,
   UploadForm,
   UserLookupEmail,
@@ -404,16 +408,6 @@ export interface ApiTokensListResponse {
   tokens: ApiTokenSummary[];
 }
 
-export interface CreateTokenRequest {
-  name: string;
-  /** Required. Consent bundles or fine scopes; personal keys may also send
-   *  'full' for every scope. */
-  scopes: (ApiTokenScope | ConsentScope)[] | 'full';
-  /** ISO time; absent = the server's default: 90 days for a person, no expiry for a service account;
-   *  null = never expires. */
-  expiresAt?: string | null;
-}
-
 /** One credential acting for the signed-in person: an API key or an OAuth
  *  grant. GET /api/authorizations lists both. */
 export interface AuthorizationSummary {
@@ -435,14 +429,6 @@ export interface AuthorizationSummary {
 
 export interface AuthorizationsListResponse {
   authorizations: AuthorizationSummary[];
-}
-
-/** PATCH /api/authorizations/:kind/:id (session only). `scopes` narrows an
- *  OAuth grant: bundles or fine scopes, a non-empty subset of what it holds;
- *  widening goes through consent again. */
-export interface UpdateAuthorizationRequest {
-  label?: string;
-  scopes?: (ApiTokenScope | ConsentScope)[];
 }
 
 /**
@@ -478,10 +464,6 @@ export interface ServiceAccountSummary {
 
 export interface ServiceAccountsListResponse {
   serviceAccounts: ServiceAccountSummary[];
-}
-
-export interface CreateServiceAccountRequest {
-  name: string;
 }
 
 export interface CreateServiceAccountResponse {

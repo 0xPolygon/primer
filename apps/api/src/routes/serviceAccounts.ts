@@ -9,18 +9,26 @@ import type {
   ServiceAccountsListResponse,
 } from '@polygonlabs/primer-api-types';
 
+import { CreateServiceAccountRequest, CreateTokenRequest } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { isAdmin } from '../auth/admin.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
+import { validateJsonBody } from '../lib/validate.ts';
 import {
+  CREATE_TOKEN_MALFORMED,
+  createTokenRefusal,
   listTokensForUsers,
   mintTokenForUser,
-  parseCreateTokenBody,
+  resolveCreateToken,
   revokeTokenForUser,
 } from './tokenSummary.ts';
+
+const INVALID_NAME: Refusal = { status: 400, body: { error: 'invalid_name' } };
 
 export const MAX_SERVICE_ACCOUNT_NAME_LENGTH = 64;
 const MAX_SLUG_LENGTH = 40;
@@ -151,13 +159,14 @@ export function registerServiceAccountRoutes(
   });
 
   app.post('/api/service-accounts', sessionOnly, adminOnly, async (c) => {
-    let raw: unknown;
-    try {
-      raw = await c.req.json();
-    } catch {
-      return c.json({ error: 'invalid_name' }, 400);
-    }
-    const parsed = parseServiceAccountName((raw as { name?: unknown } | null)?.name);
+    const request = await validateJsonBody(c, {
+      schema: CreateServiceAccountRequest,
+      malformed: INVALID_NAME,
+      invalid: INVALID_NAME,
+    });
+    if (!request.ok) return request.response;
+    // The schema has checked the name's type and length; this adds the slug rule.
+    const parsed = parseServiceAccountName(request.data.name);
     if (parsed === null) {
       return c.json({ error: 'invalid_name' }, 400);
     }
@@ -200,21 +209,15 @@ export function registerServiceAccountRoutes(
     if (account === undefined || !cannotSignIn(account)) {
       return c.json({ error: 'not_found' }, 404);
     }
-    let raw: unknown;
-    try {
-      raw = await c.req.json();
-    } catch {
-      return c.json({ error: 'invalid_name' }, 400);
-    }
-    const parsed = parseCreateTokenBody(raw, { defaultExpiry: false });
-    if (!parsed.ok) {
-      return c.json({ error: parsed.error }, 400);
-    }
-    if (parsed.scopes === null) {
-      return c.json({ error: 'scopes_required' }, 400);
-    }
+    const parsed = await validateJsonBody(c, {
+      schema: CreateTokenRequest,
+      malformed: CREATE_TOKEN_MALFORMED,
+      invalid: createTokenRefusal,
+    });
+    if (!parsed.ok) return parsed.response;
+    const { scopes, expiresAt } = resolveCreateToken(parsed.data, { defaultExpiry: false });
 
-    const result = await mintTokenForUser(accountId, parsed.name, parsed.scopes, parsed.expiresAt);
+    const result = await mintTokenForUser(accountId, parsed.data.name, scopes, expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
     }

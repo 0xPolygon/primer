@@ -1,26 +1,54 @@
 import type { Hono } from 'hono';
 
 import { sql } from 'drizzle-orm';
+import { z } from 'zod';
 
 import type { ApiTokenScope, AuthorizationsListResponse, AuthorizationSummary } from '@polygonlabs/primer-api-types';
 
-import { canonicalScopes, expandBundles, isApiTokenScope, isConsentScope } from '@polygonlabs/primer-api-types';
+import { AuthorizationKind, UpdateAuthorizationRequest } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables } from '../app.ts';
 import type {GrantRow} from '../auth/oauth/grants.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { REDIRECT_URI_ALLOWLIST } from '../auth/oauth/clients.ts';
 import { grantLabel, listGrants, narrowGrant, renameGrant, revokeGrant  } from '../auth/oauth/grants.ts';
 import { db } from '../db/client.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
-import { listTokensForUser, revokeTokenForUser } from './tokenSummary.ts';
+import { validate, validateJsonBody } from '../lib/validate.ts';
+import { fineScopes, listTokensForUser, revokeTokenForUser } from './tokenSummary.ts';
 
-/** Bundle or fine names to fine scopes; null when any is unknown or none given. */
-function parseScopeNames(raw: unknown): ApiTokenScope[] | null {
-  if (!Array.isArray(raw) || raw.length === 0) return null;
-  if (!raw.every((s) => isApiTokenScope(s) || isConsentScope(s))) return null;
-  return canonicalScopes([...raw.filter(isApiTokenScope), ...expandBundles(raw.filter(isConsentScope))]);
+const NOT_FOUND: Refusal = { status: 404, body: { error: 'not_found' } };
+const INVALID_REQUEST: Refusal = { status: 400, body: { error: 'invalid_request' } };
+const INVALID_LABEL: Refusal = { status: 400, body: { error: 'invalid_label' } };
+const INVALID_SCOPES: Refusal = { status: 400, body: { error: 'invalid_scopes' } };
+
+/**
+ * The PATCH body as this server reads it: the wire schema, with the label
+ * cleaned (sanitizeLabel) and refused when nothing is left. Cleaning is done
+ * here, in the schema, rather than after it, so a body with an empty label
+ * and bad scopes is answered for the label, as the label is checked first.
+ */
+const PatchBody = UpdateAuthorizationRequest.safeExtend({
+  label: z
+    .string()
+    .transform(sanitizeLabel)
+    .refine((label) => label !== '')
+    .optional(),
+});
+
+/**
+ * The refusal for a PATCH body that fails PatchBody: a body that is not an
+ * object, or that names neither field, is an invalid request; otherwise the
+ * label is answered before the scopes. A schema issue only selects which
+ * literal is sent.
+ */
+function patchRefusal(error: z.ZodError): Refusal {
+  if (error.issues.some((issue) => issue.path.length === 0)) return INVALID_REQUEST;
+  return error.issues.some((issue) => issue.path[0] === 'label') ? INVALID_LABEL : INVALID_SCOPES;
 }
+
+const AuthorizationParams = z.object({ kind: AuthorizationKind, id: z.string() });
 
 /**
  * The host a hosted platform instance's grant sends access to, when its client
@@ -83,19 +111,16 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
   // { label?, scopes? }. `scopes` narrows an OAuth grant to a non-empty subset
   // of what it holds; widening goes through consent, and keys keep theirs.
   app.patch('/api/authorizations/:kind/:id', async (c) => {
-    const { kind, id } = c.req.param();
-    if (kind !== 'api_key' && kind !== 'oauth_grant') return c.json({ error: 'not_found' }, 404);
-    const raw = (await c.req.json().catch(() => null)) as { label?: unknown; scopes?: unknown } | null;
-    if (raw === null || (raw.label === undefined && raw.scopes === undefined)) {
-      return c.json({ error: 'invalid_request' }, 400);
-    }
-    const label = raw.label === undefined ? undefined : typeof raw.label === 'string' ? sanitizeLabel(raw.label) : '';
-    if (label === '') return c.json({ error: 'invalid_label' }, 400);
+    const params = await validate(c, { schema: AuthorizationParams, value: c.req.param(), refusal: NOT_FOUND });
+    if (!params.ok) return params.response;
+    const { kind, id } = params.data;
+    const body = await validateJsonBody(c, { schema: PatchBody, malformed: INVALID_REQUEST, invalid: patchRefusal });
+    if (!body.ok) return body.response;
+    const { label } = body.data;
     let scopes: ApiTokenScope[] | undefined;
-    if (raw.scopes !== undefined) {
-      if (kind !== 'oauth_grant') return c.json({ error: 'invalid_scopes' }, 400);
-      scopes = parseScopeNames(raw.scopes) ?? undefined;
-      if (!scopes) return c.json({ error: 'invalid_scopes' }, 400);
+    if (body.data.scopes !== undefined) {
+      if (kind !== 'oauth_grant') return c.json(INVALID_SCOPES.body, INVALID_SCOPES.status);
+      scopes = fineScopes(body.data.scopes);
     }
     const userId = c.get('user').id;
 
@@ -120,8 +145,9 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
   });
 
   app.delete('/api/authorizations/:kind/:id', async (c) => {
-    const { kind, id } = c.req.param();
-    if (kind !== 'api_key' && kind !== 'oauth_grant') return c.json({ error: 'not_found' }, 404);
+    const params = await validate(c, { schema: AuthorizationParams, value: c.req.param(), refusal: NOT_FOUND });
+    if (!params.ok) return params.response;
+    const { kind, id } = params.data;
     const userId = c.get('user').id;
     const found = kind === 'oauth_grant' ? await revokeGrant(userId, id) : await revokeTokenForUser(userId, id);
     return found ? c.json({ ok: true }, 200) : c.json({ error: 'not_found' }, 404);
