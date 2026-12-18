@@ -214,8 +214,8 @@ describe('upgrading a database that already holds credentials', () => {
     expect(scopesOf(ids.reader)).toEqual(sorted(READER));
     expect(scopesOf(ids.gleanWriter)).toEqual(sorted([...GLEAN_WRITER, CREATES_ORG]));
     expect(scopesOf(ids.gleanReader)).toEqual(sorted(READER));
-    // The ruled outcome: the backfill gives a service account's unscoped token every scope, and the
-    // cutover SQL is frozen; the token is re-minted or revoked by hand after the migration.
+    // The outcome spec D11 states: the backfill gives a service account's unscoped token every scope,
+    // and the cutover SQL is frozen; such keys are fixed by hand (re-minted or revoked) after the migration.
     expect(scopesOf(ids.gleanUnscoped)).toEqual(sorted(ALL_FIVE));
     const flagged = await scratch`SELECT id FROM users WHERE is_service_account ORDER BY id`;
     expect(flagged.map((r) => r.id)).toEqual(['service-claude', 'service-glean']);
