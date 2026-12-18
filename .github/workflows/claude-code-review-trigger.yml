@@ -9,7 +9,7 @@ permissions: {}
 
 jobs:
   claude-review:
-    # Superset of the job-level permissions in apps-claude-code-review.yml; a
+    # The same as the job-level permissions in apps-claude-code-review.yml; a
     # narrower set fails the run at startup.
     permissions:
       contents: read
