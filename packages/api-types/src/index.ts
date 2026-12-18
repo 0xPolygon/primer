@@ -11,8 +11,27 @@
 import type { ProvenanceDTO } from './provenance.js';
 import type { ApiTokenScope, ConsentScope } from './scopes.js';
 
-export * from './scopes.js';
-export * from './provenance.js';
+export {
+  API_TOKEN_SCOPE_DESCRIPTIONS,
+  API_TOKEN_SCOPES,
+  bundleOf,
+  canonicalScopes,
+  CONSENT_SCOPE_DESCRIPTIONS,
+  CONSENT_SCOPES,
+  DEFAULT_CONSENT,
+  describeScopes,
+  expandBundles,
+  expandConsent,
+  FULL_ACCESS,
+  isApiTokenScope,
+  isConsentScope,
+  isFullAccess,
+  LEGACY_OAUTH_SCOPE,
+  SCOPE_BUNDLES
+} from './scopes.js';
+export type { ApiTokenScope, ConsentScope } from './scopes.js';
+export type { Provenance, ProvenanceDTO, ProvenanceKind } from './provenance.js';
+export { ApiErrorBody } from './schemas/index.js';
 
 // ───────────────────── Anchor shapes (wire contract) ─────────────────────
 // Moved from packages/shared/src/companion-protocol.ts. These are stored in
