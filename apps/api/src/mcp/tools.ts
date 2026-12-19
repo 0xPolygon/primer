@@ -171,6 +171,17 @@ function parseScope(raw: unknown): ListScope {
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 /**
+ * Keyset predicate for documents ordered by (createdAt DESC, id DESC), after
+ * the document `cursor`. The cursor's created_at is read inside Postgres, not
+ * round-tripped through a JS Date: a Date keeps milliseconds and the column
+ * keeps microseconds, so documents created in the same millisecond as the
+ * cursor would fall off the next page.
+ */
+function documentKeyset(cursor: string) {
+  return sql`(${documents.createdAt}, ${documents.id}) < ((SELECT cursor_doc.created_at FROM documents cursor_doc WHERE cursor_doc.id = ${cursor}::uuid), ${cursor}::uuid)`;
+}
+
+/**
  * Scope a scoped API token needs for each tool (null = any token). Mirrors
  * ROUTE_SCOPES in auth/scopes.ts for the equivalent REST routes; tools a
  * token lacks the scope for are not registered for its request, so they
@@ -688,23 +699,19 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const scope = parseScope(args.scope);
       const cursor = typeof args.cursor === 'string' && args.cursor.length > 0 ? args.cursor : undefined;
 
-      // Resolve the cursor row's (createdAt, id) to build the keyset predicate.
-      let cursorCreatedAt: Date | undefined;
+      // An unknown cursor is a bad request; a known one becomes the keyset predicate.
       if (cursor) {
         const [cursorRow] = await db
-          .select({ createdAt: documents.createdAt })
+          .select({ id: documents.id })
           .from(documents)
           .where(eq(documents.id, cursor))
           .limit(1);
         if (!cursorRow) return err('bad_request', 'invalid cursor');
-        cursorCreatedAt = cursorRow.createdAt;
       }
 
       const scopePredicate =
         scope === 'mine' ? sql`${documents.uploaderId} = ${user.id}` : undefined;
-      const keysetPredicate = cursorCreatedAt
-        ? sql`(${documents.createdAt}, ${documents.id}) < (${cursorCreatedAt.toISOString()}::timestamptz, ${cursor}::uuid)`
-        : undefined;
+      const keysetPredicate = cursor ? documentKeyset(cursor) : undefined;
       // Library scope: docs the caller has accessed — created, collaborates on,
       // or an org doc they've opened (has a document_views row). Org docs the
       // caller never opened are excluded, mirroring the dashboard library.
@@ -758,15 +765,13 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const scope = parseScope(args.scope);
       const cursor = typeof args.cursor === 'string' && args.cursor.length > 0 ? args.cursor : undefined;
 
-      let cursorCreatedAt: Date | undefined;
       if (cursor) {
         const [cursorRow] = await db
-          .select({ createdAt: documents.createdAt })
+          .select({ id: documents.id })
           .from(documents)
           .where(eq(documents.id, cursor))
           .limit(1);
         if (!cursorRow) return err('bad_request', 'invalid cursor');
-        cursorCreatedAt = cursorRow.createdAt;
       }
 
       // Escape LIKE wildcards in the user query so they are matched literally.
@@ -775,9 +780,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const matchPredicate = sql`(${documents.title} ILIKE ${pattern} ESCAPE '\\' OR ${documents.description} ILIKE ${pattern} ESCAPE '\\')`;
       const scopePredicate =
         scope === 'mine' ? sql`${documents.uploaderId} = ${user.id}` : undefined;
-      const keysetPredicate = cursorCreatedAt
-        ? sql`(${documents.createdAt}, ${documents.id}) < (${cursorCreatedAt.toISOString()}::timestamptz, ${cursor}::uuid)`
-        : undefined;
+      const keysetPredicate = cursor ? documentKeyset(cursor) : undefined;
       // canRead filter: exclude private docs the caller cannot read.
       const canReadPredicate = sql`(${documents.visibility} = 'org' OR ${documents.uploaderId} = ${user.id} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id = ${user.id}))`;
 
@@ -900,15 +903,13 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const scope = parseScope(args.scope);
       const cursor = typeof args.cursor === 'string' && args.cursor.length > 0 ? args.cursor : undefined;
 
-      let cursorCreatedAt: Date | undefined;
       if (cursor) {
         const [cursorRow] = await db
-          .select({ createdAt: comments.createdAt })
+          .select({ id: comments.id })
           .from(comments)
           .where(eq(comments.id, cursor))
           .limit(1);
         if (!cursorRow) return err('bad_request', 'invalid cursor');
-        cursorCreatedAt = cursorRow.createdAt;
       }
 
       // db.execute returns TIMESTAMPTZ as either a Date or an ISO string
@@ -934,8 +935,12 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const toIso = (v: Date | string): string =>
         v instanceof Date ? v.toISOString() : new Date(v).toISOString();
 
-      const keyset = cursorCreatedAt
-        ? sql`AND (c.created_at, c.id) < (${cursorCreatedAt.toISOString()}::timestamptz, ${cursor}::uuid)`
+      // The cursor's created_at is read inside Postgres, not round-tripped
+      // through a JS Date: a Date keeps milliseconds and the column keeps
+      // microseconds, so comments written in the same millisecond as the
+      // cursor would fall off the next page.
+      const keyset = cursor
+        ? sql`AND (c.created_at, c.id) < ((SELECT cc.created_at FROM comments cc WHERE cc.id = ${cursor}::uuid), ${cursor}::uuid)`
         : sql``;
       const scopeFilter = scope === 'mine' ? sql`AND c.author_id = ${user.id}` : sql``;
       // canRead filter: exclude comments on private docs the caller can't read.
