@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -109,7 +109,7 @@ describe('purgeExpiredDocuments', () => {
         ...storage,
         async put(key: string, bytes: Uint8Array) { return storage.put(key, bytes); },
         async get(key: string) { return storage.get(key); },
-        async delete(key: string) {
+        async delete() {
           throw new Error('boom');
         },
       };

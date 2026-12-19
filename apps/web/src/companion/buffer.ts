@@ -13,8 +13,7 @@ export function createMessageBuffer<T>(cap: number): MessageBuffer<T> {
     },
     drain(sink) {
       while (items.length > 0) {
-        const next = items.shift()!;
-        sink(next);
+        for (const next of items.splice(0, 1)) sink(next);
       }
     },
     size() {

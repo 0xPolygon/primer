@@ -4,13 +4,15 @@ import { join } from 'node:path';
 
 import { describe, it, expect, vi } from 'vitest';
 
+import type * as ClientModule from '../db/client.ts';
+
 import { createApp } from '../app.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { CSRF_HEADERS } from '../test/harness.ts';
 
 vi.mock('../db/client.ts', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('../db/client.ts')>();
+  const orig = await importOriginal<typeof ClientModule>();
   return {
     ...orig,
     db: {

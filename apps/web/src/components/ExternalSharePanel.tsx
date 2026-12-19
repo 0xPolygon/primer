@@ -55,6 +55,7 @@ export function ExternalSharePanel({ docId }: Props) {
 
   if (share.isLoading || share.data === null) return null; // 403 → not a manager
   const data = share.data;
+  const shareUrl = data?.share ? `${window.location.origin}/share/${data.share.shareToken}` : null;
 
   // versions sorted newest-first by the API; [0] is the latest
   const versions = versionsQuery.data?.versions ?? [];
@@ -85,12 +86,12 @@ export function ExternalSharePanel({ docId }: Props) {
         </button>
       )}
 
-      {data?.share && (
+      {data?.share && shareUrl !== null && (
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <input
               readOnly
-              value={`${window.location.origin}/share/${data.share.shareToken}`}
+              value={shareUrl}
               className="flex-1 rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-2 py-1 text-xs"
               onFocus={(e) => e.currentTarget.select()}
             />
@@ -99,7 +100,7 @@ export function ExternalSharePanel({ docId }: Props) {
               title={copied ? 'Copied' : 'Copy link'}
               aria-label={copied ? 'Copied' : 'Copy link'}
               className={`rounded border border-neutral-300 dark:border-neutral-700 p-1.5 hover:bg-neutral-50 dark:hover:bg-neutral-800 ${copied ? 'text-green-600 dark:text-green-400' : ''}`}
-              onClick={() => void copyShareLink(`${window.location.origin}/share/${data.share!.shareToken}`)}
+              onClick={() => void copyShareLink(shareUrl)}
             >
               {copied ? <CheckIcon /> : <CopyIcon />}
             </button>
@@ -176,9 +177,9 @@ export function ExternalSharePanel({ docId }: Props) {
                 <span>
                   {r.email}
                   <span className="text-neutral-400 ml-2">
-                    {r.firstViewedAt === null
+                    {r.firstViewedAt === null || r.lastViewedAt === null
                       ? 'never viewed'
-                      : `${r.viewCount} view${r.viewCount === 1 ? '' : 's'}, last ${new Date(r.lastViewedAt!).toLocaleDateString()}`}
+                      : `${r.viewCount} view${r.viewCount === 1 ? '' : 's'}, last ${new Date(r.lastViewedAt).toLocaleDateString()}`}
                     {' · expires '}{new Date(r.expiresAt).toLocaleDateString()}
                   </span>
                 </span>

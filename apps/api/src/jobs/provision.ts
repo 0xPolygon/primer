@@ -96,10 +96,13 @@ export async function provision(spec: ProvisionSpec): Promise<ProvisionResult> {
     if (inserted.length > 0) changed = true;
     else {
       const [person] = await tx.select().from(users).where(eq(users.id, principal.id));
-      if (person!.provisionedAs !== principal.form) {
+      if (!person) {
+        throw new Error(`${principal.id} conflicted on insert but no account with that id could be read`);
+      }
+      if (person.provisionedAs !== principal.form) {
         throw new Error(`${principal.id} is an existing account provision did not create as a ${principal.form}: provision never names one`);
       }
-      if (person!.email !== principal.email || person!.displayName !== principal.name) {
+      if (person.email !== principal.email || person.displayName !== principal.name) {
         throw new Error(`${principal.id} was provisioned with another email or name: provision never changes them`);
       }
     }

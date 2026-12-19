@@ -285,7 +285,6 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
       // that causes just re-delivers rows the consumer dedupes).
       const sent = new Set<number>();
 
-      let keepalive: ReturnType<typeof setInterval> | undefined;
       let unsubscribe: () => void = () => {};
       let unwatch: () => void = () => {};
 
@@ -419,7 +418,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
           tickChecking = false;
         }
       };
-      keepalive = setInterval(() => {
+      const keepalive = setInterval(() => {
         void tick();
       }, keepaliveMs);
 

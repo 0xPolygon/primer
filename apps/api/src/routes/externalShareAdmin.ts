@@ -109,8 +109,8 @@ export function registerExternalShareAdminRoutes(
       viewCount: number; lastViewedAt: Date | string | null;
     }>;
 
-    const iso = (d: Date | string | null): string | null =>
-      d === null ? null : (d instanceof Date ? d : new Date(d)).toISOString();
+    const toIso = (d: Date | string): string => (d instanceof Date ? d : new Date(d)).toISOString();
+    const iso = (d: Date | string | null): string | null => (d === null ? null : toIso(d));
 
     const body: ExternalShareResponse = {
       emailEnabled,
@@ -124,8 +124,8 @@ export function registerExternalShareAdminRoutes(
       recipients: recipients.map((r) => ({
         id: r.id,
         email: r.email,
-        createdAt: iso(r.createdAt)!,
-        expiresAt: iso(r.expiresAt)!,
+        createdAt: toIso(r.createdAt),
+        expiresAt: toIso(r.expiresAt),
         revokedAt: iso(r.revokedAt),
         firstViewedAt: iso(r.firstViewedAt),
         viewCount: r.viewCount,

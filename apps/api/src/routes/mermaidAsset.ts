@@ -38,7 +38,7 @@ async function loadBundle(): Promise<string> {
 export function registerMermaidAssetRoute(
   app: Hono<{ Variables: AppVariables }>,
 ): void {
-  app.get(`/companion/${BUNDLE_FILENAME}`, async (c) => {
+  app.get(`/companion/${BUNDLE_FILENAME}`, async () => {
     const body = await loadBundle();
     return new Response(body, {
       status: 200,

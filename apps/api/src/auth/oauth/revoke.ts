@@ -1,4 +1,4 @@
-import type { Hono } from 'hono';
+import type { Env, Hono } from 'hono';
 
 import { sql } from 'drizzle-orm';
 
@@ -11,7 +11,7 @@ import { ACCESS_TOKEN_PREFIX, REFRESH_TOKEN_PREFIX, hashHex } from './tokens.ts'
  *  its rotation family with it, and the access tokens issued to that family.
  *  Other logins under the same grant keep working; the whole grant is revoked
  *  from Settings (DELETE /api/authorizations). */
-export function registerOAuthRevocationRoute(app: Hono): void {
+export function registerOAuthRevocationRoute<E extends Env>(app: Hono<E>): void {
   app.post('/oauth/revoke', async (c) => {
     const body = new URLSearchParams(await c.req.text());
     const token = body.get('token') ?? '';

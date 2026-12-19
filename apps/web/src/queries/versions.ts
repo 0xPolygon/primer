@@ -104,7 +104,7 @@ export function useEditVersionNote(versionId: string) {
     },
     onSuccess: () => {
       // We don't know the docId here; invalidate all versions queries.
-      qc.invalidateQueries({ queryKey: ['versions'] });
+      void qc.invalidateQueries({ queryKey: ['versions'] });
     },
   });
 }

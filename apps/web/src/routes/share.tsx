@@ -56,7 +56,7 @@ export function SharePage() {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const res = await shareApi(`/api/share/${shareToken}/session`);
         const body = (await res.json().catch(() => null)) as

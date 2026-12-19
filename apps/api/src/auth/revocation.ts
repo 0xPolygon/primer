@@ -1,11 +1,9 @@
-import type { Context } from 'hono';
-
 import { createHash } from 'node:crypto';
 
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AuthUser } from '../app.ts';
-import type { UserResolver } from './resolver.ts';
+import type { ResolverContext, UserResolver } from './resolver.ts';
 
 import { logger } from '../logger.ts';
 
@@ -43,18 +41,20 @@ export async function resolveFromHeaders(
    *  idle open connection would keep a session alive forever. */
   opts: { validateOnly?: boolean } = {},
 ): Promise<ResolvedAuth | null> {
-  const vars = new Map<string, unknown>();
-  if (opts.validateOnly) vars.set('validateOnly', true);
-  const shim = {
-    req: { header: (name: string) => headers.get(name) ?? undefined },
-    set: (key: string, value: unknown) => void vars.set(key, value),
-    get: (key: string) => vars.get(key),
-  } as unknown as Context<{ Variables: AppVariables }>;
+  const vars: Partial<AppVariables> = {};
+  if (opts.validateOnly) vars.validateOnly = true;
+  const shim: ResolverContext = {
+    req: { header: (name) => headers.get(name) ?? undefined },
+    set: (key, value) => {
+      vars[key] = value;
+    },
+    get: (key) => vars[key],
+  };
   const resolved = await resolver(shim);
   if (!resolved) return null;
-  const authMethod = (vars.get('authMethod') as ResolvedAuth['authMethod'] | undefined) ?? 'cookie';
+  const authMethod = vars.authMethod ?? 'cookie';
   const auth: ResolvedAuth = { user: resolved as AuthUser, authMethod };
-  const scopes = vars.get('tokenScopes') as readonly ApiTokenScope[] | undefined;
+  const scopes = vars.tokenScopes;
   if (scopes) auth.scopes = scopes;
   if (authMethod === 'bearer') auth.credentialHash = credentialHashOf(headers.get('authorization'));
   return auth;

@@ -174,7 +174,7 @@ function scrubCssText(css: string): string {
 // version. Runs on already-sanitized output so the only <style> blocks
 // present are ones we allowed.
 function scrubStyleBlocks(html: string): string {
-  return html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_match, attrs, body) => {
+  return html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_match: string, attrs: string, body: string) => {
     return `<style${attrs}>${scrubCssText(body)}</style>`;
   });
 }

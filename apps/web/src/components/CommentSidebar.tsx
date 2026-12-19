@@ -63,7 +63,7 @@ export function CommentSidebar({
     return window.localStorage.getItem(COLLAPSED_KEY) === '1';
   });
   const isControlled = controlledCollapsed !== undefined;
-  const collapsed = isControlled ? controlledCollapsed! : uncontrolledCollapsed;
+  const collapsed = controlledCollapsed ?? uncontrolledCollapsed;
   const setCollapsed = (next: boolean) => {
     if (isControlled) {
       onCollapsedChange?.(next);

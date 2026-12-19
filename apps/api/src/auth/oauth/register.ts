@@ -1,4 +1,4 @@
-import type { Hono } from 'hono';
+import type { Env, Hono } from 'hono';
 
 import { sanitizeLabel } from '../../lib/actors.ts';
 import { createClient, isRedirectUriAllowed } from './clients.ts';
@@ -8,7 +8,7 @@ const MAX_REDIRECT_URIS = 10;
 
 /** Client registration (RFC 7591) for allow-listed callbacks: public clients, auth code + PKCE only. */
 
-export function registerOAuthRegistrationRoute(app: Hono): void {
+export function registerOAuthRegistrationRoute<E extends Env>(app: Hono<E>): void {
   app.post('/oauth/register', async (c) => {
     let body: Record<string, unknown> = {};
     try {

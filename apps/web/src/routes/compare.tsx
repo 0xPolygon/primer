@@ -243,8 +243,8 @@ export default function ComparePage() {
           <button
             type="button"
             onClick={() => {
-              fromContent.refetch();
-              toContent.refetch();
+              void fromContent.refetch();
+              void toContent.refetch();
             }}
             className="mt-2 underline"
           >

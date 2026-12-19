@@ -122,5 +122,7 @@ export function describeScopes(fine: readonly ApiTokenScope[]): { bundles: Conse
 
 /** The bundle a fine scope belongs to. */
 export function bundleOf(fine: ApiTokenScope): ConsentScope {
-  return CONSENT_SCOPES.find((b) => SCOPE_BUNDLES[b].includes(fine))!;
+  const bundle = CONSENT_SCOPES.find((b) => SCOPE_BUNDLES[b].includes(fine));
+  if (!bundle) throw new Error(`scope ${fine} belongs to no bundle`);
+  return bundle;
 }

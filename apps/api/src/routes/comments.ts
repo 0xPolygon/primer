@@ -302,7 +302,8 @@ export function registerCommentRoutes(
 
     const dto = await loadThreadDTO(threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
-    const newComment = dto.comments.find((cm) => cm.id === commentId)!;
+    const newComment = dto.comments.find((cm) => cm.id === commentId);
+    if (!newComment) throw new Error(`comment ${commentId} was not found after it was inserted`);
     return c.json({ comment: newComment, thread: dto }, 201);
   });
 

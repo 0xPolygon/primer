@@ -49,6 +49,17 @@ describe('createMessageBuffer', () => {
     expect(sink2).not.toHaveBeenCalled();
   });
 
+  it('drains an undefined item like any other when T admits undefined', () => {
+    const buf = createMessageBuffer<number | undefined>(5);
+    buf.enqueue(1);
+    buf.enqueue(undefined);
+    buf.enqueue(2);
+    const sink = vi.fn();
+    buf.drain(sink);
+    expect(sink.mock.calls.map((c) => c[0])).toEqual([1, undefined, 2]);
+    expect(buf.size()).toBe(0);
+  });
+
   it('stops draining if the sink throws, preserving remaining entries', () => {
     const buf = createMessageBuffer<number>(5);
     buf.enqueue(1);

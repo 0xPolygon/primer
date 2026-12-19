@@ -1,4 +1,4 @@
-import type { Hono } from 'hono';
+import type { Env, Hono } from 'hono';
 
 import { CONSENT_SCOPES, LEGACY_OAUTH_SCOPE } from '@polygonlabs/primer-api-types';
 
@@ -8,7 +8,7 @@ export interface OAuthMetadataOptions {
   issuer: string; // e.g. https://primer.polygon.tools
 }
 
-export function registerOAuthMetadataRoutes(app: Hono, opts: OAuthMetadataOptions): void {
+export function registerOAuthMetadataRoutes<E extends Env>(app: Hono<E>, opts: OAuthMetadataOptions): void {
   const { issuer } = opts;
 
   app.get('/.well-known/oauth-authorization-server', (c) =>

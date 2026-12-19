@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
-import type { CommentDTO, CreateThreadRequest, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { AnchorData, CommentDTO, CreateThreadRequest, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
 
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 
@@ -161,7 +161,7 @@ function validateBody(raw: unknown): { ok: true; body: string } | { ok: false } 
   return { ok: true, body: trimmed };
 }
 
-function validateAnchor(raw: unknown): boolean {
+function validateAnchor(raw: unknown): raw is AnchorData {
   return isTextRangeAnchor(raw) || isElementPathAnchor(raw);
 }
 
@@ -306,7 +306,8 @@ export function registerThreadRoutes(
       return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
     }
 
-    if (!validateAnchor(payload.anchor)) {
+    const anchor = payload.anchor;
+    if (!validateAnchor(anchor)) {
       return c.json(
         { error: 'invalid_anchor', message: 'Anchor must be a TextRangeAnchor or ElementPathAnchor.' },
         400
@@ -371,7 +372,7 @@ export function registerThreadRoutes(
     const created = await createThread(user, {
       documentId: ctx.docId,
       versionId,
-      anchor: payload.anchor!,
+      anchor,
       body: bodyValidation.body,
       mentions: cleanedMentions,
     });

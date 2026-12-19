@@ -15,7 +15,7 @@ import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { users, documents, documentCollaborators, documentFolders } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
-import { asUser, asUserJson } from '../test/harness.ts';
+import { asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
 
 class NullNotifier implements Notifier {

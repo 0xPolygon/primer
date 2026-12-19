@@ -1,4 +1,4 @@
-import type { Context, Hono } from 'hono';
+import type { Context, Env, Hono } from 'hono';
 
 import { v7 as uuidv7 } from 'uuid';
 
@@ -76,7 +76,7 @@ export interface AuthorizeOptions {
   sessionCookieName: string;
 }
 
-export function registerOAuthAuthorizationRoutes(app: Hono, opts: AuthorizeOptions): void {
+export function registerOAuthAuthorizationRoutes<E extends Env>(app: Hono<E>, opts: AuthorizeOptions): void {
   app.get('/oauth/authorize', async (c) => {
     const url = new URL(c.req.url, 'http://x');
     const q = url.searchParams;

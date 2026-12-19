@@ -341,7 +341,9 @@ function CreateTokenForm({ placeholder, pending, error, mode, isServiceAccount =
         if (chosenExpiry === null) {
           onCreate({ name: trimmed, scopes });
         } else {
-          const days = EXPIRY_OPTIONS.find((o) => o.value === chosenExpiry)!.days;
+          const option = EXPIRY_OPTIONS.find((o) => o.value === chosenExpiry);
+          if (!option) return;
+          const days = option.days;
           onCreate({
             name: trimmed,
             scopes,

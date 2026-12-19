@@ -631,7 +631,7 @@ function DocumentPageInner() {
     // renders, so navigating on a stale list would land on the same version
     // and the button would do nothing.
     await queryClient.refetchQueries({ queryKey: ['versions', docId], exact: true });
-    navigate(`/d/${docId}`);
+    void navigate(`/d/${docId}`);
   };
 
   const composerPending = useMemo(
@@ -701,7 +701,7 @@ function DocumentPageInner() {
       </div>
     );
   }
-  if (!docQuery.data) return null;
+  if (!docQuery.data || !docId) return null;
 
   if (versionNotFound) {
     return (
@@ -724,7 +724,7 @@ function DocumentPageInner() {
   const { document } = docQuery.data;
 
   const headerActionsProps = {
-    docId: docId!,
+    docId,
     versions,
     currentVersionNumber,
     isViewingLatest,
@@ -738,7 +738,7 @@ function DocumentPageInner() {
     onExportComments: exportComments,
     onDelete: async () => {
       await deleteDoc.mutateAsync();
-      navigate('/');
+      void navigate('/');
     },
   };
 

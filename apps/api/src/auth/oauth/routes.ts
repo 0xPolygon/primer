@@ -1,4 +1,4 @@
-import type { Hono } from 'hono';
+import type { Env, Hono } from 'hono';
 
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
 import { registerOAuthMetadataRoutes } from './metadata.ts';
@@ -12,7 +12,7 @@ export interface OAuthRoutesDeps {
   sessionCookieName: string;
 }
 
-export function registerOAuthRoutes(app: Hono<any>, deps: OAuthRoutesDeps): void {
+export function registerOAuthRoutes<E extends Env>(app: Hono<E>, deps: OAuthRoutesDeps): void {
   // Rate limits — mounted per-endpoint so bucket keys stay scoped.
   app.use('/oauth/register', oauthRateLimitMiddleware({ capacity: 5, refillPerSecond: 1 / 60 }));
   app.use('/oauth/authorize', oauthRateLimitMiddleware({ capacity: 20, refillPerSecond: 1 / 3 }));
