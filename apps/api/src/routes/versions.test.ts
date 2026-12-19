@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
-import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
+import { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
@@ -249,7 +249,7 @@ describe('PATCH /api/versions/:versionId — refusals keep their exact status an
         body: JSON.stringify({ versionNote: '  padded  ' }),
       });
       expect(res.status).toBe(200);
-      expect(((await res.json()) as VersionSummaryDTO).versionNote).toBe('padded');
+      expect(VersionSummaryDTO.parse(await res.json()).versionNote).toBe('padded');
     });
   });
 });

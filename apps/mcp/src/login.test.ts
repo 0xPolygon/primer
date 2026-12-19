@@ -173,9 +173,9 @@ describe('sign-in responses are parsed, not trusted', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       jsonResponse({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth/authorize`, token_endpoint: 42 }),
     );
-    const err = await startLogin({ baseUrl: BASE, fetchImpl: fetchImpl }).catch((e) => e);
-    expect(err).toBeInstanceOf(PrimerApiError);
-    expect((err as Error).message).toMatch(/PRIMER_API_TOKEN/);
+    const login = startLogin({ baseUrl: BASE, fetchImpl: fetchImpl });
+    await expect(login).rejects.toBeInstanceOf(PrimerApiError);
+    await expect(login).rejects.toThrow(/PRIMER_API_TOKEN/);
   });
 
   it('a refusal whose error_description is not a string reports the status text', async () => {

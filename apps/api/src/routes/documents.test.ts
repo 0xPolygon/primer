@@ -5,8 +5,11 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
 
-import type { DocumentDetailResponse, UploadResponse, DocumentPatchRequest, AddVersionResponse, VersionsListResponse } from '@polygonlabs/primer-api-types';
+import type { DocumentDetailResponse, UploadResponse, DocumentPatchRequest, VersionsListResponse } from '@polygonlabs/primer-api-types';
+
+import { AddVersionResponse } from '@polygonlabs/primer-api-types';
 
 import type {App} from '../test/credentials.ts';
 
@@ -1074,7 +1077,7 @@ describe('PATCH /api/documents/:docId — refusals keep their exact status and b
   it('trims the title and clears a blank description', async () => {
     const res = await patchRaw(JSON.stringify({ title: '  Trimmed  ', description: '   ' }));
     expect(res.status).toBe(200);
-    const out = (await res.json()) as { title: string; description: string | null };
+    const out = z.object({ title: z.string(), description: z.string().nullable() }).parse(await res.json());
     expect(out.title).toBe('Trimmed');
     expect(out.description).toBeNull();
   });
@@ -1124,7 +1127,7 @@ describe('POST /api/documents/:docId/versions — form refusals keep their exact
     fd.append('versionNote', new Blob(['note'], { type: 'text/plain' }), 'note.txt');
     const res = await postForm(fd);
     expect(res.status).toBe(201);
-    const out = (await res.json()) as AddVersionResponse;
+    const out = AddVersionResponse.parse(await res.json());
     const [row] = await db.select({ versionNote: versions.versionNote }).from(versions).where(eq(versions.id, out.versionId));
     expect(row?.versionNote).toBeNull();
   });

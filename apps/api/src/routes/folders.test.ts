@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, it, expect } from 'vitest';
 
-import type { FolderDTO } from '@polygonlabs/primer-api-types';
+import { FolderDTO } from '@polygonlabs/primer-api-types';
 
 import type { Notifier } from '../notifications/notifier.ts';
 
@@ -269,7 +269,7 @@ describe('folder name refusals', () => {
         body: JSON.stringify({ name: `  ${'x'.repeat(60)}  ` }),
       });
       expect(res.status).toBe(201);
-      const body = (await res.json()) as FolderDTO;
+      const body = FolderDTO.parse(await res.json());
       expect(body.name).toBe('x'.repeat(60));
     });
   });

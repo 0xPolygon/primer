@@ -6,9 +6,9 @@ import { and, eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
-import type { CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
+import type { ThreadDTO } from '@polygonlabs/primer-api-types';
 
-import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
+import { COMMENT_UNDO_WINDOW_MS, CommentDTO } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
@@ -872,7 +872,7 @@ describe('comment writes — refusals', () => {
       const { commentId } = await seedDocVersionThread();
       const res = await send(app, { method: 'PATCH', path: `/api/comments/${commentId}`, raw: JSON.stringify({ body: '  edited  ' }) });
       expect(res.status).equal(200);
-      expect(((await res.json()) as CommentDTO).body).equal('edited');
+      expect(CommentDTO.parse(await res.json()).body).equal('edited');
     });
   });
 });

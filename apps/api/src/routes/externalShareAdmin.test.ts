@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
 
 import type { ExternalShareResponse, ExternalShareViewsResponse } from '@polygonlabs/primer-api-types';
 
@@ -292,7 +293,7 @@ describe('external share admin routes: request bodies', () => {
       const padded = `  ${'A'.repeat(310)}@X.COM  `;
       const res = await post(app, `/api/documents/${documentId}/external-share/recipients`, JSON.stringify({ email: padded }));
       expect(res.status).toBe(201);
-      const body = (await res.json()) as { recipient: { email: string } };
+      const body = z.object({ recipient: z.object({ email: z.string() }) }).parse(await res.json());
       expect(body.recipient.email).toBe(`${'a'.repeat(310)}@x.com`);
     });
   });
@@ -312,7 +313,7 @@ describe('external share admin routes: request bodies', () => {
         const before = Date.now();
         const res = await post(app, `/api/documents/${documentId}/external-share/recipients`, body);
         expect(res.status, body).toBe(201);
-        const { recipient } = (await res.json()) as { recipient: { expiresAt: string } };
+        const { recipient } = z.object({ recipient: z.object({ expiresAt: z.string() }) }).parse(await res.json());
         const offset = Date.parse(recipient.expiresAt) - before;
         expect(offset, body).toBeGreaterThanOrEqual(days * DAY_MS);
         expect(offset, body).toBeLessThan(days * DAY_MS + 60_000);

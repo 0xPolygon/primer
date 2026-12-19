@@ -6,9 +6,9 @@ import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import type {ApiTokenSummary, ApiTokensListResponse, CreateTokenResponse} from '@polygonlabs/primer-api-types';
+import type { ApiTokenSummary, ApiTokensListResponse } from '@polygonlabs/primer-api-types';
 
-import { FULL_ACCESS    } from '@polygonlabs/primer-api-types';
+import { CreateTokenResponse, FULL_ACCESS } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
@@ -505,7 +505,7 @@ describe('POST /api/tokens: request bodies', () => {
         body: JSON.stringify({ name: `  ${'n'.repeat(100)}  `, scopes: ['documents:delete', 'read', 'users:read'] }),
       });
       expect(res.status).toBe(201);
-      const { summary } = (await res.json()) as CreateTokenResponse;
+      const { summary } = CreateTokenResponse.parse(await res.json());
       expect(summary.name).toBe('n'.repeat(100));
       expect(summary.scopes).toEqual(['documents:read', 'users:read', 'documents:delete']);
     });

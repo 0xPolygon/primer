@@ -6,7 +6,9 @@ import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
-import type { ThreadsListResponse, ThreadDTO, CreateThreadRequest } from '@polygonlabs/primer-api-types';
+import type { ThreadsListResponse, CreateThreadRequest } from '@polygonlabs/primer-api-types';
+
+import { ThreadDTO } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
@@ -632,7 +634,7 @@ describe('POST /api/versions/:vid/threads — refusals', () => {
       const text = 'y'.repeat(5000);
       const res = await post(app, versionId, JSON.stringify({ anchor: ANCHOR, body: `  ${text}  ` }));
       expect(res.status).equal(201);
-      const thread = (await res.json()) as ThreadDTO;
+      const thread = ThreadDTO.parse(await res.json());
       expect(thread.comments[0].body).equal(text);
     });
   });
@@ -644,7 +646,7 @@ describe('POST /api/versions/:vid/threads — refusals', () => {
       const anchor = { ...ANCHOR, start: 'not-a-number', note: 'kept' };
       const res = await post(app, versionId, JSON.stringify({ anchor, body: 'hi' }));
       expect(res.status).equal(201);
-      const thread = (await res.json()) as ThreadDTO;
+      const thread = ThreadDTO.parse(await res.json());
       const [row] = await db.select({ anchor: threads.anchor }).from(threads).where(eq(threads.id, thread.id));
       expect(row.anchor).deep.equal(anchor);
     });

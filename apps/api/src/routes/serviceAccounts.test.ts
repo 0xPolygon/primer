@@ -8,13 +8,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 
 import type {
   ApiTokensListResponse,
-  CreateServiceAccountResponse,
-  CreateTokenResponse,
   MeResponse,
   ServiceAccountsListResponse,
 } from '@polygonlabs/primer-api-types';
 
-import { API_TOKEN_SCOPES } from '@polygonlabs/primer-api-types';
+import { API_TOKEN_SCOPES, CreateServiceAccountResponse, CreateTokenResponse } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { parseAdminEmails } from '../auth/admin.ts';
@@ -519,7 +517,7 @@ describe('service account request bodies', () => {
         body: JSON.stringify({ name: `  ${name}  ` }),
       });
       expect(res.status).toBe(201);
-      expect(((await res.json()) as CreateServiceAccountResponse).serviceAccount.name).toBe(name);
+      expect(CreateServiceAccountResponse.parse(await res.json()).serviceAccount.name).toBe(name);
     });
   });
 
@@ -578,13 +576,13 @@ describe('service account request bodies', () => {
         });
       const undated = await post({ name: '  undated  ', scopes: ['read'] });
       expect(undated.status).toBe(201);
-      const undatedSummary = ((await undated.json()) as CreateTokenResponse).summary;
+      const undatedSummary = CreateTokenResponse.parse(await undated.json()).summary;
       expect(undatedSummary).toMatchObject({ name: 'undated', expiresAt: null, scopes: ['documents:read', 'users:read'] });
 
       const chosen = new Date(Date.now() + 7 * 86_400_000).toISOString();
       const dated = await post({ name: 'dated', scopes: ['documents:read'], expiresAt: chosen });
       expect(dated.status).toBe(201);
-      expect(((await dated.json()) as CreateTokenResponse).summary.expiresAt).toBe(chosen);
+      expect(CreateTokenResponse.parse(await dated.json()).summary.expiresAt).toBe(chosen);
     });
   });
 });

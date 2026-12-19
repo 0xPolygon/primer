@@ -1,8 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { z } from 'zod';
 
-import type { CommentDTO, EventRowDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { CommentDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+
+import { EventRowDTO } from '@polygonlabs/primer-api-types';
 
 import type {App} from '../test/credentials.ts';
 
@@ -186,7 +189,7 @@ describe('Primer-Agent header refusals', () => {
         'primer-agent': '  researcher;   label="The \\"R\\" one"  ',
       });
       expect(res.status).toBe(201);
-      const [row] = ((await res.json()) as { events: EventRowDTO[] }).events;
+      const [row] = z.object({ events: z.array(EventRowDTO) }).parse(await res.json()).events;
       expect(row.via?.agent).toEqual({ id: 'researcher', label: 'The "R" one' });
     });
   });

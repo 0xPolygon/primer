@@ -6,7 +6,9 @@ import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
-import type { AuthorizationsListResponse, EventRowDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { EventRowDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+
+import { AuthorizationsListResponse } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
@@ -387,7 +389,7 @@ describe('authorization request bodies', () => {
         });
         expect({ kind, body, status: res.status, json: await res.json() }).toEqual({ kind, body, status: 400, json: expected });
       }
-      const listed = ((await (await app.request('/api/authorizations', { headers: asUser(s.userId) })).json()) as AuthorizationsListResponse)
+      const listed = AuthorizationsListResponse.parse(await (await app.request('/api/authorizations', { headers: asUser(s.userId) })).json())
         .authorizations;
       expect(listed.map((a) => [a.kind, a.label, a.scopes]).sort()).toEqual([
         ['api_key', 'padd', ['documents:read', 'users:read']],
@@ -403,7 +405,7 @@ describe('authorization request bodies', () => {
         app.request(`/api/authorizations/${kind}/${id}`, { method: 'PATCH', headers: asUserJson(s.userId), body: JSON.stringify(body) });
       expect((await patch('api_key', s.keyId, { label: '  my\u200b  key ' })).status).toBe(200);
       expect((await patch('oauth_grant', s.grantId, { scopes: ['read'] })).status).toBe(200);
-      const listed = ((await (await app.request('/api/authorizations', { headers: asUser(s.userId) })).json()) as AuthorizationsListResponse)
+      const listed = AuthorizationsListResponse.parse(await (await app.request('/api/authorizations', { headers: asUser(s.userId) })).json())
         .authorizations;
       expect(listed.map((a) => [a.kind, a.label, a.scopes]).sort()).toEqual([
         ['api_key', 'my key', ['documents:read', 'users:read']],
