@@ -54,8 +54,8 @@ describe('PrimerClient.whoami', () => {
 describe('PrimerClient.whoami flags', () => {
   it('keeps the admin and service-account flags the server sends', async () => {
     const me = { id: 'u1', email: 'alice@example.com', displayName: 'Alice', isAdmin: true, isServiceAccount: false };
-    const mockFetch = vi.fn(async () => jsonResponse(me, 200));
-    const client = makeClient(mockFetch as unknown as typeof fetch);
+    const mockFetch = vi.fn<typeof fetch>(async () => jsonResponse(me, 200));
+    const client = makeClient(mockFetch);
 
     expect(await client.whoami()).toEqual(me);
   });
@@ -492,7 +492,7 @@ describe('PrimerClient error bodies are parsed, not trusted', () => {
   it('ignores a JSON error body whose error is not a string and falls back to the status text', async () => {
     // A JSON-RPC-style body: `error` is an object. Taking it as the message
     // would surface "[object Object]" to the tool layer.
-    const mockFetch = vi.fn(
+    const mockFetch = vi.fn<typeof fetch>(
       async () =>
         new Response(JSON.stringify({ error: { code: -32000, message: 'rpc' } }), {
           status: 502,
@@ -500,15 +500,15 @@ describe('PrimerClient error bodies are parsed, not trusted', () => {
           headers: { 'content-type': 'application/json' },
         }),
     );
-    const client = makeClient(mockFetch as unknown as typeof fetch);
+    const client = makeClient(mockFetch);
     await expect(client.whoami()).rejects.toMatchObject({ code: 'bad_request', status: 502, message: 'Bad Gateway' });
   });
 });
 
 describe('PrimerClient success bodies are parsed with the endpoint schema', () => {
   it('a 2xx body that does not match names the operation and the first mismatched field', async () => {
-    const mockFetch = vi.fn(async () => jsonResponse({ id: 'u1', email: 'a@example.com' }, 200));
-    const client = makeClient(mockFetch as unknown as typeof fetch);
+    const mockFetch = vi.fn<typeof fetch>(async () => jsonResponse({ id: 'u1', email: 'a@example.com' }, 200));
+    const client = makeClient(mockFetch);
     await expect(client.whoami()).rejects.toMatchObject({
       name: 'PrimerApiError',
       code: 'bad_request',
@@ -518,8 +518,8 @@ describe('PrimerClient success bodies are parsed with the endpoint schema', () =
   });
 
   it('leaves the query string out of the operation it names', async () => {
-    const mockFetch = vi.fn(async () => jsonResponse({}, 200));
-    const client = makeClient(mockFetch as unknown as typeof fetch);
+    const mockFetch = vi.fn<typeof fetch>(async () => jsonResponse({}, 200));
+    const client = makeClient(mockFetch);
     await expect(client.lookupUser('reviewer@example.com')).rejects.toMatchObject({
       message: 'Unexpected response to GET /api/users/lookup: id does not match',
     });

@@ -22,7 +22,7 @@ const ISSUER = 'https://primer.example';
 /** The Primer server: metadata and the token endpoint. The browser's
  *  redirect to the loopback listener uses the real fetch. */
 function primer(token: () => Response = () => jsonResponse({ access_token: 'primer_at_abcdefgh', token_type: 'bearer', refresh_token: 'primer_rt_x', expires_in: 3600 })) {
-  return vi.fn(async (url: string, _init?: RequestInit) => {
+  return vi.fn<typeof fetch>(async (url) => {
     if (url === `${BASE}/.well-known/oauth-authorization-server`) {
       return jsonResponse({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth/authorize`, token_endpoint: `${ISSUER}/oauth/token` });
     }
@@ -170,10 +170,10 @@ describe('refresh', () => {
 
 describe('sign-in responses are parsed, not trusted', () => {
   it('server metadata with a non-string endpoint is treated as no OAuth', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
       jsonResponse({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth/authorize`, token_endpoint: 42 }),
     );
-    const err = await startLogin({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch }).catch((e) => e);
+    const err = await startLogin({ baseUrl: BASE, fetchImpl: fetchImpl }).catch((e) => e);
     expect(err).toBeInstanceOf(PrimerApiError);
     expect((err as Error).message).toMatch(/PRIMER_API_TOKEN/);
   });
@@ -185,7 +185,7 @@ describe('sign-in responses are parsed, not trusted', () => {
         statusText: 'Bad Request',
         headers: { 'content-type': 'application/json' },
       });
-    const login = await startLogin({ baseUrl: BASE, fetchImpl: primer(refusal) as unknown as typeof fetch });
+    const login = await startLogin({ baseUrl: BASE, fetchImpl: primer(refusal) });
     const q = new URL(login.url).searchParams;
     await fetch(`${q.get('redirect_uri')}?code=c&state=${q.get('state')}`);
     expect(await login.outcome).toEqual({ status: 'failed', message: 'Bad Request' });
@@ -202,8 +202,8 @@ describe('token responses follow RFC 6749', () => {
       },
       { path: storePath },
     );
-    const mockFetch = vi.fn(async () => jsonResponse({ access_token: 'new', token_type: 'bearer' }));
-    const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
+    const mockFetch = vi.fn<typeof fetch>(async () => jsonResponse({ access_token: 'new', token_type: 'bearer' }));
+    const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch };
     expect(await resolveFreshToken(opts)).toBe('new');
     expect((await loadToken(BASE, { path: storePath }))?.refreshToken).toBe('rt-1');
   });
@@ -211,7 +211,7 @@ describe('token responses follow RFC 6749', () => {
   it('a token response without token_type is refused', async () => {
     const login = await startLogin({
       baseUrl: BASE,
-      fetchImpl: primer(() => jsonResponse({ access_token: 'primer_at_abcdefgh' })) as unknown as typeof fetch,
+      fetchImpl: primer(() => jsonResponse({ access_token: 'primer_at_abcdefgh' })),
     });
     const q = new URL(login.url).searchParams;
     await fetch(`${q.get('redirect_uri')}?code=c&state=${q.get('state')}`);
