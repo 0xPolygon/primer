@@ -1,7 +1,15 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { call, fillPath, PERSONS, signIn, type Actor } from './client.ts';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import type { Actor } from './client.ts';
+import type { Answers, Difference, ExpectedRow } from './compare.ts';
+import type { Read } from './reads.ts';
+import type { Seeded } from './seed.ts';
+import type { OldVersion, Stack } from './stack.ts';
+
+import { call, fillPath, PERSONS, signIn } from './client.ts';
 import {
   ABSENT,
   compareUpgrade,
@@ -9,13 +17,10 @@ import {
   findEmptyReads,
   formatDifference,
   matchTable,
-  type Answers,
-  type Difference,
-  type ExpectedRow,
 } from './compare.ts';
-import { EMPTY_BY_DESIGN, NEW_ROUTE_READS, READS, REMOVED_ROUTE_READS, VOLATILE, readLabel, type Read } from './reads.ts';
-import { CONNECTOR, CREDENTIAL_NAMES, keyOf, seed, type Seeded } from './seed.ts';
-import { createStack, resolveOldVersion, type OldVersion, type Stack } from './stack.ts';
+import { EMPTY_BY_DESIGN, NEW_ROUTE_READS, READS, REMOVED_ROUTE_READS, VOLATILE, readLabel } from './reads.ts';
+import { CONNECTOR, CREDENTIAL_NAMES, keyOf, seed } from './seed.ts';
+import { createStack, resolveOldVersion } from './stack.ts';
 
 // Does the data the last release wrote through its API come through this
 // branch's migrations the way the table for that release step says?
@@ -247,11 +252,13 @@ describe('upgrade from the last release', () => {
 
   it('a person who signed in on the last release signs in again after the upgrade', async () => {
     if (!upgraded) throw new Error('the comparison above did not finish, so there is no upgraded version to sign in to');
+    if (!stack) throw new Error('the stack was not started, so there is no provider to sign in through');
     const { base, seeded } = upgraded;
+    const { provider } = stack;
     // Not the session from before: a new sign-in, which meets the user row the last release wrote.
     // signIn fails with what the callback answered when it cannot make the session.
     for (const person of PERSONS) {
-      const session = await signIn(base, person, stack!.provider);
+      const session = await signIn(base, person, provider);
       expect(session !== seeded.sessions[person], `a new session for ${person}`).toBe(true);
     }
     log('a person who signed in on the last release signs in again after the upgrade: passed');

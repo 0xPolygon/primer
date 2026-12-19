@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { compareUpgrade, findEmptyReads, type Answers, type ExpectedRow } from './compare.ts';
+
+import type { Answers, ExpectedRow } from './compare.ts';
+
+import { compareUpgrade, findEmptyReads } from './compare.ts';
 
 // The comparer is the oracle of the upgrade test: if it forgives, every run
 // passes. These cases pin the two directions of the match and the one way to pass.

@@ -4,7 +4,10 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { providerGet, type Provider } from './client.ts';
+
+import type { Provider } from './client.ts';
+
+import { providerGet } from './client.ts';
 import { PEOPLE } from './idp.ts';
 
 /**

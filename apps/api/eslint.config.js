@@ -121,6 +121,7 @@ export default defineConfig([
             'vitest.config.ts',
             'vitest.browser.config.ts',
             'vitest.image.config.ts',
+            'vitest.upgrade.config.ts',
             'image-tests/*.ts'
           ]
         }

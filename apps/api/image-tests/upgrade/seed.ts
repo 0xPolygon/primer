@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
-import { call, fillPath, PERSONS, signIn, type Actor, type Person, type Provider, type Reply } from './client.ts';
+
+import type { Actor, Person, Provider, Reply } from './client.ts';
+
+import { call, fillPath, PERSONS, signIn } from './client.ts';
 import { PEOPLE } from './idp.ts';
 
 /**

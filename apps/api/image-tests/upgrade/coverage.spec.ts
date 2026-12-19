@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+
 import { ROUTE_SCOPES, SESSION_ONLY } from '../../src/auth/scopes.ts';
 import { NEW_ROUTE_READS, NOT_READ, READS, readLabel } from './reads.ts';
 import { CREDENTIAL_NAMES } from './seed.ts';
