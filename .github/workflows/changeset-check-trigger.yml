@@ -10,4 +10,4 @@ permissions:
 
 jobs:
   check:
-    uses: 0xPolygon/pipelines/.github/workflows/apps-changeset-check.yml@04f6373c6a0197562386116d2c1b0f4139be18e7 # main @ 2026-11-17
+    uses: 0xPolygon/pipelines/.github/workflows/apps-changeset-check.yml@d50c56932587db8d39504abc59e19a4a2c1122b5 # main @ 2026-11-17
