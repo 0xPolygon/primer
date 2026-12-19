@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { ApiErrorBody } from './errors.js';
 import {
   AddExternalRecipientResponse,
   AddVersionResponse,
   AdminStatsResponse,
   AuthorizationsListResponse,
+  Collaborator,
   CollaboratorsListResponse,
   CreateCommentResponse,
   CreateExternalShareResponse,
@@ -278,6 +280,88 @@ describe('response schemas refuse malformed bodies', () => {
   for (const [name, schema, body] of cases) {
     it(name, () => {
       expect(schema.safeParse(body).success).equal(false);
+    });
+  }
+});
+
+// The MCP server is published separately from the API, so it must read what
+// the last release, @primer/api 0.5.0 (release commit ba7f9136), sends. Each
+// body below is built from that release's route; the file:line is at ba7f9136.
+// These cover every schema apps/mcp/src/client.ts and login.ts parse.
+describe('response schemas read the bodies @primer/api 0.5.0 sends', () => {
+  const comment050 = {
+    // apps/api/src/routes/threads.ts:92-102 (commentToDTO): no `via`.
+    id: 'c-1',
+    threadId: 'th-1',
+    authorId: 'u-1',
+    authorDisplayName: 'Ada',
+    body: 'hello',
+    createdAt: T,
+    updatedAt: null,
+    deletedAt: null,
+    mentions: []
+  };
+  const thread050 = {
+    // apps/api/src/routes/threads.ts:105-117 (threadToDTO): no `resolvedVia`.
+    id: 'th-1',
+    versionId: 'v-1',
+    anchor: { type: 'text-range', selectorText: 'hello', start: 0, end: 5 },
+    resolvedAt: null,
+    resolvedBy: null,
+    resolvedByDisplayName: null,
+    createdAt: T,
+    comments: [comment050]
+  };
+  const eventRow050 = {
+    // apps/api/src/lib/events.ts:294-309 (rowToDTO): no `via`; versionId only
+    // when the writer declared one.
+    id: 42,
+    documentId: 'doc-1',
+    authorId: 'u-1',
+    audience: 'collaborators',
+    namespace: 'primer.test',
+    type: 'noted',
+    payload: { ok: true },
+    createdAt: T
+  };
+
+  const cases: Array<[string, { safeParse: (v: unknown) => { success: boolean } }, unknown]> = [
+    // apps/api/src/routes/me.ts:12-18: no isServiceAccount.
+    ['MeResponse (whoami), me.ts:12', MeResponse, { id: 'u-1', email: 'a@x.test', displayName: 'Ada', isAdmin: false }],
+    // apps/api/src/routes/documents.ts:76-107.
+    ['DocumentDetailResponse, documents.ts:76', DocumentDetailResponse, { document: { ...summary, externallyShared: false }, latestVersion: version, myRole: 'editor' }],
+    // apps/api/src/routes/documents.ts:338-350.
+    ['VersionsListResponse, documents.ts:338', VersionsListResponse, { versions: [version] }],
+    // apps/api/src/routes/threads.ts:259-262.
+    ['ThreadsListResponse, threads.ts:259', ThreadsListResponse, { threads: [thread050, { ...thread050, id: 'th-2', resolvedAt: T, resolvedBy: 'u-1', resolvedByDisplayName: 'Ada', comments: [{ ...comment050, deletedAt: T, body: '' }] }], asOf: T }],
+    // apps/api/src/routes/upload.ts:112.
+    ['UploadResponse, upload.ts:112', UploadResponse, { documentId: 'doc-1', versionId: 'v-1', url: '/d/doc-1' }],
+    // apps/api/src/routes/documents.ts:470-475.
+    ['AddVersionResponse, documents.ts:470', AddVersionResponse, { versionId: 'v-2', versionNumber: 2, url: '/d/doc-1' }],
+    // apps/api/src/routes/events.ts:194 with lib/events.ts:491.
+    ['EventsListResponse, events.ts:194', EventsListResponse, { events: [eventRow050, { ...eventRow050, id: 43, versionId: 'v-1' }], nextPageToken: 'p' }],
+    // apps/api/src/routes/events.ts:130.
+    ['SendEventsResponse, events.ts:130', SendEventsResponse, { events: [eventRow050] }],
+    // apps/api/src/routes/users.ts:44.
+    ['UserLookupResponse, users.ts:44', UserLookupResponse, { id: 'u-2' }],
+    // apps/api/src/routes/collaborators.ts:159-166.
+    ['Collaborator, collaborators.ts:159', Collaborator, { userId: 'u-2', displayName: 'Bo', role: 'commenter', grantedBy: 'u-1', createdAt: T }],
+    // apps/api/src/routes/tokens.ts:50.
+    ['OkResponse, tokens.ts:50', OkResponse, { ok: true }],
+    // apps/api/src/routes/documents.ts:42 and routes/events.ts:115.
+    ['ApiErrorBody, documents.ts:42', ApiErrorBody, { error: 'not_found' }],
+    ['ApiErrorBody with a message, events.ts:115', ApiErrorBody, { error: 'bad_request', message: 'm' }],
+    // apps/api/src/auth/oauth/metadata.ts:11-22.
+    ['OAuthServerMetadata, metadata.ts:11', OAuthServerMetadata, { issuer: 'https://p.test', authorization_endpoint: 'https://p.test/oauth/authorize', token_endpoint: 'https://p.test/oauth/token', registration_endpoint: 'https://p.test/oauth/register', revocation_endpoint: 'https://p.test/oauth/revoke', response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], scopes_supported: ['primer'] }],
+    // apps/api/src/auth/oauth/token.ts:119-125 and 201-207.
+    ['OAuthTokenResponse, token.ts:119', OAuthTokenResponse, { access_token: 'a', token_type: 'bearer', expires_in: 3600, refresh_token: 'r', scope: 'primer' }],
+    // apps/api/src/auth/oauth/token.ts:21.
+    ['OAuthErrorBody, token.ts:21', OAuthErrorBody, { error: 'invalid_grant', error_description: 'd' }]
+  ];
+
+  for (const [name, schema, body] of cases) {
+    it(name, () => {
+      expect(schema.safeParse(body).success).equal(true);
     });
   }
 });

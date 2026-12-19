@@ -104,8 +104,8 @@ export type UserDTO = z.infer<typeof UserDTO>;
 export const MeResponse = UserDTO.extend({
   isAdmin: z.boolean(),
   /** users.is_service_account: a principal of which no single key or grant
-   *  holds full access (D11). */
-  isServiceAccount: z.boolean()
+   *  holds full access (D11). Absent from servers before the field existed. */
+  isServiceAccount: z.boolean().optional()
 });
 
 export type MeResponse = z.infer<typeof MeResponse>;
@@ -319,7 +319,8 @@ export const CommentDTO = z.object({
   updatedAt: z.string().nullable(),
   deletedAt: z.string().nullable(),
   mentions: z.array(z.string()),
-  via: ProvenanceDTO.nullable()
+  /** Absent from servers before provenance existed. */
+  via: ProvenanceDTO.nullish()
 });
 
 export type CommentDTO = z.infer<typeof CommentDTO>;
@@ -331,7 +332,8 @@ export const ThreadDTO = z.object({
   resolvedAt: z.string().nullable(),
   resolvedBy: z.string().nullable(),
   resolvedByDisplayName: z.string().nullable(),
-  resolvedVia: ProvenanceDTO.nullable(),
+  /** Absent from servers before provenance existed. */
+  resolvedVia: ProvenanceDTO.nullish(),
   createdAt: z.string(),
   comments: z.array(CommentDTO)
 });
@@ -534,8 +536,9 @@ export const ServiceAccountSummary = z.object({
   createdAt: z.string(),
   /** The server's own answer to whether an admin may mint a key for this
    *  account. False for a principal that signs in through the identity
-   *  provider: it makes its keys in its own session. */
-  canMintKeys: z.boolean(),
+   *  provider: it makes its keys in its own session. Absent from servers
+   *  before the field existed. */
+  canMintKeys: z.boolean().optional(),
   /** Every token of the account, revoked ones included, newest first. */
   tokens: z.array(ApiTokenSummary)
 });
@@ -667,7 +670,8 @@ export const EventRowDTO = z.object({
   type: z.string(),
   payload: z.unknown(),
   createdAt: z.string(),
-  via: ProvenanceDTO.nullable()
+  /** Absent from servers before provenance existed. */
+  via: ProvenanceDTO.nullish()
 });
 
 export type EventRowDTO = z.infer<typeof EventRowDTO>;
