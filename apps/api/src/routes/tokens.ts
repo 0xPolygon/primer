@@ -2,14 +2,19 @@ import type { Hono } from 'hono';
 
 import type { ApiTokensListResponse } from '@polygonlabs/primer-api-types';
 
+import { CreateTokenRequest } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
 
 import { isFlaggedServiceAccount } from '../auth/serviceAccountRule.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
+import { validateJsonBody } from '../lib/validate.ts';
 import {
+  CREATE_TOKEN_MALFORMED,
+  createTokenRefusal,
   listTokensForUser,
   mintTokenForUser,
-  parseCreateTokenBody,
+  resolveCreateToken,
   revokeTokenForUser,
 } from './tokenSummary.ts';
 
@@ -25,20 +30,19 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
   // itself (the local MCP server's logout).
   app.post('/api/tokens', sessionOnly, async (c) => {
     const user = c.get('user');
-    let raw: unknown;
-    try {
-      raw = await c.req.json();
-    } catch {
-      return c.json({ error: 'invalid_name' }, 400);
-    }
+    const parsed = await validateJsonBody(c, {
+      schema: CreateTokenRequest,
+      malformed: CREATE_TOKEN_MALFORMED,
+      invalid: createTokenRefusal,
+    });
+    if (!parsed.ok) return parsed.response;
     // A person's key defaults to 90 days. A service account's own key has no expiry
     // unless one is given, like a key an admin makes for one (D5, D11).
-    const parsed = parseCreateTokenBody(raw, { defaultExpiry: !(await isFlaggedServiceAccount(user.id)) });
-    if (!parsed.ok) {
-      return c.json({ error: parsed.error }, 400);
-    }
+    const { scopes, expiresAt } = resolveCreateToken(parsed.data, {
+      defaultExpiry: !(await isFlaggedServiceAccount(user.id)),
+    });
 
-    const result = await mintTokenForUser(user.id, parsed.name, parsed.scopes, parsed.expiresAt);
+    const result = await mintTokenForUser(user.id, parsed.data.name, scopes, expiresAt);
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
     }

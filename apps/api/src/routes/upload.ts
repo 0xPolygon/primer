@@ -4,12 +4,15 @@ import { v7 as uuidv7 } from 'uuid';
 
 import type { UploadResponse } from '@polygonlabs/primer-api-types';
 
+import { UploadForm } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables, AppDeps } from '../app.ts';
 
 import { insufficientScope, tokenScopes } from '../auth/scopes.ts';
 import { documents, versions } from '../db/schema.ts';
 import { transactionWithRecord } from '../lib/events.ts';
 import { resolveCreateVisibility } from '../lib/permissions.ts';
+import { validate } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
@@ -21,22 +24,23 @@ export function registerUploadRoute(
 ): void {
   app.post('/api/upload', async (c) => {
     const user = c.get('user');
-    const form = await c.req.parseBody();
-    const file = form['file'];
-    const title = typeof form['title'] === 'string' ? form['title'] : '';
-    const description =
-      typeof form['description'] === 'string' ? form['description'] : undefined;
-    const requested = form['visibility'];
-    if (requested !== undefined && requested !== 'org' && requested !== 'private') {
-      return c.json({ error: 'invalid_body', message: "visibility must be 'org' or 'private'" }, 400);
-    }
+    const form = await validate(c, {
+      schema: UploadForm,
+      value: await c.req.parseBody(),
+      refusal: {
+        status: 400,
+        body: { error: 'invalid_body', message: "visibility must be 'org' or 'private'" }
+      }
+    });
+    if (!form.ok) return form.response;
+    const { file, title, description, visibility: requested } = form.data;
     const visibility = resolveCreateVisibility(user, tokenScopes(c), requested);
     if (typeof visibility !== 'string') return insufficientScope(c, visibility.missing);
 
     let bytes: Uint8Array | undefined;
     let filename = '';
     let contentType: string | undefined;
-    if (file instanceof File) {
+    if (file) {
       bytes = new Uint8Array(await file.arrayBuffer());
       filename = file.name;
       contentType = file.type === '' ? undefined : file.type;

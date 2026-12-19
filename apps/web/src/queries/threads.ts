@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import type { ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import { ThreadsListResponse } from '@polygonlabs/primer-api-types';
 
 import { api } from '../lib/fetch.ts';
 
@@ -35,7 +35,7 @@ async function fetchConditional(
     throw new Error(`threads fetch failed: ${res.status}`);
   }
 
-  const data = (await res.json()) as ThreadsListResponse;
+  const data = ThreadsListResponse.parse(await res.json());
   const etag = res.headers.get('etag');
   if (etag) etagByVersion.set(versionId, etag);
   return { data, etag };

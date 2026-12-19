@@ -1,14 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type {
-  CreateServiceAccountRequest,
-  CreateServiceAccountResponse,
-  AuthorizationsListResponse,
   AuthorizationSummary,
+  CreateServiceAccountRequest,
   CreateTokenRequest,
+  UpdateAuthorizationRequest,
+} from '@polygonlabs/primer-api-types';
+
+import {
+  AuthorizationsListResponse,
+  CreateServiceAccountResponse,
   CreateTokenResponse,
   ServiceAccountsListResponse,
-  UpdateAuthorizationRequest,
 } from '@polygonlabs/primer-api-types';
 
 import { parseApiError } from '../lib/apiError.ts';
@@ -24,7 +27,7 @@ async function createToken(path: string, body: CreateTokenRequest): Promise<Crea
     const text = await res.text().catch(() => '');
     throw new Error(`create failed: ${res.status} ${text}`);
   }
-  return (await res.json()) as CreateTokenResponse;
+  return CreateTokenResponse.parse(await res.json());
 }
 
 async function revokeToken(path: string): Promise<void> {
@@ -42,7 +45,7 @@ export function useAuthorizations() {
     queryFn: async (): Promise<AuthorizationsListResponse> => {
       const res = await api('/api/authorizations');
       if (!res.ok) throw new Error(`authorizations fetch failed: ${res.status}`);
-      return (await res.json()) as AuthorizationsListResponse;
+      return AuthorizationsListResponse.parse(await res.json());
     },
     refetchOnWindowFocus: false,
   });
@@ -100,7 +103,7 @@ export function useServiceAccounts(enabled: boolean) {
     queryFn: async (): Promise<ServiceAccountsListResponse> => {
       const res = await api('/api/service-accounts');
       if (!res.ok) throw new Error(`service accounts fetch failed: ${res.status}`);
-      return (await res.json()) as ServiceAccountsListResponse;
+      return ServiceAccountsListResponse.parse(await res.json());
     },
     enabled,
     refetchOnWindowFocus: false,
@@ -118,7 +121,7 @@ export function useCreateServiceAccount() {
         body: JSON.stringify(req),
       });
       if (!res.ok) throw await parseApiError(res);
-      return (await res.json()) as CreateServiceAccountResponse;
+      return CreateServiceAccountResponse.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY });

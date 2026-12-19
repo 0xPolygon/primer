@@ -80,7 +80,7 @@ function escapeMarkdown(s: string): string {
 }
 
 /** The principal first, then the authorization and agent labels (D9). */
-function formatAuthor(name: string, via: ProvenanceDTO | null): string {
+function formatAuthor(name: string, via: ProvenanceDTO | null | undefined): string {
   const extra: string[] = [];
   if (via?.kind === 'api_key' || via?.kind === 'oauth_grant') {
     extra.push(`via ${escapeMarkdown(via.label || (via.kind === 'api_key' ? 'an API key' : 'an app'))}`);
@@ -113,7 +113,7 @@ function formatCommentsMarkdown(
     if (isTextRangeAnchor(anchor)) {
       quote = anchor.selectorText;
     } else if (isElementPathAnchor(anchor)) {
-      quote = anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
+      quote = typeof anchor.innerText === 'string' && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
     } else {
       quote = '(no quote)';
     }

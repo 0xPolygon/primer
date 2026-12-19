@@ -44,37 +44,40 @@ import { streamSSE } from 'hono/streaming';
 import type {EventRowDTO, EventsListResponse, SendEventsResponse} from '@polygonlabs/primer-api-types';
 
 import {
-
-
-
+  EventIdCursor,
+  EventNamespaceFilter,
+  EventsPageLimit,
+  EventTypeFilter,
   MAX_EVENT_PAYLOAD_BYTES,
-  MAX_EVENTS_PER_BATCH
+  MAX_EVENTS_PER_BATCH,
+  SendEventsRequest
 } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import type {OpenedWith} from '../auth/revocation.ts';
-import type {EventReadIdentity} from '../lib/events.ts';
+import type {EventFilters, EventReadIdentity} from '../lib/events.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { credentialHashOf, stillResolves, watchAccess  } from '../auth/revocation.ts';
 import {
   DEFAULT_EVENTS_PAGE_SIZE,
   MAX_EVENTS_PAGE_SIZE,
   decodePageToken,
+  eventBatchRefusalMessage,
   eventMatchesFilters,
   findForeignVersionIds,
   gateEventAccess as gate,
   identityMayReadEvent,
   insertEventBatch,
   listEvents,
-  parseSince,
   publishDocEvents,
   subscribeDocEvents,
-  validateEventBatch,
-  validateEventFilters,
+  toValidatedEvents,
   validateVersionFilter
 
 } from '../lib/events.ts';
+import { validate } from '../lib/validate.ts';
 
 // Coarse request-body cap so an authenticated collaborator cannot make the
 // node adapter buffer an oversized body before the handler runs. The precise
@@ -84,6 +87,24 @@ import {
 // headroom, so a valid max batch never trips it while an abusive body is
 // rejected before it is fully read.
 const MAX_EVENTS_BODY_BYTES = MAX_EVENTS_PER_BATCH * (MAX_EVENT_PAYLOAD_BYTES + 4 * 1024);
+
+// The answers the list and stream give a malformed query parameter.
+const BAD_SINCE: Refusal = {
+  status: 400,
+  body: { error: 'bad_request', message: 'since must be a non-negative integer id' },
+};
+const BAD_NAMESPACE: Refusal = {
+  status: 400,
+  body: { error: 'bad_request', message: 'namespace must be exact (e.g. "example") or a subtree glob (e.g. "example/*")' },
+};
+const BAD_TYPE: Refusal = {
+  status: 400,
+  body: { error: 'bad_request', message: 'type must be a single lowercase kebab name' },
+};
+const BAD_LIMIT: Refusal = {
+  status: 400,
+  body: { error: 'bad_request', message: `limit must be 1..${MAX_EVENTS_PAGE_SIZE}` },
+};
 
 export interface EventRoutesDeps {
   /** Re-resolves an open stream's credentials on a recheck (auth/revocation.ts). */
@@ -119,17 +140,25 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
     // 403 (not 404).
     if (!g.mayWrite) return c.json({ error: 'forbidden' }, 403);
 
-    let raw: unknown;
+    // The body is read here rather than through validateJsonBody because the
+    // refusal message reads the raw body (see eventBatchRefusalMessage).
+    let rawBody: unknown;
     try {
-      raw = await c.req.json();
+      rawBody = await c.req.json();
     } catch {
       return c.json({ error: 'invalid_body', message: 'JSON parse failed' }, 400);
     }
-    const validated = validateEventBatch(raw);
-    if (!validated.ok) {
-      return c.json({ error: 'bad_request', message: validated.message }, 400);
-    }
-    const versionIds = validated.events.flatMap((e) => (e.versionId === null ? [] : [e.versionId]));
+    const parsed = await validate(c, {
+      schema: SendEventsRequest,
+      value: rawBody,
+      refusal: (error) => ({
+        status: 400,
+        body: { error: 'bad_request', message: eventBatchRefusalMessage({ error, input: rawBody }) },
+      }),
+    });
+    if (!parsed.ok) return parsed.response;
+    const events = toValidatedEvents(parsed.data.events);
+    const versionIds = events.flatMap((e) => (e.versionId === null ? [] : [e.versionId]));
     const foreign = await findForeignVersionIds(documentId, versionIds);
     if (foreign.length > 0) {
       return c.json(
@@ -138,7 +167,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
       );
     }
 
-    const rows = await insertEventBatch(documentId, user, validated.events);
+    const rows = await insertEventBatch(documentId, user, events);
     // After commit — the rows are visible, so a listener that re-reads sees
     // at least what it is being pushed (at-least-once, duplicates legal).
     publishDocEvents(documentId, rows);
@@ -163,23 +192,25 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
     const g = await gate(documentId, user.id);
     if (g.status === 'not_found') return c.json({ error: 'not_found' }, 404);
 
-    const sinceParsed = parseSince(c.req.query('since'));
-    if (!sinceParsed.ok) {
-      return c.json({ error: 'bad_request', message: 'since must be a non-negative integer id' }, 400);
-    }
-    const filterParsed = validateEventFilters({
-      namespace: c.req.query('namespace'),
-      type: c.req.query('type'),
+    const since = await validate(c, { schema: EventIdCursor.optional(), value: c.req.query('since'), refusal: BAD_SINCE });
+    if (!since.ok) return since.response;
+    const namespace = await validate(c, {
+      schema: EventNamespaceFilter.optional(),
+      value: c.req.query('namespace'),
+      refusal: BAD_NAMESPACE,
     });
-    if (!filterParsed.ok) {
-      return c.json({ error: 'bad_request', message: filterParsed.message }, 400);
-    }
+    if (!namespace.ok) return namespace.response;
+    const type = await validate(c, { schema: EventTypeFilter.optional(), value: c.req.query('type'), refusal: BAD_TYPE });
+    if (!type.ok) return type.response;
+    const filters: EventFilters = {};
+    if (namespace.data !== undefined) filters.namespace = namespace.data;
+    if (type.data !== undefined) filters.type = type.data;
     const versionFilter = await validateVersionFilter(documentId, c.req.query('versionId'));
     if (!versionFilter.ok) {
       return c.json({ error: 'bad_request', message: 'versionId must be a version of this document' }, 400);
     }
 
-    let afterId: number | null = sinceParsed.since;
+    let afterId: number | null = since.data ?? null;
     const pageToken = c.req.query('pageToken');
     if (pageToken !== undefined) {
       const fromToken = decodePageToken(pageToken);
@@ -191,19 +222,14 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
       afterId = afterId === null ? fromToken : Math.max(afterId, fromToken);
     }
 
-    const rawLimit = c.req.query('limit');
-    let limit = DEFAULT_EVENTS_PAGE_SIZE;
-    if (rawLimit !== undefined) {
-      if (!/^\d{1,4}$/.test(rawLimit) || Number(rawLimit) < 1) {
-        return c.json({ error: 'bad_request', message: `limit must be 1..${MAX_EVENTS_PAGE_SIZE}` }, 400);
-      }
-      limit = Math.min(Number(rawLimit), MAX_EVENTS_PAGE_SIZE);
-    }
+    const rawLimit = await validate(c, { schema: EventsPageLimit.optional(), value: c.req.query('limit'), refusal: BAD_LIMIT });
+    if (!rawLimit.ok) return rawLimit.response;
+    const limit = Math.min(rawLimit.data ?? DEFAULT_EVENTS_PAGE_SIZE, MAX_EVENTS_PAGE_SIZE);
 
     const page = await listEvents({
       documentId,
       identity: g.identity,
-      filters: filterParsed.filters,
+      filters,
       afterId,
       versionId: versionFilter.versionId,
       limit,
@@ -227,25 +253,27 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
     const g = await gate(documentId, user.id);
     if (g.status === 'not_found') return c.json({ error: 'not_found' }, 404);
 
-    const sinceParsed = parseSince(c.req.query('since'));
-    if (!sinceParsed.ok) {
-      return c.json({ error: 'bad_request', message: 'since must be a non-negative integer id' }, 400);
-    }
-    const filterParsed = validateEventFilters({
-      namespace: c.req.query('namespace'),
-      type: c.req.query('type'),
+    const since = await validate(c, { schema: EventIdCursor.optional(), value: c.req.query('since'), refusal: BAD_SINCE });
+    if (!since.ok) return since.response;
+    const namespace = await validate(c, {
+      schema: EventNamespaceFilter.optional(),
+      value: c.req.query('namespace'),
+      refusal: BAD_NAMESPACE,
     });
-    if (!filterParsed.ok) {
-      return c.json({ error: 'bad_request', message: filterParsed.message }, 400);
-    }
+    if (!namespace.ok) return namespace.response;
+    const type = await validate(c, { schema: EventTypeFilter.optional(), value: c.req.query('type'), refusal: BAD_TYPE });
+    if (!type.ok) return type.response;
+    const filters: EventFilters = {};
+    if (namespace.data !== undefined) filters.namespace = namespace.data;
+    if (type.data !== undefined) filters.type = type.data;
 
     // Last-Event-ID (EventSource reconnect) and ?since are both resume
     // hints; take the highest. A malformed Last-Event-ID is ignored rather
     // than rejected — the browser sets it, not the caller.
-    let resumeFrom: number | null = sinceParsed.since;
-    const lastEventId = c.req.header('Last-Event-ID');
-    if (lastEventId !== undefined && /^\d{1,18}$/.test(lastEventId)) {
-      const n = Number(lastEventId);
+    let resumeFrom: number | null = since.data ?? null;
+    const lastEventId = EventIdCursor.safeParse(c.req.header('Last-Event-ID'));
+    if (lastEventId.success) {
+      const n = lastEventId.data;
       resumeFrom = resumeFrom === null ? n : Math.max(resumeFrom, n);
     }
 
@@ -254,7 +282,6 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
     // (see `recheck` and `drain` below), never by a shared mutable value a
     // slower, older check could overwrite.
     const connectIdentity = g.identity;
-    const filters = filterParsed.filters;
     const keepaliveMs = Number(process.env.EVENTS_SSE_KEEPALIVE_MS ?? 25_000);
     // The credential the stream was opened with: every recheck re-resolves it,
     // so a revoked key, grant or session closes the stream.

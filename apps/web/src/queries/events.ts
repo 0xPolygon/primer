@@ -1,6 +1,8 @@
 import { useMutation } from '@tanstack/react-query';
 
-import type { EventInput, SendEventsResponse } from '@polygonlabs/primer-api-types';
+import type { EventInput } from '@polygonlabs/primer-api-types';
+
+import { ApiErrorBody, SendEventsResponse } from '@polygonlabs/primer-api-types';
 
 import { api } from '../lib/fetch.ts';
 
@@ -21,14 +23,14 @@ export function useSendEvents(docId: string) {
       if (!res.ok) {
         let message = `HTTP ${res.status}`;
         try {
-          const body = (await res.json()) as { error?: string; message?: string };
-          message = body.message ?? body.error ?? message;
+          const body = ApiErrorBody.parse(await res.json());
+          message = body.message ?? body.error;
         } catch {
           // keep the HTTP status message
         }
         throw new Error(message);
       }
-      return (await res.json()) as SendEventsResponse;
+      return SendEventsResponse.parse(await res.json());
     },
   });
 }

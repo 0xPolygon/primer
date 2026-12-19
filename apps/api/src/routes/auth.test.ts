@@ -13,6 +13,7 @@ import { db } from '../db/client.ts';
 import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { decodeState } from './auth.ts';
 
 async function withAppForAuth<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-'));
@@ -85,6 +86,22 @@ describe('GET /auth/callback', () => {
       });
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toBe('invalid_state');
+    });
+  });
+
+  it('refuses a state cookie that does not decode to the sign-in state', async () => {
+    await withAppForAuth(async (app) => {
+      const missingField = Buffer.from(JSON.stringify({ state: 'mock-state', nonce: 'n', codeVerifier: 'c' })).toString('base64url');
+      const jsonNull = Buffer.from('null').toString('base64url');
+      const notJson = Buffer.from('not json').toString('base64url');
+      for (const value of [missingField, jsonNull, notJson]) {
+        const res = await app.request('/auth/callback?code=abc&state=mock-state', {
+          redirect: 'manual',
+          headers: { cookie: `primer_auth_state=${value}` },
+        });
+        expect(res.status).toBe(400);
+        expect(await res.json()).to.deep.equal({ error: 'invalid_state', message: 'Malformed state cookie' });
+      }
     });
   });
 
@@ -218,6 +235,50 @@ describe('POST /auth/logout', () => {
         headers: { cookie: `primer_sid=${sid}` },
       });
       expect(res.status).toBe(403);
+    });
+  });
+});
+
+describe('GET /auth/login return_to', () => {
+  it('stores a same-origin path and stores / for anything else', async () => {
+    await withAppForAuth(async (app) => {
+      const cases: Array<[string, string]> = [
+        ['?return_to=%2Fd%2Fabc%3Fx%3D1', '/d/abc?x=1'],
+        ['', '/'],
+        ['?return_to=', '/'],
+        ['?return_to=%2F%2Fevil.example%2Fx', '/'],
+        ['?return_to=https%3A%2F%2Fevil.example%2F', '/'],
+        ['?return_to=d%2Fabc', '/'],
+      ];
+      for (const [query, returnTo] of cases) {
+        const res = await app.request(`/auth/login${query}`, { redirect: 'manual' });
+        expect(res.status).toBe(302);
+        const pair = (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+        const stored = decodeState(pair.slice('primer_auth_state='.length));
+        expect(stored?.returnTo).toBe(returnTo);
+      }
+    });
+  });
+});
+
+describe('GET /auth/callback query', () => {
+  it('refuses a missing or empty code or state, and a missing state cookie, with the same 400 body', async () => {
+    await withAppForAuth(async (app) => {
+      const loginRes = await app.request('/auth/login', { redirect: 'manual' });
+      const cookie = (loginRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      const requests: Array<[string, Record<string, string>]> = [
+        ['/auth/callback?state=xyz', { cookie }],
+        ['/auth/callback?code=abc', { cookie }],
+        ['/auth/callback?code=&state=xyz', { cookie }],
+        ['/auth/callback?code=abc&state=', { cookie }],
+        ['/auth/callback', { cookie }],
+        ['/auth/callback?code=abc&state=xyz', {}],
+      ];
+      for (const [path, headers] of requests) {
+        const res = await app.request(path, { redirect: 'manual', headers });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: 'invalid_state', message: 'Missing state' });
+      }
     });
   });
 });

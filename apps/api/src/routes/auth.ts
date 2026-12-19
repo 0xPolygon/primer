@@ -2,14 +2,18 @@ import type { Hono } from 'hono';
 
 import { sql } from 'drizzle-orm';
 
+import { AuthCallbackQuery, AuthStateCookie, ReturnTo } from '@polygonlabs/primer-api-types';
+
 import type { AppDeps, AppVariables } from '../app.ts';
 import type {OktaAdapter} from '../auth/okta.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { serializeCookie, parseCookie, sessionCookieOpts } from '../auth/cookies.ts';
 import { makeDisabledOktaAdapter  } from '../auth/okta.ts';
 import { claimMarksServiceAccount } from '../auth/serviceAccountClaim.ts';
 import { createSession, deleteSession } from '../auth/session.ts';
 import { db } from '../db/client.ts';
+import { validate } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 import { SERVICE_ACCOUNT_ID_PREFIX } from './serviceAccounts.ts';
 
@@ -17,39 +21,18 @@ const STATE_COOKIE_MAX_AGE_SEC = 10 * 60;            // 10 minutes
 const DEFAULT_SESSION_COOKIE = 'primer_sid';
 const DEFAULT_STATE_COOKIE = 'primer_auth_state';
 
-interface StateCookiePayload {
-  state: string;
-  nonce: string;
-  codeVerifier: string;
-  returnTo: string;
-}
-
-function encodeState(p: StateCookiePayload): string {
+function encodeState(p: AuthStateCookie): string {
   return Buffer.from(JSON.stringify(p), 'utf-8').toString('base64url');
 }
 
-function decodeState(raw: string): StateCookiePayload | null {
+function decodeState(raw: string): AuthStateCookie | null {
   try {
     const json = Buffer.from(raw, 'base64url').toString('utf-8');
-    const parsed = JSON.parse(json) as Partial<StateCookiePayload>;
-    if (
-      typeof parsed.state === 'string' &&
-      typeof parsed.nonce === 'string' &&
-      typeof parsed.codeVerifier === 'string' &&
-      typeof parsed.returnTo === 'string'
-    ) {
-      return parsed as StateCookiePayload;
-    }
-    return null;
+    const parsed = AuthStateCookie.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
-}
-
-function sanitizeReturnTo(input: string | undefined): string {
-  if (!input) return '/';
-  if (!input.startsWith('/') || input.startsWith('//')) return '/';
-  return input;
 }
 
 
@@ -64,7 +47,7 @@ export function registerAuthRoutes(
   app.get('/auth/login', async (c) => {
     try {
       const { url, state, nonce, codeVerifier } = await adapter.buildAuthorizationUrl();
-      const returnTo = sanitizeReturnTo(c.req.query('return_to'));
+      const returnTo = ReturnTo.parse(c.req.query('return_to'));
       const payload = encodeState({ state, nonce, codeVerifier, returnTo });
       const cookie = serializeCookie(stateCookieName, payload, sessionCookieOpts(STATE_COOKIE_MAX_AGE_SEC));
       c.header('set-cookie', cookie);
@@ -76,12 +59,18 @@ export function registerAuthRoutes(
   });
 
   app.get('/auth/callback', async (c) => {
-    const code = c.req.query('code');
-    const receivedState = c.req.query('state');
+    const missingState: Refusal = { status: 400, body: { error: 'invalid_state', message: 'Missing state' } };
+    const query = await validate(c, {
+      schema: AuthCallbackQuery,
+      value: { code: c.req.query('code'), state: c.req.query('state') },
+      refusal: missingState,
+    });
+    if (!query.ok) return query.response;
+    const { code, state: receivedState } = query.data;
     const cookieHeader = c.req.header('cookie') ?? null;
     const rawState = parseCookie(cookieHeader, stateCookieName);
-    if (!code || !receivedState || !rawState) {
-      return c.json({ error: 'invalid_state', message: 'Missing state' }, 400);
+    if (!rawState) {
+      return c.json(missingState.body, missingState.status);
     }
     const stored = decodeState(rawState);
     if (!stored) {
@@ -174,4 +163,4 @@ export function registerAuthRoutes(
 }
 
 export { decodeState };
-export type { StateCookiePayload };
+export type { AuthStateCookie };

@@ -51,6 +51,16 @@ describe('PrimerClient.whoami', () => {
   });
 });
 
+describe('PrimerClient.whoami flags', () => {
+  it('keeps the admin and service-account flags the server sends', async () => {
+    const me = { id: 'u1', email: 'alice@example.com', displayName: 'Alice', isAdmin: true, isServiceAccount: false };
+    const mockFetch = vi.fn<typeof fetch>(async () => jsonResponse(me, 200));
+    const client = makeClient(mockFetch);
+
+    expect(await client.whoami()).toEqual(me);
+  });
+});
+
 describe('PrimerClient.getDocument', () => {
   it('GETs /api/documents/:id and returns the document detail', async () => {
     const body = {
@@ -60,7 +70,9 @@ describe('PrimerClient.getDocument', () => {
         description: null,
         uploaderId: 'u1',
         uploaderDisplayName: 'Alice',
+        visibility: 'org',
         createdAt: '2026-01-01T00:00:00.000Z',
+        externallyShared: false,
       },
       latestVersion: {
         id: 'v1',
@@ -69,6 +81,7 @@ describe('PrimerClient.getDocument', () => {
         sizeBytes: 42,
         createdAt: '2026-01-01T00:00:00.000Z',
       },
+      myRole: 'owner',
     };
     const mockFetch = vi.fn(async () => jsonResponse(body, 200));
     const client = makeClient(mockFetch as unknown as typeof fetch);
@@ -427,7 +440,7 @@ describe('PrimerClient.getEvents / sendEvents (issue #78)', () => {
   });
 
   it('POSTs /events with a JSON body and content-type header', async () => {
-    const created = { events: [{ id: 1 }] };
+    const created = { events: [{ id: 1, documentId: 'doc-1', authorId: 'u1', audience: 'artifact', namespace: 'padd', type: 'grant', payload: { user: 'u2' }, createdAt: '2026-01-01T00:00:00.000Z', via: null }] };
     const mockFetch = vi.fn(async () => jsonResponse(created, 201));
     const client = makeClient(mockFetch as unknown as typeof fetch);
     const batch = [
@@ -466,11 +479,49 @@ describe('PrimerClient.getEvents / sendEvents (issue #78)', () => {
   });
 
   it('addCollaborator POSTs the userId and role as JSON', async () => {
-    const mockFetch = vi.fn(async () => jsonResponse({}, 201));
+    const mockFetch = vi.fn(async () => jsonResponse({ userId: 'okta-sub-1', displayName: 'Reviewer', role: 'responder', grantedBy: 'u1', createdAt: '2026-01-01T00:00:00.000Z' }, 201));
     const client = makeClient(mockFetch as unknown as typeof fetch);
     await client.addCollaborator('doc-1', 'okta-sub-1', 'responder');
     const [url, init] = firstCall(mockFetch);
     expect(url).toBe('http://localhost:3000/api/documents/doc-1/collaborators');
     expect(JSON.parse(init.body as string)).toEqual({ userId: 'okta-sub-1', role: 'responder' });
+  });
+});
+
+describe('PrimerClient error bodies are parsed, not trusted', () => {
+  it('ignores a JSON error body whose error is not a string and falls back to the status text', async () => {
+    // A JSON-RPC-style body: `error` is an object. Taking it as the message
+    // would surface "[object Object]" to the tool layer.
+    const mockFetch = vi.fn<typeof fetch>(
+      async () =>
+        new Response(JSON.stringify({ error: { code: -32000, message: 'rpc' } }), {
+          status: 502,
+          statusText: 'Bad Gateway',
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    const client = makeClient(mockFetch);
+    await expect(client.whoami()).rejects.toMatchObject({ code: 'bad_request', status: 502, message: 'Bad Gateway' });
+  });
+});
+
+describe('PrimerClient success bodies are parsed with the endpoint schema', () => {
+  it('a 2xx body that does not match names the operation and the first mismatched field', async () => {
+    const mockFetch = vi.fn<typeof fetch>(async () => jsonResponse({ id: 'u1', email: 'a@example.com' }, 200));
+    const client = makeClient(mockFetch);
+    await expect(client.whoami()).rejects.toMatchObject({
+      name: 'PrimerApiError',
+      code: 'bad_request',
+      status: 200,
+      message: 'Unexpected response to GET /api/me: displayName does not match',
+    });
+  });
+
+  it('leaves the query string out of the operation it names', async () => {
+    const mockFetch = vi.fn<typeof fetch>(async () => jsonResponse({}, 200));
+    const client = makeClient(mockFetch);
+    await expect(client.lookupUser('reviewer@example.com')).rejects.toMatchObject({
+      message: 'Unexpected response to GET /api/users/lookup: id does not match',
+    });
   });
 });

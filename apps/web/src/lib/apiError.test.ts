@@ -57,3 +57,12 @@ describe('isNonLatestVersionError', () => {
     expect(isNonLatestVersionError(new Error('x'))).toBe(false);
   });
 });
+
+describe('parseApiError: the body is read with ApiErrorBody', () => {
+  it('keeps the generic message when the body carries no error code', async () => {
+    const res = new Response(JSON.stringify({ message: 'from a proxy, not the API' }), { status: 502 });
+    const err = await parseApiError(res);
+    expect(err.code).toBeUndefined();
+    expect(err.message).toBe('Request failed (502)');
+  });
+});

@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
-import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
+import { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
@@ -214,6 +214,42 @@ describe('PATCH /api/versions/:versionId under visibility + collab', () => {
         body: JSON.stringify({ versionNote: 'nope' }),
       });
       expect(res.status).toBe(403);
+    });
+  });
+});
+
+describe('PATCH /api/versions/:versionId — refusals keep their exact status and body', () => {
+  it.each([
+    ['malformed JSON', '{not json', '{"error":"invalid_body","message":"JSON parse failed"}'],
+    ['a missing versionNote', '{}', '{"error":"invalid_body","message":"versionNote required (string or null)"}'],
+    ['an array body', '[]', '{"error":"invalid_body","message":"versionNote required (string or null)"}'],
+    // A null body answered 500 before it was validated; it is now a body without versionNote.
+    ['a null body', 'null', '{"error":"invalid_body","message":"versionNote required (string or null)"}'],
+    ['a note that is not a string', '{"versionNote":5}', '{"error":"invalid_body","message":"versionNote must be string or null"}'],
+    ['a note over 500 chars', JSON.stringify({ versionNote: 'x'.repeat(501) }), '{"error":"invalid_body","message":"versionNote must be ≤500 chars"}'],
+  ])('answers %s with 400 and its own message', async (_name, body, expected) => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocAndVersion();
+      const res = await app.request(`/api/versions/${versionId}`, {
+        method: 'PATCH',
+        headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
+        body,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toBe(expected);
+    });
+  });
+
+  it('trims the note it stores', async () => {
+    await withApp(async (app) => {
+      const { versionId } = await seedDocAndVersion();
+      const res = await app.request(`/api/versions/${versionId}`, {
+        method: 'PATCH',
+        headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
+        body: JSON.stringify({ versionNote: '  padded  ' }),
+      });
+      expect(res.status).toBe(200);
+      expect(VersionSummaryDTO.parse(await res.json()).versionNote).toBe('padded');
     });
   });
 });

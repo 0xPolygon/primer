@@ -10,14 +10,20 @@ Consumers: `apps/api` (route handlers, MCP tool bridge), `apps/mcp` (comment
 formatting), and `apps/web` (transitively, via the parent-side companion
 protocol module).
 
-Zero runtime dependencies. Types erase at build time; the two guard functions
-and their private helpers are the package's only runtime code.
+Its one runtime dependency is [Zod](https://zod.dev). Wire shapes defined as
+Zod schemas live in `src/schemas/`, each exported with the type inferred from
+it, so the API validates requests and clients parse responses against one
+definition. `ApiErrorBody` is the `{ error, message? }` body of every API
+error.
 
 ## Usage
 
 ```ts
 import type { ThreadDTO, CreateThreadRequest } from '@polygonlabs/primer-api-types';
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
+import { ApiErrorBody } from '@polygonlabs/primer-api-types';
+
+const parsed = ApiErrorBody.safeParse(await res.json());
 ```
 
 ## Development
@@ -25,6 +31,8 @@ import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-
 This package is consumed as raw TypeScript source (`src/index.ts`) within the
 Primer pnpm workspace — no build step is required for local development.
 `publishConfig` points npm consumers at the compiled `dist/` output instead.
+
+The MCP client validates responses with these schemas, so a field added to a response is optional until every server it talks to sends it.
 
 ```sh
 pnpm --filter @polygonlabs/primer-api-types run typecheck

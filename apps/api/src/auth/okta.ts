@@ -1,5 +1,7 @@
 import * as oidc from 'openid-client';
 
+import { OidcIdentityClaims } from '@polygonlabs/primer-api-types';
+
 export interface AuthorizationParams {
   url: string;
   state: string;
@@ -105,15 +107,14 @@ export class OpenIdClientAdapter implements OktaAdapter {
 
     const claims = tokens.claims();
     if (!claims) throw new Error('no id token claims');
-    const sub = String(claims.sub ?? '');
-    const email = String((claims as Record<string, unknown>).email ?? '');
-    const name = String((claims as Record<string, unknown>).name ?? '');
-    if (!sub || !email || !name) {
+    const identity = OidcIdentityClaims.safeParse(claims);
+    if (!identity.success) {
       throw new Error('missing required claims (sub/email/name)');
     }
+    const { sub, email, name } = identity.data;
     // Only the ID token from the token endpoint (issuer, audience, expiry and nonce checked): never userinfo or the access token.
     const serviceAccountClaim = this.cfg.serviceAccountClaimName
-      ? (claims as Record<string, unknown>)[this.cfg.serviceAccountClaimName]
+      ? claims[this.cfg.serviceAccountClaimName]
       : undefined;
     return serviceAccountClaim === undefined
       ? { sub, email, name }

@@ -117,3 +117,23 @@ describe('GET /auth/mock (registered only under AUTH_MODE=mock, non-production)'
     });
   });
 });
+
+describe('GET /auth/mock return_to', () => {
+  it('keeps a same-origin path and sends anything else to /', async () => {
+    process.env.AUTH_MODE = 'mock';
+    await withApp(async (app) => {
+      const cases: Array<[string, string]> = [
+        ['&return_to=%2Fd%2Fabc%3Fx%3D1', '/d/abc?x=1'],
+        ['', '/'],
+        ['&return_to=', '/'],
+        ['&return_to=%2F%2Fevil.example%2Fx', '/'],
+        ['&return_to=evil.example', '/'],
+      ];
+      for (const [query, location] of cases) {
+        const res = await app.request(`/auth/mock?user=mock-user-2${query}`);
+        expect(res.status).toBe(302);
+        expect(res.headers.get('location')).toBe(location);
+      }
+    });
+  });
+});

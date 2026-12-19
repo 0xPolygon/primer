@@ -3,7 +3,12 @@ import type { Hono, Context } from 'hono';
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
+import {
+  RequestExternalCodeRequest, VerifyExternalCodeRequest,
+} from '@polygonlabs/primer-api-types';
+
 import type { AppVariables, AppDeps } from '../app.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { parseCookie, serializeCookie } from '../auth/cookies.ts';
 import { db } from '../db/client.ts';
@@ -14,10 +19,16 @@ import {
   VIEWER_COOKIE_NAME, VIEWER_SESSION_TTL_MS,
 } from '../external/session.ts';
 import { checkRateLimit } from '../lib/rateLimiter.ts';
+import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 import { ARTIFACT_CSP } from './versionContent.ts';
 
 const GENERIC_OK = { ok: true } as const;
+
+// A body that is not JSON, is not an object, or has no usable field gets the
+// same answer as a bad value, as it did when the fields were checked by hand.
+const INVALID_EMAIL: Refusal = { status: 400, body: { error: 'invalid_email' } };
+const INVALID_CODE: Refusal = { status: 400, body: { error: 'invalid_code' } };
 
 // IP-keyed limits are best-effort: behind a proxy the leftmost x-forwarded-for
 // header is client-controlled and therefore spoofable. Per-email and per-share
@@ -79,11 +90,13 @@ export function registerExternalShareRoutes(
     if (!deps.notifier.emailEnabled) {
       return c.json({ error: 'email_unavailable' }, 503);
     }
-    const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
-    const email = typeof body?.email === 'string' ? body.email.trim() : '';
-    if (!email || email.length > 320 || !email.includes('@')) {
-      return c.json({ error: 'invalid_email' }, 400);
-    }
+    const parsed = await validateJsonBody(c, {
+      schema: RequestExternalCodeRequest,
+      malformed: INVALID_EMAIL,
+      invalid: INVALID_EMAIL,
+    });
+    if (!parsed.ok) return parsed.response;
+    const { email } = parsed.data;
     const shareToken = c.req.param('shareToken');
     // Send-abuse limits (fixed 60s windows). Applied before any DB lookup so
     // hitting them reveals nothing about allowlist membership.
@@ -107,10 +120,13 @@ export function registerExternalShareRoutes(
   });
 
   app.post('/api/share/:shareToken/verify', async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { email?: unknown; code?: unknown } | null;
-    const email = typeof body?.email === 'string' ? body.email.trim() : '';
-    const code = typeof body?.code === 'string' ? body.code.trim() : '';
-    if (!email || !/^\d{6}$/.test(code)) return c.json({ error: 'invalid_code' }, 400);
+    const parsed = await validateJsonBody(c, {
+      schema: VerifyExternalCodeRequest,
+      malformed: INVALID_CODE,
+      invalid: INVALID_CODE,
+    });
+    if (!parsed.ok) return parsed.response;
+    const { email, code } = parsed.data;
     const shareToken = c.req.param('shareToken');
     if (
       !checkRateLimit(`ext-otp-verify:ip:${clientIp(c)}`, 20) ||

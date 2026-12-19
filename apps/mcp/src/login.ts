@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import * as http from 'node:http';
 
+import { OAuthErrorBody, OAuthServerMetadata, OAuthTokenResponse } from '@polygonlabs/primer-api-types';
+
 import type {TokenStoreEntry} from './tokenStore.ts';
 
 import { PrimerApiError } from './client.ts';
@@ -60,7 +62,8 @@ async function parseJsonBody(res: Response): Promise<unknown | null> {
   const contentType = res.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().includes('application/json')) return null;
   try {
-    return (await res.json()) as unknown;
+    const body: unknown = await res.json();
+    return body;
   } catch {
     return null;
   }
@@ -85,8 +88,9 @@ async function postForm(
 }
 
 async function failFrom(res: Response): Promise<never> {
-  const parsed = (await parseJsonBody(res)) as { message?: string; error?: string; error_description?: string } | null;
-  const message = parsed?.message ?? parsed?.error_description ?? parsed?.error ?? res.statusText ?? `HTTP ${res.status}`;
+  const parsed = OAuthErrorBody.safeParse(await parseJsonBody(res));
+  const body = parsed.success ? parsed.data : null;
+  const message = body?.message ?? body?.error_description ?? body?.error ?? res.statusText ?? `HTTP ${res.status}`;
   throw new PrimerApiError('bad_request', message, res.status);
 }
 
@@ -96,16 +100,10 @@ function expiryFrom(expiresIn: number | undefined): string | undefined {
 
 const base64url = (b: Buffer) => b.toString('base64url');
 
-interface ServerMetadata {
-  issuer: string;
-  authorization_endpoint: string;
-  token_endpoint: string;
-}
-
 const NO_OAUTH =
   'This Primer server does not offer sign-in for the MCP server. Update the server, or set PRIMER_API_TOKEN to a key from Primer Settings.';
 
-async function discover(fetchImpl: typeof fetch, baseUrl: string): Promise<ServerMetadata> {
+async function discover(fetchImpl: typeof fetch, baseUrl: string): Promise<OAuthServerMetadata> {
   let res: Response;
   try {
     res = await fetchImpl(`${baseUrl}/.well-known/oauth-authorization-server`, { redirect: 'manual' });
@@ -113,11 +111,13 @@ async function discover(fetchImpl: typeof fetch, baseUrl: string): Promise<Serve
     throw new PrimerApiError('network', err instanceof Error ? err.message : String(err));
   }
   if (res.status >= 500) return failFrom(res);
-  const meta = res.ok ? ((await parseJsonBody(res)) as Partial<ServerMetadata> | null) : null;
+  const parsed = res.ok ? OAuthServerMetadata.safeParse(await parseJsonBody(res)) : null;
+  const meta = parsed?.success ? parsed.data : null;
+  // An empty endpoint is as unusable as a missing one.
   if (!meta || !meta.issuer || !meta.authorization_endpoint || !meta.token_endpoint) {
     throw new PrimerApiError('bad_request', NO_OAUTH, res.status);
   }
-  return meta as ServerMetadata;
+  return meta;
 }
 
 function page(res: http.ServerResponse, status: number, message: string): void {
@@ -127,7 +127,7 @@ function page(res: http.ServerResponse, status: number, message: string): void {
 
 async function exchange(
   fetchImpl: typeof fetch,
-  meta: ServerMetadata,
+  meta: OAuthServerMetadata,
   input: { code: string; verifier: string; redirectUri: string },
 ): Promise<LoginTokens> {
   const res = await postForm(fetchImpl, meta.token_endpoint, {
@@ -139,10 +139,11 @@ async function exchange(
     resource: `${stripTrailingSlash(meta.issuer)}/mcp`,
   });
   if (!res.ok) return failFrom(res);
-  const p = (await parseJsonBody(res)) as { access_token?: string; refresh_token?: string; expires_in?: number } | null;
-  if (!p || typeof p.access_token !== 'string') {
+  const parsed = OAuthTokenResponse.safeParse(await parseJsonBody(res));
+  if (!parsed.success) {
     throw new PrimerApiError('bad_request', 'empty or invalid token response', res.status);
   }
+  const p = parsed.data;
   return {
     token: p.access_token,
     prefix: p.access_token.slice(0, 12),
@@ -274,14 +275,11 @@ async function refreshAccessToken(
       throw new PrimerApiError('not_authenticated', 'Session expired — run `primer_login` again.', 400);
     }
     if (!res.ok) return failFrom(res);
-    const p = (await parseJsonBody(res)) as {
-      access_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-    } | null;
-    if (!p || typeof p.access_token !== 'string') {
+    const parsed = OAuthTokenResponse.safeParse(await parseJsonBody(res));
+    if (!parsed.success) {
       throw new PrimerApiError('bad_request', 'empty or invalid refresh response', res.status);
     }
+    const p = parsed.data;
     return {
       token: p.access_token,
       prefix: p.access_token.slice(0, 12),

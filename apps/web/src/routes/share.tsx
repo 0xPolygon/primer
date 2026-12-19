@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
+import { ShareSessionResponse } from '@polygonlabs/primer-api-types';
+
 import { isPlausibleEmail, isCompleteCode, contentUrl, shareApi } from '../lib/shareViewer.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 
@@ -59,12 +61,10 @@ export function SharePage() {
     void (async () => {
       try {
         const res = await shareApi(`/api/share/${shareToken}/session`);
-        const body = (await res.json().catch(() => null)) as
-          | { authenticated: boolean; documentTitle?: string; published?: boolean }
-          | null;
+        const body = ShareSessionResponse.safeParse(await res.json().catch(() => null));
         if (cancelled) return;
-        if (body?.authenticated) {
-          setStep({ kind: 'ready', documentTitle: body.documentTitle ?? '', published: body.published ?? false });
+        if (body.success && body.data.authenticated) {
+          setStep({ kind: 'ready', documentTitle: body.data.documentTitle, published: body.data.published });
         } else {
           setStep({ kind: 'email' });
         }

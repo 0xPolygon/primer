@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+
 // Core logic for structured document events (issue #78), shared by the REST
 // routes (routes/events.ts) and the MCP tool bridge (mcp/tools.ts): batch
 // validation, atomic insert, audience-scoped listing with keyset pagination,
@@ -19,20 +21,20 @@ import { sql } from 'drizzle-orm';
 
 import type { Provenance,
   EventAudience,
+  EventInput,
   EventRowDTO,
   PrimerEventPayloads,
   PrimerEventType,
   RecordPerson } from '@polygonlabs/primer-api-types';
 
 import {
-  EVENT_NAMESPACE_RE,
-  EVENT_TYPE_RE,
-  MAX_EVENT_NAMESPACE_LENGTH,
-  MAX_EVENT_TYPE_LENGTH,
+  EventIdCursor,
+  EventNamespaceFilter,
+  EventTypeFilter,
   MAX_EVENT_PAYLOAD_BYTES,
   MAX_EVENTS_PER_BATCH,
-  isEventAudience,
   PRIMER_EVENT_NAMESPACE,
+  SendEventsRequest,
 } from '@polygonlabs/primer-api-types';
 
 import type { AuthUser } from '../app.ts';
@@ -184,8 +186,7 @@ export interface ValidatedEvent {
   namespace: string;
   type: string;
   audience: EventAudience;
-  /** Serialized once at validation time — reused by the insert so the size
-   *  cap and the stored value can never disagree. */
+  /** The payload serialized for the insert (see `toValidatedEvents`). */
   payloadJson: string;
   payload: unknown;
   versionId: string | null;
@@ -195,90 +196,83 @@ export type BatchValidation =
   | { ok: true; events: ValidatedEvent[] }
   | { ok: false; message: string };
 
-/** Validates a whole POST body. All-or-nothing by construction: the first
+/** The text a refused batch answers with, chosen from the schema's issues in
+ *  the order the checks were made by hand before the schema existed: the body's
+ *  shape, then the batch size, then the first invalid event by index, and
+ *  within it audience, namespace, reserved namespace, type, payload, versionId.
+ *  Clients see the same message for the same bad batch as they did then.
+ *  `input` is the raw body that was parsed: whether an event is an array is
+ *  read from it, never from the library's message text. */
+export function eventBatchRefusalMessage({ error, input }: { error: z.ZodError; input: unknown }): string {
+  const issues = error.issues;
+  const atBody = issues.find((i) => i.path.length === 0 || (i.path.length === 1 && i.code === 'invalid_type'));
+  if (atBody) return 'body must be { events: [event…] }';
+  if (issues.some((i) => i.path.length === 1 && i.code === 'too_small')) {
+    return 'events must contain at least one event';
+  }
+  if (issues.some((i) => i.path.length === 1 && i.code === 'too_big')) {
+    return `events must contain at most ${MAX_EVENTS_PER_BATCH} events`;
+  }
+  const indexOf = (i: z.core.$ZodIssue): number => (typeof i.path[1] === 'number' ? i.path[1] : Infinity);
+  const first = Math.min(...issues.map(indexOf));
+  const here = issues.filter((i) => indexOf(i) === first);
+  const on = (key: string) => here.find((i) => i.path[2] === key);
+  const reasonOf = (i: z.core.$ZodIssue): unknown => (i.code === 'custom' ? i.params?.reason : undefined);
+
+  const whole = here.find((i) => i.path.length === 2);
+  // An event that is an array passed the old `typeof === 'object'` check and
+  // then failed on its missing audience; keep that answer.
+  if (whole && !Array.isArray(rawEventAt({ input, index: first }))) return `events[${first}] must be an object`;
+  if (whole || on('audience')) {
+    return `events[${first}].audience is required and must be one of author|collaborators|artifact`;
+  }
+  const namespace = on('namespace');
+  if (namespace && reasonOf(namespace) !== 'reserved') {
+    return `events[${first}].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")`;
+  }
+  if (namespace) {
+    return `events[${first}].namespace "${PRIMER_EVENT_NAMESPACE}" is reserved for Primer's own events`;
+  }
+  if (on('type')) return `events[${first}].type must be a single lowercase kebab name (e.g. "export")`;
+  const payload = on('payload');
+  if (payload && reasonOf(payload) === 'not_serializable') {
+    return `events[${first}].payload is not JSON-serializable`;
+  }
+  if (payload && reasonOf(payload) === 'too_large') {
+    return `events[${first}].payload exceeds ${MAX_EVENT_PAYLOAD_BYTES} serialized bytes`;
+  }
+  if (payload) return `events[${first}].payload is required (any JSON value)`;
+  return `events[${first}].versionId must be a version uuid`;
+}
+
+/** The element at `events[index]` of a raw body, or undefined when the body
+ *  has no events array. */
+function rawEventAt({ input, index }: { input: unknown; index: number }): unknown {
+  if (typeof input !== 'object' || input === null || !('events' in input)) return undefined;
+  const events: unknown = input.events;
+  return Array.isArray(events) ? events[index] : undefined;
+}
+
+/** Serializes each payload once for the insert. The schema has already
+ *  checked that it serializes within the cap, and serializing the same value
+ *  again gives the same text, so the cap and the stored value agree. */
+export function toValidatedEvents(events: EventInput[]): ValidatedEvent[] {
+  return events.map((e) => ({
+    namespace: e.namespace,
+    type: e.type,
+    audience: e.audience,
+    payloadJson: JSON.stringify(e.payload) ?? 'null',
+    payload: e.payload,
+    versionId: e.versionId ?? null,
+  }));
+}
+
+/** Validates a whole batch (the MCP tool's arguments). All-or-nothing: any
  *  invalid event fails the batch and the caller inserts nothing. */
 export function validateEventBatch(raw: unknown): BatchValidation {
-  if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as { events?: unknown }).events)) {
-    return { ok: false, message: 'body must be { events: [event…] }' };
-  }
-  const batch = (raw as { events: unknown[] }).events;
-  if (batch.length === 0) {
-    return { ok: false, message: 'events must contain at least one event' };
-  }
-  if (batch.length > MAX_EVENTS_PER_BATCH) {
-    return { ok: false, message: `events must contain at most ${MAX_EVENTS_PER_BATCH} events` };
-  }
-  const out: ValidatedEvent[] = [];
-  for (let i = 0; i < batch.length; i++) {
-    const ev = batch[i];
-    if (typeof ev !== 'object' || ev === null) {
-      return { ok: false, message: `events[${i}] must be an object` };
-    }
-    const e = ev as Record<string, unknown>;
-    if (!isEventAudience(e.audience)) {
-      return {
-        ok: false,
-        message: `events[${i}].audience is required and must be one of author|collaborators|artifact`,
-      };
-    }
-    if (
-      typeof e.namespace !== 'string' ||
-      e.namespace.length > MAX_EVENT_NAMESPACE_LENGTH ||
-      !EVENT_NAMESPACE_RE.test(e.namespace)
-    ) {
-      return {
-        ok: false,
-        message: `events[${i}].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")`,
-      };
-    }
-    if (isReservedNamespace(e.namespace)) {
-      return {
-        ok: false,
-        message: `events[${i}].namespace "${PRIMER_EVENT_NAMESPACE}" is reserved for Primer's own events`,
-      };
-    }
-    if (
-      typeof e.type !== 'string' ||
-      e.type.length > MAX_EVENT_TYPE_LENGTH ||
-      !EVENT_TYPE_RE.test(e.type)
-    ) {
-      return {
-        ok: false,
-        message: `events[${i}].type must be a single lowercase kebab name (e.g. "export")`,
-      };
-    }
-    if (!('payload' in e)) {
-      return { ok: false, message: `events[${i}].payload is required (any JSON value)` };
-    }
-    let payloadJson: string;
-    try {
-      payloadJson = JSON.stringify(e.payload) ?? 'null';
-    } catch {
-      return { ok: false, message: `events[${i}].payload is not JSON-serializable` };
-    }
-    if (Buffer.byteLength(payloadJson, 'utf8') > MAX_EVENT_PAYLOAD_BYTES) {
-      return {
-        ok: false,
-        message: `events[${i}].payload exceeds ${MAX_EVENT_PAYLOAD_BYTES} serialized bytes`,
-      };
-    }
-    let versionId: string | null = null;
-    if (e.versionId !== undefined && e.versionId !== null) {
-      if (typeof e.versionId !== 'string' || !UUID_RE.test(e.versionId)) {
-        return { ok: false, message: `events[${i}].versionId must be a version uuid` };
-      }
-      versionId = e.versionId;
-    }
-    out.push({
-      namespace: e.namespace,
-      type: e.type,
-      audience: e.audience,
-      payloadJson,
-      payload: e.payload,
-      versionId,
-    });
-  }
-  return { ok: true, events: out };
+  const parsed = SendEventsRequest.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: eventBatchRefusalMessage({ error: parsed.error, input: raw }) };
+  return { ok: true, events: toValidatedEvents(parsed.data.events) };
 }
 
 /** Every distinct versionId declared by the batch must belong to the
@@ -455,20 +449,15 @@ export function validateEventFilters(query: {
   namespace?: string;
   type?: string;
 }): FilterValidation {
+  const namespace = EventNamespaceFilter.optional().safeParse(query.namespace);
+  if (!namespace.success) {
+    return { ok: false, message: 'namespace must be exact (e.g. "example") or a subtree glob (e.g. "example/*")' };
+  }
+  const type = EventTypeFilter.optional().safeParse(query.type);
+  if (!type.success) return { ok: false, message: 'type must be a single lowercase kebab name' };
   const filters: EventFilters = {};
-  if (query.namespace !== undefined) {
-    const base = query.namespace.endsWith('/*') ? query.namespace.slice(0, -2) : query.namespace;
-    if (base.length === 0 || base.length > MAX_EVENT_NAMESPACE_LENGTH || !EVENT_NAMESPACE_RE.test(base)) {
-      return { ok: false, message: 'namespace must be exact (e.g. "example") or a subtree glob (e.g. "example/*")' };
-    }
-    filters.namespace = query.namespace;
-  }
-  if (query.type !== undefined) {
-    if (query.type.length === 0 || query.type.length > MAX_EVENT_TYPE_LENGTH || !EVENT_TYPE_RE.test(query.type)) {
-      return { ok: false, message: 'type must be a single lowercase kebab name' };
-    }
-    filters.type = query.type;
-  }
+  if (namespace.data !== undefined) filters.namespace = namespace.data;
+  if (type.data !== undefined) filters.type = type.data;
   return { ok: true, filters };
 }
 
@@ -501,9 +490,9 @@ export function eventMatchesFilters(
  *  or fetch the full filtered set — a late-committing lower id is picked up
  *  on a later poll, never silently skipped. */
 export function parseSince(raw: string | undefined): { ok: true; since: number | null } | { ok: false } {
-  if (raw === undefined) return { ok: true, since: null };
-  if (!/^\d{1,18}$/.test(raw)) return { ok: false };
-  return { ok: true, since: Number(raw) };
+  const parsed = EventIdCursor.optional().safeParse(raw);
+  if (!parsed.success) return { ok: false };
+  return { ok: true, since: parsed.data ?? null };
 }
 
 const PAGE_TOKEN_PREFIX = 'v1:';

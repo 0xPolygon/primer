@@ -1,9 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import type {
-  AnchorData,
+import type { AnchorData, CreateThreadRequest } from '@polygonlabs/primer-api-types';
+
+import {
   CommentDTO,
-  CreateThreadRequest,
+  CreateCommentResponse,
+  CreateThreadResponse,
   ThreadDTO,
 } from '@polygonlabs/primer-api-types';
 
@@ -16,12 +18,14 @@ import { clearThreadsEtag  } from './threads.ts';
 // Throws an ApiError carrying the server's own { error, message } on
 // failure, instead of a generic Error wrapping raw (often JSON) response
 // text — callers need the real message to show the user, and the parsed
-// `code` to special-case not_latest_version. See lib/apiError.ts.
-async function jsonOrThrow<T>(res: Response): Promise<T> {
+// `code` to special-case not_latest_version. See lib/apiError.ts. A 2xx
+// body is parsed with the route's response schema, so a body that is not
+// that shape rejects the mutation instead of reaching the cache.
+async function jsonOrThrow<T>(res: Response, schema: { parse: (data: unknown) => T }): Promise<T> {
   if (!res.ok) {
     throw await parseApiError(res);
   }
-  return (await res.json()) as T;
+  return schema.parse(await res.json());
 }
 
 function mergeThreadIntoCache(
@@ -70,7 +74,7 @@ export function useCreateThread(versionId: string) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      return jsonOrThrow<ThreadDTO>(res);
+      return jsonOrThrow(res, CreateThreadResponse);
     },
     onSuccess: (newThread) => {
       mergeThreadIntoCache(qc, versionId, newThread);
@@ -89,7 +93,7 @@ export function useReply(versionId: string, threadId: string) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input),
       });
-      return jsonOrThrow<{ comment: CommentDTO; thread: ThreadDTO }>(res);
+      return jsonOrThrow(res, CreateCommentResponse);
     },
     onSuccess: (out) => {
       mergeThreadIntoCache(qc, versionId, out.thread);
@@ -104,7 +108,7 @@ export function useResolveThread(versionId: string, threadId: string) {
   return useMutation({
     mutationFn: async () => {
       const res = await api(`/api/threads/${threadId}/resolve`, { method: 'POST' });
-      return jsonOrThrow<ThreadDTO>(res);
+      return jsonOrThrow(res, ThreadDTO);
     },
     onSuccess: (thread) => {
       mergeThreadIntoCache(qc, versionId, thread);
@@ -119,7 +123,7 @@ export function useReopenThread(versionId: string, threadId: string) {
   return useMutation({
     mutationFn: async () => {
       const res = await api(`/api/threads/${threadId}/reopen`, { method: 'POST' });
-      return jsonOrThrow<ThreadDTO>(res);
+      return jsonOrThrow(res, ThreadDTO);
     },
     onSuccess: (thread) => {
       mergeThreadIntoCache(qc, versionId, thread);
@@ -138,7 +142,7 @@ export function useEditComment(versionId: string, commentId: string) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input),
       });
-      return jsonOrThrow<CommentDTO>(res);
+      return jsonOrThrow(res, CommentDTO);
     },
     onSuccess: (updated) => {
       applyCommentToCache(qc, versionId, updated);
@@ -153,7 +157,7 @@ export function useDeleteComment(versionId: string, commentId: string) {
   return useMutation({
     mutationFn: async () => {
       const res = await api(`/api/comments/${commentId}`, { method: 'DELETE' });
-      return jsonOrThrow<CommentDTO>(res);
+      return jsonOrThrow(res, CommentDTO);
     },
     onSuccess: (tombstone) => {
       applyCommentToCache(qc, versionId, tombstone);
@@ -170,7 +174,7 @@ export function useRestoreComment(versionId: string, commentId: string) {
   return useMutation({
     mutationFn: async () => {
       const res = await api(`/api/comments/${commentId}/restore`, { method: 'POST' });
-      return jsonOrThrow<CommentDTO>(res);
+      return jsonOrThrow(res, CommentDTO);
     },
     onSuccess: (restored) => {
       applyCommentToCache(qc, versionId, restored);

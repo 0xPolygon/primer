@@ -2,23 +2,35 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-export interface TokenStoreEntry {
+import { z } from 'zod';
+
+/**
+ * One login as stored on disk. Entries written before OAuth have no `kind`
+ * and are PATs. Unknown keys are kept, because a save or refresh rewrites the
+ * entry it read. An entry that does not match reads as no login.
+ */
+export const TokenStoreEntry = z.looseObject({
   /** PAT id; absent for OAuth entries. */
-  tokenId?: string;
-  token: string;
-  prefix: string;
-  savedAt: string;
-  /** Entries written before OAuth have no kind and are PATs. */
-  kind?: 'pat' | 'oauth';
-  refreshToken?: string;
+  tokenId: z.string().optional(),
+  token: z.string(),
+  prefix: z.string(),
+  savedAt: z.string(),
+  kind: z.enum(['pat', 'oauth']).optional(),
+  refreshToken: z.string().optional(),
   /** A refresh token sent without an answer: never refreshed with again (the
    *  server may have rotated it), but still revocable, which ends its login. */
-  spentRefreshToken?: string;
-  accessExpiresAt?: string;
-  clientId?: string;
-}
+  spentRefreshToken: z.string().optional(),
+  accessExpiresAt: z.string().optional(),
+  clientId: z.string().optional(),
+});
 
-export type TokenStoreFile = Record<string, TokenStoreEntry>;
+export type TokenStoreEntry = z.infer<typeof TokenStoreEntry>;
+
+// The file is checked only as an object of entries, never entry by entry, so
+// one malformed entry cannot make a save, clear or refresh drop the others.
+const TokenStoreFile = z.record(z.string(), z.unknown());
+
+export type TokenStoreFile = z.infer<typeof TokenStoreFile>;
 
 /**
  * Returns the default token store path: `$PRIMER_TOKEN_FILE` if set,
@@ -46,11 +58,8 @@ export function normalizeBaseUrl(s: string): string {
 async function readStoreFile(filePath: string): Promise<TokenStoreFile> {
   try {
     const raw = await fsp.readFile(filePath, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as TokenStoreFile;
-    }
-    return {};
+    const parsed = TokenStoreFile.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : {};
   } catch {
     // Missing file, malformed JSON, or unreadable — caller treats as empty.
     return {};
@@ -118,7 +127,8 @@ export async function loadToken(
     return null;
   }
   const file = await readStoreFile(filePath);
-  return file[key] ?? null;
+  const entry = TokenStoreEntry.safeParse(file[key]);
+  return entry.success ? entry.data : null;
 }
 
 /**

@@ -976,3 +976,183 @@ describe('via on the events API', () => {
     });
   });
 });
+
+// Every refusal of the events routes, pinned as the literal status and body a
+// client receives. The bodies are written out by hand, never built from the
+// schema, so a change in what a refused client sees fails here.
+describe('events routes — refusal bodies', () => {
+  async function postRaw(
+    app: ReturnType<typeof createApp>,
+    docId: string,
+    body: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const res = await app.request(`/api/documents/${docId}/events`, {
+      method: 'POST',
+      headers: asUserJson(OWNER),
+      body,
+    });
+    return { status: res.status, body: await res.json() };
+  }
+
+  const bad = (message: string) => ({ status: 400, body: { error: 'bad_request', message } });
+
+  it('POST: malformed JSON → 400 invalid_body', async () => {
+    await withApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      expect(await postRaw(app, documentId, '{"events": [')).toEqual({
+        status: 400,
+        body: { error: 'invalid_body', message: 'JSON parse failed' },
+      });
+    });
+  });
+
+  it('POST: a body that is not { events: [...] } → 400, including JSON null', async () => {
+    await withApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      for (const body of ['null', '[]', '"x"', '5', '{}', '{"events":"nope"}', '{"events":{}}']) {
+        expect(await postRaw(app, documentId, body), body).toEqual(bad('body must be { events: [event…] }'));
+      }
+    });
+  });
+
+  it('POST: batch size, checked before any event', async () => {
+    await withApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      expect(await postRaw(app, documentId, JSON.stringify({ events: [] }))).toEqual(
+        bad('events must contain at least one event'),
+      );
+      const over = Array.from({ length: 101 }, () => ({}));
+      expect(await postRaw(app, documentId, JSON.stringify({ events: over }))).toEqual(
+        bad('events must contain at most 100 events'),
+      );
+    });
+  });
+
+  it('POST: each invalid event field answers its own message, for the first invalid event', async () => {
+    await withApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const cases: [unknown[], string][] = [
+        [[ev(), null], 'events[1] must be an object'],
+        [[5], 'events[0] must be an object'],
+        [['x'], 'events[0] must be an object'],
+        [[[]], 'events[0].audience is required and must be one of author|collaborators|artifact'],
+        [[ev(), []], 'events[1].audience is required and must be one of author|collaborators|artifact'],
+        [[ev({ audience: undefined })], 'events[0].audience is required and must be one of author|collaborators|artifact'],
+        [[ev({ audience: 'everyone' })], 'events[0].audience is required and must be one of author|collaborators|artifact'],
+        [
+          [ev({ namespace: 'Padd' })],
+          'events[0].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")',
+        ],
+        [
+          [ev({ namespace: 7 })],
+          'events[0].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")',
+        ],
+        [
+          [ev({ namespace: 'a'.repeat(129) })],
+          'events[0].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")',
+        ],
+        [[ev({ namespace: 'primer' })], 'events[0].namespace "primer" is reserved for Primer\'s own events'],
+        [[ev({ namespace: 'primer/sub' })], 'events[0].namespace "primer" is reserved for Primer\'s own events'],
+        [[ev({ type: 'padd/export' })], 'events[0].type must be a single lowercase kebab name (e.g. "export")'],
+        [[ev({ type: 'a'.repeat(65) })], 'events[0].type must be a single lowercase kebab name (e.g. "export")'],
+        [[{ namespace: 'padd', type: 'export', audience: 'artifact' }], 'events[0].payload is required (any JSON value)'],
+        [[ev({ payload: 'x'.repeat(256 * 1024) })], 'events[0].payload exceeds 262144 serialized bytes'],
+        [[ev({ versionId: 'v1' })], 'events[0].versionId must be a version uuid'],
+        [[ev({ versionId: 5 })], 'events[0].versionId must be a version uuid'],
+      ];
+      for (const [events, message] of cases) {
+        expect(await postRaw(app, documentId, JSON.stringify({ events })), message).toEqual(bad(message));
+      }
+      expect((await listAll(app, documentId, OWNER)).events).toHaveLength(0);
+    });
+  });
+
+  it('POST: with several problems, the message is the one the hand checks reached first', async () => {
+    await withApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const cases: [unknown[], string][] = [
+        // audience before namespace, namespace before type
+        [[ev({ audience: 'x', namespace: 'X', type: 'X' })], 'events[0].audience is required and must be one of author|collaborators|artifact'],
+        [
+          [ev({ namespace: 'X', type: 'X' })],
+          'events[0].namespace must be /-separated lowercase kebab segments (e.g. "example", "example/telemetry")',
+        ],
+        [[ev({ namespace: 'primer', type: 'X' })], 'events[0].namespace "primer" is reserved for Primer\'s own events'],
+        // type before payload, payload size before versionId
+        [[{ namespace: 'padd', type: 'X', audience: 'artifact' }], 'events[0].type must be a single lowercase kebab name (e.g. "export")'],
+        [[ev({ payload: 'x'.repeat(256 * 1024), versionId: 'v1' })], 'events[0].payload exceeds 262144 serialized bytes'],
+        // the lowest index wins
+        [[ev(), ev({ versionId: 'v1' }), ev({ audience: 'x' })], 'events[1].versionId must be a version uuid'],
+        // the batch size wins over every event
+        [Array.from({ length: 101 }, () => null), 'events must contain at most 100 events'],
+      ];
+      for (const [events, message] of cases) {
+        expect(await postRaw(app, documentId, JSON.stringify({ events })), message).toEqual(bad(message));
+      }
+    });
+  });
+
+  it('POST: a versionId of another document → 400 naming it', async () => {
+    await withApp(async (app) => {
+      const first = await uploadFixture(app);
+      const second = await uploadFixture(app);
+      expect(
+        await postRaw(app, first.documentId, JSON.stringify({ events: [ev({ versionId: second.versionId })] })),
+      ).toEqual(bad(`versionId does not belong to this document: ${second.versionId}`));
+    });
+  });
+
+  it('POST: a body over the size limit → 413 before it is parsed', async () => {
+    await withApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const res = await postRaw(app, documentId, 'x'.repeat(26_624_001));
+      expect(res).toEqual({
+        status: 413,
+        body: { error: 'payload_too_large', message: 'request body exceeds 26624000 bytes' },
+      });
+    });
+  });
+
+  it('GET list and stream: each malformed query parameter answers its own message, in check order', async () => {
+    await withApp(async (app) => {
+      const { documentId } = await uploadFixture(app);
+      const get = async (path: string, q: string) => {
+        const res = await app.request(`/api/documents/${documentId}/${path}${q}`, { headers: asUser(OWNER) });
+        return { status: res.status, body: await res.json() };
+      };
+      const since = bad('since must be a non-negative integer id');
+      const namespace = bad('namespace must be exact (e.g. "example") or a subtree glob (e.g. "example/*")');
+      const type = bad('type must be a single lowercase kebab name');
+      const shared: [string, unknown][] = [
+        ['?since=abc', since],
+        ['?since=', since],
+        ['?since=1234567890123456789', since],
+        ['?namespace=Padd', namespace],
+        ['?namespace=', namespace],
+        ['?namespace=%2F*', namespace],
+        ['?type=a%2Fb', type],
+        ['?type=', type],
+        ['?since=x&namespace=X&type=X', since],
+        ['?namespace=X&type=X', namespace],
+      ];
+      for (const path of ['events', 'events/stream']) {
+        for (const [q, want] of shared) expect(await get(path, q), `${path}${q}`).toEqual(want);
+      }
+      const limit = bad('limit must be 1..500');
+      for (const [q, want] of [
+        ['?limit=0', limit],
+        ['?limit=abc', limit],
+        ['?limit=', limit],
+        ['?limit=10000', limit],
+        ['?pageToken=%3F%3F%3F', bad('pageToken is not a valid page token')],
+        ['?versionId=not-a-uuid', bad('versionId must be a version of this document')],
+        ['?type=X&limit=0', type],
+        ['?pageToken=%3F&limit=0', bad('pageToken is not a valid page token')],
+      ] as const) {
+        expect(await get('events', q), q).toEqual(want);
+      }
+      // Above the page maximum is capped, not refused.
+      expect((await get('events', '?limit=9999')).status).toBe(200);
+    });
+  });
+});

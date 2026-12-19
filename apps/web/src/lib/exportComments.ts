@@ -51,15 +51,15 @@ export function formatThreadsAsMarkdown(
       // position-based anchors don't carry surrounding-text fields — their
       // position alone is unique — so the Context line is naturally omitted
       // for them when prefix/suffix are absent.
-      const prefix = t.anchor.prefix ?? '';
-      const suffix = t.anchor.suffix ?? '';
+      const prefix = typeof t.anchor.prefix === 'string' ? t.anchor.prefix : '';
+      const suffix = typeof t.anchor.suffix === 'string' ? t.anchor.suffix : '';
       const context = `${prefix}${t.anchor.selectorText}${suffix}`.trim();
       if (context.length > 0 && context !== t.anchor.selectorText) {
         lines.push(`**Context:** "…${context}…"`);
       }
     } else {
       const inner = t.anchor.innerText;
-      if (inner && inner.length > 0) {
+      if (typeof inner === 'string' && inner.length > 0) {
         lines.push(`**Anchored on element:** "${inner}"`);
       } else {
         lines.push(`**Anchored on element:** \`${t.anchor.path}\``);

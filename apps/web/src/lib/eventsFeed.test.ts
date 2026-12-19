@@ -188,3 +188,23 @@ describe('createEventsFeed', () => {
     expect(h.batches).toHaveLength(0);
   });
 });
+
+describe('createEventsFeed: rows are parsed with EventRowDTO', () => {
+  it('drops a stream frame that is not a whole row, and still relays the rows around it', async () => {
+    const h = makeHarness([]);
+    await h.feed.start();
+    const src = h.sources[0];
+    // An id and an audience are not a row: the artifact would receive no
+    // namespace, type or payload.
+    src.onmessage?.({ data: JSON.stringify({ id: 13, audience: 'artifact' }), lastEventId: '13' });
+    src.emit(row(14));
+    h.flushTimers();
+    expect(h.batches.map((b) => b.map((r) => r.id))).toEqual([[14]]);
+  });
+
+  it('relays nothing from a list page holding a row without createdAt', async () => {
+    const h = makeHarness([row(1, { createdAt: undefined })]);
+    await h.feed.start();
+    expect(h.batches).toHaveLength(0);
+  });
+});

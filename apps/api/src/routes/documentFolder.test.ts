@@ -194,3 +194,23 @@ describe('PUT /api/documents/:docId/folder', () => {
     });
   });
 });
+
+// Each refused body gets today's answer, pinned as a literal: the status and
+// the exact body a client sees, whatever the schema's own error says.
+describe('PUT /api/documents/:docId/folder refusals', () => {
+  it('answers every refused body with 400 invalid_body, before checking the document', async () => {
+    await withApp(async (app) => {
+      // The document does not exist: the body is refused before the 404 check.
+      const refused = ['{not json', 'null', '"x"', '[]', '{}', JSON.stringify({ folderId: 7 })];
+      for (const body of refused) {
+        const res = await app.request(`/api/documents/${uuidv7()}/folder`, {
+          method: 'PUT',
+          headers: asUserJson('mock-user-1'),
+          body,
+        });
+        expect(res.status, body).toBe(400);
+        expect(await res.json(), body).toEqual({ error: 'invalid_body' });
+      }
+    });
+  });
+});

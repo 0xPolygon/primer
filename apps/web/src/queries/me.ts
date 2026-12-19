@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
-import type { MeResponse } from '@polygonlabs/primer-api-types';
+import { MeResponse } from '@polygonlabs/primer-api-types';
 
 import { api } from '../lib/fetch.ts';
 
@@ -10,7 +10,7 @@ export function useMe() {
     queryFn: async (): Promise<MeResponse> => {
       const res = await api('/api/me');
       if (!res.ok) throw new Error(`me fetch failed: ${res.status}`);
-      return res.json();
+      return MeResponse.parse(await res.json());
     },
     staleTime: Infinity,
     refetchOnWindowFocus: false,

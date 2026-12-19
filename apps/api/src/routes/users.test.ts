@@ -237,3 +237,23 @@ describe('GET /api/users (typeahead)', () => {
     });
   });
 });
+
+describe('GET /api/users/lookup — email query', () => {
+  it('refuses an absent, empty or blank email with 400 and the same body', async () => {
+    await withApp(async (app) => {
+      for (const query of ['', '?email=', '?email=%20%20%20']) {
+        const res = await app.request(`/api/users/lookup${query}`, { headers: asUser('mock-user-1') });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: 'bad_request', message: 'email query param is required' });
+      }
+    });
+  });
+
+  it('trims the email before matching', async () => {
+    await withMultiUserApp(async (app) => {
+      const res = await app.request('/api/users/lookup?email=%20TWO%40p.t%20', { headers: asUser('mock-user-1') });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ id: 'mock-user-2' });
+    });
+  });
+});

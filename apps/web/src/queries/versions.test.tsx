@@ -162,3 +162,22 @@ describe('publishing a new version from the document page', () => {
     expect(cached[0]?.versionNumber).toBe(2);
   });
 });
+
+describe('reading the version list', () => {
+  it('fails the query, and caches nothing, when the list is not the response shape', async () => {
+    globalThis.fetch = async (): Promise<Response> =>
+      new Response(JSON.stringify({ versions: [{ ...version(1), sizeBytes: '10' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hooks: { current: Hooks | null } = { current: null };
+    await act(async () => {
+      root.render(createElement(QueryClientProvider, { client: qc }, createElement(Harness, { out: hooks })));
+    });
+    const state = () => qc.getQueryState(['versions', DOC]);
+    await waitUntil(() => state()?.status !== 'pending');
+    expect(state()?.status).toBe('error');
+    expect(qc.getQueryData(['versions', DOC])).toBeUndefined();
+  });
+});

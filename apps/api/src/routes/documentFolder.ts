@@ -2,8 +2,11 @@ import type { Hono } from 'hono';
 
 import { and, eq } from 'drizzle-orm';
 
+import { SetDocumentFolderRequest } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { db } from '../db/client.ts';
 import { documents, folders, documentFolders } from '../db/schema.ts';
@@ -13,6 +16,11 @@ import {
   loadCollaboratorRole
 
 } from '../lib/permissions.ts';
+import { validateJsonBody } from '../lib/validate.ts';
+
+// A body that is not JSON, is not an object, or lacks a string-or-null
+// folderId all get the same answer, as they did when it was checked by hand.
+const INVALID_BODY: Refusal = { status: 400, body: { error: 'invalid_body' } };
 
 async function canReadDoc(docId: string, userId: string): Promise<boolean> {
   const [doc] = await db
@@ -42,28 +50,31 @@ export function registerDocumentFolderRoutes(app: Hono<{ Variables: AppVariables
   app.put('/api/documents/:docId/folder', async (c) => {
     const userId = c.get('user').id;
     const docId = c.req.param('docId');
-    const body = await c.req.json().catch(() => null);
-    if (body === null || (body.folderId !== null && typeof body.folderId !== 'string')) {
-      return c.json({ error: 'invalid_body' }, 400);
-    }
+    const parsed = await validateJsonBody(c, {
+      schema: SetDocumentFolderRequest,
+      malformed: INVALID_BODY,
+      invalid: INVALID_BODY,
+    });
+    if (!parsed.ok) return parsed.response;
+    const { folderId } = parsed.data;
     if (!(await canReadDoc(docId, userId))) {
       return c.json({ error: 'not_found' }, 404);
     }
-    if (body.folderId === null) {
+    if (folderId === null) {
       await db
         .delete(documentFolders)
         .where(and(eq(documentFolders.userId, userId), eq(documentFolders.documentId, docId)));
       return c.body(null, 204);
     }
-    if (!(await folderBelongsTo(body.folderId, userId))) {
+    if (!(await folderBelongsTo(folderId, userId))) {
       return c.json({ error: 'folder_forbidden' }, 403);
     }
     await db
       .insert(documentFolders)
-      .values({ userId, documentId: docId, folderId: body.folderId })
+      .values({ userId, documentId: docId, folderId })
       .onConflictDoUpdate({
         target: [documentFolders.userId, documentFolders.documentId],
-        set: { folderId: body.folderId },
+        set: { folderId },
       });
     return c.body(null, 204);
   });

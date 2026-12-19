@@ -5,12 +5,19 @@ import { v7 as uuidv7 } from 'uuid';
 
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 
-import { describeScopes } from '@polygonlabs/primer-api-types';
+import {
+  OAuthAuthorizationCodeTokenRequest,
+  OAuthRefreshTokenRequest,
+  OAuthTokenGrantType,
+  describeScopes
+} from '@polygonlabs/primer-api-types';
 
+import type { Refusal } from '../../lib/validate.ts';
 import type {GrantRow} from './grants.ts';
 
 import { db } from '../../db/client.ts';
 import { oauthAccessTokens, oauthRefreshTokens } from '../../db/schema.ts';
+import { validate } from '../../lib/validate.ts';
 import { recheckAccess } from '../revocation.ts';
 import { parseStoredScopes } from '../scopes.ts';
 import { getClient } from './clients.ts';
@@ -22,6 +29,12 @@ export const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** The body of an OAuth error response (RFC 6749 section 5.2). */
+export interface OAuthErrorBody {
+  error: string;
+  error_description: string;
+}
 
 export function err(c: Context, error: string, description: string, status: number = 400) {
   return c.json({ error, error_description: description }, status as 400);
@@ -87,11 +100,30 @@ export async function issueTokens(
 }
 
 /** A `resource` sent with a token request must name the grant's audience. */
-export function sameAudience(issuer: string, body: URLSearchParams, path: string | null): boolean {
-  const raw = body.get('resource');
-  if (raw === null) return true;
-  return resourcePath(issuer, raw) === (path === '/' ? '/' : '/mcp');
+export function sameAudience(issuer: string, resource: string | undefined, path: string | null): boolean {
+  if (resource === undefined) return true;
+  return resourcePath(issuer, resource) === (path === '/' ? '/' : '/mcp');
 }
+
+/**
+ * The fields of a form-encoded body, each with its first value, as
+ * `URLSearchParams.get` reads them: a repeated field keeps its first value.
+ */
+function formFields(form: URLSearchParams): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const [name, value] of form) {
+    if (!Object.hasOwn(fields, name)) fields[name] = value;
+  }
+  return fields;
+}
+
+// What a refused token request receives: the literals the route has always sent.
+const invalidRequest = (description: string): Refusal<OAuthErrorBody> => ({
+  status: 400,
+  body: { error: 'invalid_request', error_description: description }
+});
+const AUTH_CODE_FIELDS_REQUIRED = invalidRequest('code, code_verifier, redirect_uri, client_id required');
+const REFRESH_FIELDS_REQUIRED = invalidRequest('refresh_token, client_id required');
 
 export interface TokenRouteOptions {
   issuer: string;
@@ -99,24 +131,30 @@ export interface TokenRouteOptions {
 
 export function registerOAuthTokenRoute<E extends Env>(app: Hono<E>, opts: TokenRouteOptions): void {
   app.post('/oauth/token', async (c) => {
-    const body = new URLSearchParams(await c.req.text());
-    const grantType = body.get('grant_type') ?? '';
+    const form = new URLSearchParams(await c.req.text());
+    const fields = formFields(form);
+    // The description names the grant type that was sent, as it always has.
+    const unsupported: Refusal<OAuthErrorBody> = {
+      status: 400,
+      body: { error: 'unsupported_grant_type', error_description: `grant_type=${form.get('grant_type') ?? ''}` }
+    };
+    const grant = await validate(c, { schema: OAuthTokenGrantType, value: fields, refusal: unsupported });
+    if (!grant.ok) return grant.response;
 
-    if (grantType === 'authorization_code') return handleAuthCode(c, body, opts.issuer);
-    if (grantType === 'refresh_token') return handleRefresh(c, body, opts.issuer);
-    return err(c, 'unsupported_grant_type', `grant_type=${grantType}`);
+    if (grant.data.grant_type === 'authorization_code') return handleAuthCode(c, fields, opts.issuer);
+    return handleRefresh(c, fields, opts.issuer);
   });
 }
 
-async function handleAuthCode(c: Context, body: URLSearchParams, issuer: string) {
-  const code = body.get('code') ?? '';
-  const codeVerifier = body.get('code_verifier') ?? '';
-  const redirectUri = body.get('redirect_uri') ?? '';
-  const clientId = body.get('client_id') ?? '';
+async function handleAuthCode(c: Context, fields: Record<string, string>, issuer: string) {
+  const parsed = await validate(c, {
+    schema: OAuthAuthorizationCodeTokenRequest,
+    value: fields,
+    refusal: AUTH_CODE_FIELDS_REQUIRED
+  });
+  if (!parsed.ok) return parsed.response;
+  const { code, code_verifier: codeVerifier, redirect_uri: redirectUri, client_id: clientId, resource } = parsed.data;
 
-  if (!code || !codeVerifier || !redirectUri || !clientId) {
-    return err(c, 'invalid_request', 'code, code_verifier, redirect_uri, client_id required');
-  }
   const client = await getClient(clientId);
   if (!client) return err(c, 'invalid_client', 'unknown client_id');
 
@@ -142,7 +180,7 @@ async function handleAuthCode(c: Context, body: URLSearchParams, issuer: string)
   if (!row) return err(c, 'invalid_grant', 'code invalid or already used');
   // Consumed before the checks below: a code burns on any use.
   if (!verifyPkceS256(row.codeChallenge, codeVerifier)) return err(c, 'invalid_grant', 'PKCE verification failed');
-  if (!sameAudience(issuer, body, row.resourcePath)) return err(c, 'invalid_target', 'resource differs from the authorization');
+  if (!sameAudience(issuer, resource, row.resourcePath)) return err(c, 'invalid_target', 'resource differs from the authorization');
 
   const issued = await db.transaction(async (tx) => {
     const grant = await lockGrant(tx, row.grantId);
@@ -176,10 +214,10 @@ const refreshByHash = (tx: Tx, tokenHash: string, lock: boolean) =>
     ${lock ? sql`FOR UPDATE` : sql``}
   `) as unknown as Promise<RefreshRow[]>;
 
-async function handleRefresh(c: Context, body: URLSearchParams, issuer: string) {
-  const refreshToken = body.get('refresh_token') ?? '';
-  const clientId = body.get('client_id') ?? '';
-  if (!refreshToken || !clientId) return err(c, 'invalid_request', 'refresh_token, client_id required');
+async function handleRefresh(c: Context, fields: Record<string, string>, issuer: string) {
+  const parsed = await validate(c, { schema: OAuthRefreshTokenRequest, value: fields, refusal: REFRESH_FIELDS_REQUIRED });
+  if (!parsed.ok) return parsed.response;
+  const { refresh_token: refreshToken, client_id: clientId, resource } = parsed.data;
   const tokenHash = hashHex(refreshToken);
 
   type Outcome = { ok: Awaited<ReturnType<typeof issueTokens>> } | { error: string; description: string; reuse?: string };
@@ -205,7 +243,7 @@ async function handleRefresh(c: Context, body: URLSearchParams, issuer: string) 
       return { error: 'invalid_grant', description: 'refresh_token no longer valid' };
     }
     if (row.clientId !== clientId) return { error: 'invalid_client', description: 'client_id mismatch' };
-    if (!sameAudience(issuer, body, grant.resourcePath)) {
+    if (!sameAudience(issuer, resource, grant.resourcePath)) {
       return { error: 'invalid_target', description: 'resource differs from the authorization' };
     }
 

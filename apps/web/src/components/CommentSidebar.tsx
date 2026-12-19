@@ -145,7 +145,7 @@ export function CommentSidebar({
               title={
                 t.anchor.type === 'text-range'
                   ? t.anchor.selectorText
-                  : (t.anchor.innerText && t.anchor.innerText.length > 0
+                  : (typeof t.anchor.innerText === 'string' && t.anchor.innerText.length > 0
                       ? t.anchor.innerText
                       : t.anchor.path)
               }

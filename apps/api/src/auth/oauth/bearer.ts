@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm';
 
+import { BearerAuthorization } from '@polygonlabs/primer-api-types';
+
 import type { UserResolver } from '../resolver.ts';
 
 import { db } from '../../db/client.ts';
@@ -34,10 +36,9 @@ interface OAuthBearerRow {
  */
 export function makeOAuthBearerResolver(): UserResolver {
   return async (c) => {
-    const header = c.req.header('authorization');
-    if (!header) return null;
-    if (!header.startsWith('Bearer ')) return null;
-    const token = header.slice('Bearer '.length).trim();
+    const bearer = BearerAuthorization.safeParse(c.req.header('authorization'));
+    if (!bearer.success) return null;
+    const token = bearer.data;
     if (!token.startsWith(ACCESS_TOKEN_PREFIX)) return null;
 
     const tokenHash = hashHex(token);

@@ -1,7 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import type {
-  AddExternalRecipientRequest, ExternalShareResponse, ExternalShareViewsResponse,
+import type { AddExternalRecipientRequest } from '@polygonlabs/primer-api-types';
+
+import {
+  AddExternalRecipientResponse,
+  ApiErrorBody,
+  CreateExternalShareResponse,
+  ExternalShareResponse,
+  ExternalShareViewsResponse,
+  OkResponse,
 } from '@polygonlabs/primer-api-types';
 
 import { api } from '../lib/fetch.ts';
@@ -16,7 +23,7 @@ export function useExternalShare(docId: string, enabled: boolean) {
       const res = await api(`/api/documents/${docId}/external-share`);
       if (res.status === 403) return null; // not a manager: hide the panel
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return (await res.json()) as ExternalShareResponse;
+      return ExternalShareResponse.parse(await res.json());
     },
   });
 }
@@ -30,21 +37,25 @@ export function useExternalShareViews(docId: string, enabled: boolean) {
     queryFn: async (): Promise<ExternalShareViewsResponse> => {
       const res = await api(`/api/documents/${docId}/external-share/views`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return (await res.json()) as ExternalShareViewsResponse;
+      return ExternalShareViewsResponse.parse(await res.json());
     },
   });
 }
 
-function useInvalidating<TArgs>(docId: string, fn: (args: TArgs) => Promise<Response>) {
+function useInvalidating<TArgs, TResult>(
+  docId: string,
+  schema: { parse: (data: unknown) => TResult },
+  fn: (args: TArgs) => Promise<Response>,
+) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (args: TArgs) => {
+    mutationFn: async (args: TArgs): Promise<TResult> => {
       const res = await fn(args);
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? `HTTP ${res.status}`);
+        const body = ApiErrorBody.safeParse(await res.json().catch(() => null));
+        throw new Error(body.success ? body.data.error : `HTTP ${res.status}`);
       }
-      return res.json();
+      return schema.parse(await res.json());
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: key(docId) });
@@ -54,15 +65,15 @@ function useInvalidating<TArgs>(docId: string, fn: (args: TArgs) => Promise<Resp
 }
 
 export function useCreateExternalShare(docId: string) {
-  return useInvalidating<void>(docId, () =>
+  return useInvalidating<void, CreateExternalShareResponse>(docId, CreateExternalShareResponse, () =>
     api(`/api/documents/${docId}/external-share`, { method: 'POST' }));
 }
 export function useRevokeExternalShare(docId: string) {
-  return useInvalidating<void>(docId, () =>
+  return useInvalidating<void, OkResponse>(docId, OkResponse, () =>
     api(`/api/documents/${docId}/external-share`, { method: 'DELETE' }));
 }
 export function useAddExternalRecipient(docId: string) {
-  return useInvalidating<AddExternalRecipientRequest>(docId, (body) =>
+  return useInvalidating<AddExternalRecipientRequest, AddExternalRecipientResponse>(docId, AddExternalRecipientResponse, (body) =>
     api(`/api/documents/${docId}/external-share/recipients`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -70,11 +81,11 @@ export function useAddExternalRecipient(docId: string) {
     }));
 }
 export function useRevokeExternalRecipient(docId: string) {
-  return useInvalidating<{ recipientId: string }>(docId, ({ recipientId }) =>
+  return useInvalidating<{ recipientId: string }, OkResponse>(docId, OkResponse, ({ recipientId }) =>
     api(`/api/documents/${docId}/external-share/recipients/${recipientId}`, { method: 'DELETE' }));
 }
 export function usePublishExternalShare(docId: string) {
-  return useInvalidating<{ versionId: string }>(docId, (body) =>
+  return useInvalidating<{ versionId: string }, OkResponse>(docId, OkResponse, (body) =>
     api(`/api/documents/${docId}/external-share/publish`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

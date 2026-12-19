@@ -291,3 +291,95 @@ describe('external share public routes', () => {
     }
   });
 });
+
+// Each refusal below is pinned to the literal status and body the route has
+// always sent, so validating the body with a schema cannot change what a
+// refused client sees.
+describe('external share public routes: request bodies', () => {
+  beforeEach(() => _resetRateLimiterForTests());
+
+  async function post(f: Fixture, path: 'request-code' | 'verify', body: string) {
+    return f.app.request(`/api/share/${f.shareToken}/${path}`, {
+      method: 'POST', headers: JSON_HEADERS, body,
+    });
+  }
+
+  it('request-code refuses a missing or malformed email with 400 invalid_email', async () => {
+    const f = await fixture();
+    try {
+      const bodies = [
+        '{', 'null', '[]', '"client@example.com"', '{}', '{"email":5}', '{"email":"   "}',
+        '{"email":"no-at-sign"}', JSON.stringify({ email: `${'a'.repeat(315)}@x.com` }),
+      ];
+      for (const body of bodies) {
+        const res = await post(f, 'request-code', body);
+        expect(res.status, body).toBe(400);
+        expect(await res.json(), body).toEqual({ error: 'invalid_email' });
+      }
+      expect(f.notifier.otps.length).toBe(0);
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  it('request-code reads the body without a JSON content type', async () => {
+    const f = await fixture();
+    try {
+      const res = await f.app.request(`/api/share/${f.shareToken}/request-code`, {
+        method: 'POST', headers: CSRF_HEADERS, body: JSON.stringify({ email: 'client@example.com' }),
+      });
+      expect(res.status).toBe(200);
+      expect(f.notifier.otps.length).toBe(1);
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  it('request-code answers 503 before it reads the body', async () => {
+    const f = await fixture();
+    try {
+      const noEmail = new CaptureNotifier();
+      Object.defineProperty(noEmail, 'emailEnabled', { value: false });
+      const app2 = createApp({ storage: new FilesystemStorage(f.root), notifier: noEmail });
+      const res = await app2.request(`/api/share/${f.shareToken}/request-code`, {
+        method: 'POST', headers: JSON_HEADERS, body: '{',
+      });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: 'email_unavailable' });
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  it('request-code trims the email before matching and sending', async () => {
+    const f = await fixture();
+    try {
+      const res = await requestCode(f, '  client@example.com  ');
+      expect(res.status).toBe(200);
+      expect(f.notifier.otps.length).toBe(1);
+      expect(f.notifier.otps[0]?.toEmail).toBe('client@example.com');
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  it('verify refuses a missing or malformed email or code with 400 invalid_code', async () => {
+    const f = await fixture();
+    try {
+      const bodies = [
+        '{', 'null', '[]', '{}', '{"code":"123456"}', '{"email":"  ","code":"123456"}',
+        '{"email":"client@example.com"}', '{"email":"client@example.com","code":123456}',
+        '{"email":"client@example.com","code":"12345"}', '{"email":"client@example.com","code":"12345a"}',
+        '{"email":5,"code":"123456"}',
+      ];
+      for (const body of bodies) {
+        const res = await post(f, 'verify', body);
+        expect(res.status, body).toBe(400);
+        expect(await res.json(), body).toEqual({ error: 'invalid_code' });
+      }
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  it('verify trims the email and the code', async () => {
+    const f = await fixture();
+    try {
+      await requestCode(f, 'client@example.com');
+      const code = f.notifier.otps.at(-1)?.code ?? '';
+      const res = await post(f, 'verify', JSON.stringify({ email: ' client@example.com ', code: ` ${code} ` }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+});

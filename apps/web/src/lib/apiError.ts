@@ -1,3 +1,5 @@
+import { ApiErrorBody } from '@polygonlabs/primer-api-types';
+
 /**
  * Structured error for a failed `/api/*` call. The API's error responses are
  * consistently `{ error: <code>, message?: <human text> }` (see
@@ -28,12 +30,12 @@ export async function parseApiError(res: Response): Promise<ApiError> {
   let message = `Request failed (${res.status})`;
   let code: string | undefined;
   try {
-    const body = (await res.json()) as { error?: unknown; message?: unknown };
-    if (typeof body.message === 'string' && body.message.trim().length > 0) {
-      message = body.message;
-    }
-    if (typeof body.error === 'string') {
-      code = body.error;
+    const body = ApiErrorBody.safeParse(await res.json());
+    if (body.success) {
+      if (body.data.message !== undefined && body.data.message.trim().length > 0) {
+        message = body.data.message;
+      }
+      code = body.data.error;
     }
   } catch {
     // Non-JSON error body — keep the generic status message.

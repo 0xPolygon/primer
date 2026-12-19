@@ -1,8 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { z } from 'zod';
 
-import type { CommentDTO, EventRowDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import type { CommentDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+
+import { EventRowDTO } from '@polygonlabs/primer-api-types';
 
 import type {App} from '../test/credentials.ts';
 
@@ -150,5 +153,44 @@ describe('Primer-Agent header', () => {
       },
       { notifier },
     );
+  });
+});
+
+describe('Primer-Agent header refusals', () => {
+  const refusal = {
+    error: 'invalid_agent_header',
+    message: 'Primer-Agent is one `<id>; label="<label>"` value, sent only with a Primer bearer token.',
+  };
+
+  it('refuses a malformed value, an empty label and a session with the same 400 body', async () => {
+    await withCredentialApp(async (app) => {
+      const { documentId } = await seedDoc();
+      const key = await seedKey(OWNER, 'padd', ['events:write']);
+      for (const value of ['researcher', 'researcher; label=Researcher', 'bad id; label="X"', 'researcher; label=""', 'researcher; label="   "']) {
+        const res = await postEvent(app, documentId, { ...bearer(key.token), 'primer-agent': value });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual(refusal);
+      }
+      const session = await postEvent(app, documentId, {
+        ...asUserJson(OWNER),
+        'primer-agent': 'researcher; label="Researcher"',
+      });
+      expect(session.status).toBe(400);
+      expect(await session.json()).toEqual(refusal);
+    });
+  });
+
+  it('accepts surrounding whitespace and escaped quotes in the label', async () => {
+    await withCredentialApp(async (app) => {
+      const { documentId } = await seedDoc();
+      const key = await seedKey(OWNER, 'padd', ['events:write']);
+      const res = await postEvent(app, documentId, {
+        ...bearer(key.token),
+        'primer-agent': '  researcher;   label="The \\"R\\" one"  ',
+      });
+      expect(res.status).toBe(201);
+      const [row] = z.object({ events: z.array(EventRowDTO) }).parse(await res.json()).events;
+      expect(row.via?.agent).toEqual({ id: 'researcher', label: 'The "R" one' });
+    });
   });
 });

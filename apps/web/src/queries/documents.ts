@@ -1,6 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import type { DocumentDetailResponse, DocumentPatchRequest } from '@polygonlabs/primer-api-types';
+import type { DocumentPatchRequest } from '@polygonlabs/primer-api-types';
+
+import {
+  DeleteDocumentResponse,
+  DocumentDetailResponse,
+  DocumentPatchResponse,
+  DocumentSummary,
+} from '@polygonlabs/primer-api-types';
 
 import { api } from '../lib/fetch.ts';
 
@@ -15,7 +22,7 @@ export function useDocument(docId: string) {
       if (!res.ok) {
         throw new Error(`fetch failed: ${res.status}`);
       }
-      return res.json();
+      return DocumentDetailResponse.parse(await res.json());
     },
   });
 }
@@ -33,7 +40,7 @@ export function useEditDocument(docId: string) {
         const text = await res.text().catch(() => '');
         throw new Error(`edit doc failed: ${res.status} ${text}`);
       }
-      return res.json();
+      return DocumentPatchResponse.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['document', docId] });
@@ -45,10 +52,10 @@ export function useEditDocument(docId: string) {
 export function useDeleteDocument(docId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (): Promise<{ id: string; deletedAt: string }> => {
+    mutationFn: async (): Promise<DeleteDocumentResponse> => {
       const res = await api(`/api/documents/${docId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`delete failed: ${res.status}`);
-      return res.json();
+      return DeleteDocumentResponse.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['document', docId] });
@@ -66,7 +73,7 @@ export function useRestoreDocument(docId: string) {
         const text = await res.text().catch(() => '');
         throw new Error(`restore failed: ${res.status} ${text}`);
       }
-      return res.json();
+      return DocumentSummary.parse(await res.json());
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['document', docId] });

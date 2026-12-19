@@ -4,12 +4,16 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type {
-  AddExternalRecipientRequest, ExternalShareResponse, ExternalShareViewsResponse,
-  PublishExternalShareRequest,
+  ExternalShareResponse, ExternalShareViewsResponse,
+} from '@polygonlabs/primer-api-types';
+
+import {
+  AddExternalRecipientRequest, PublishExternalShareRequest,
 } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AppDeps } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
+import type { Refusal } from '../lib/validate.ts';
 
 import { db } from '../db/client.ts';
 import { documents, versions, externalShares, externalRecipients } from '../db/schema.ts';
@@ -19,11 +23,17 @@ import { transactionWithRecord } from '../lib/events.ts';
 import {
   canManage, canRead, effectiveRole, loadCollaboratorRole
 } from '../lib/permissions.ts';
+import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 
 const DEFAULT_EXPIRY_DAYS = 90;
 const MAX_EXPIRY_DAYS = 365;
 const VIEWS_LIMIT = 200;
+
+// A body that is not JSON, is not an object, or has no usable field gets the
+// same answer as a bad value.
+const INVALID_EMAIL: Refusal = { status: 400, body: { error: 'invalid_email' } };
+const INVALID_VERSION: Refusal = { status: 400, body: { error: 'invalid_version' } };
 
 // Same manage-gate as collaborators.ts: non-readers get 404 (don't reveal the
 // doc exists), readers without manage rights get 403.
@@ -188,16 +198,15 @@ export function registerExternalShareAdminRoutes(
     const share = await activeShare(docId);
     if (!share) return c.json({ error: 'not_found' }, 404);
 
-    const body = (await c.req.json().catch(() => null)) as AddExternalRecipientRequest | null;
-    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const atIdx = email.indexOf('@');
-    if (!email || email.length > 320 || atIdx < 1 || atIdx === email.length - 1) {
-      return c.json({ error: 'invalid_email' }, 400);
-    }
+    const parsed = await validateJsonBody(c, {
+      schema: AddExternalRecipientRequest,
+      malformed: INVALID_EMAIL,
+      invalid: INVALID_EMAIL,
+    });
+    if (!parsed.ok) return parsed.response;
+    const { email, expiresInDays } = parsed.data;
     const days = Math.min(
-      typeof body?.expiresInDays === 'number' && body.expiresInDays > 0
-        ? Math.floor(body.expiresInDays)
-        : DEFAULT_EXPIRY_DAYS,
+      expiresInDays === undefined ? DEFAULT_EXPIRY_DAYS : Math.floor(expiresInDays),
       MAX_EXPIRY_DAYS,
     );
 
@@ -265,8 +274,13 @@ export function registerExternalShareAdminRoutes(
     const share = await activeShare(docId);
     if (!share) return c.json({ error: 'not_found' }, 404);
 
-    const body = (await c.req.json().catch(() => null)) as PublishExternalShareRequest | null;
-    const versionId = typeof body?.versionId === 'string' ? body.versionId : '';
+    const parsed = await validateJsonBody(c, {
+      schema: PublishExternalShareRequest,
+      malformed: INVALID_VERSION,
+      invalid: INVALID_VERSION,
+    });
+    if (!parsed.ok) return parsed.response;
+    const { versionId } = parsed.data;
     const [version] = await db
       .select({ id: versions.id, versionNumber: versions.versionNumber })
       .from(versions)

@@ -532,3 +532,88 @@ describe('adding a collaborator by email', () => {
     });
   });
 });
+
+describe('collaborator request bodies — refusals keep their exact status and body', () => {
+  const PARSE_FAILED = '{"error":"invalid_body","message":"JSON parse failed"}';
+  const ADD_REQUIRED =
+    '{"error":"invalid_body","message":"userId (string) and role (commenter|responder|editor) are required"}';
+  const ROLE_REQUIRED = '{"error":"invalid_body","message":"role (commenter|responder|editor) is required"}';
+
+  it.each([
+    ['malformed JSON', '{not json', PARSE_FAILED],
+    ['an empty object', '{}', ADD_REQUIRED],
+    ['a missing role', '{"userId":"mock-user-2"}', ADD_REQUIRED],
+    ['a missing userId', '{"role":"editor"}', ADD_REQUIRED],
+    ['an empty userId', '{"userId":"","role":"editor"}', ADD_REQUIRED],
+    ['a userId that is not a string', '{"userId":5,"role":"editor"}', ADD_REQUIRED],
+    ['an unknown role', '{"userId":"mock-user-2","role":"manager"}', ADD_REQUIRED],
+    ['an array body', '[]', ADD_REQUIRED],
+    ['a string body', '"abc"', ADD_REQUIRED],
+    // A null body answered 500 before it was validated; it is now a body without the fields.
+    ['a null body', 'null', ADD_REQUIRED],
+  ])('POST answers %s with 400 and its own message', async (_name, body, expected) => {
+    await withMultiUserApp(async (app) => {
+      const upload = await uploadFixture(app);
+      const res = await app.request(`/api/documents/${upload.documentId}/collaborators`, {
+        method: 'POST',
+        headers: asUserJson('mock-user-1'),
+        body,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toBe(expected);
+    });
+  });
+
+  it('POST does not trim the userId: a padded id is looked up as sent', async () => {
+    await withMultiUserApp(async (app) => {
+      const upload = await uploadFixture(app);
+      const res = await app.request(`/api/documents/${upload.documentId}/collaborators`, {
+        method: 'POST',
+        headers: asUserJson('mock-user-1'),
+        body: JSON.stringify({ userId: ' mock-user-2', role: 'editor' }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toBe('{"error":"user_not_found","message":"target user does not exist"}');
+    });
+  });
+
+  it('POST checks access before the body: a non-owner with a malformed body gets 403', async () => {
+    await withMultiUserApp(async (app) => {
+      const upload = await uploadFixture(app);
+      const res = await app.request(`/api/documents/${upload.documentId}/collaborators`, {
+        method: 'POST',
+        headers: asUserJson('mock-user-2'),
+        body: '{not json',
+      });
+      expect(res.status).toBe(403);
+      expect(await res.text()).toBe('{"error":"forbidden"}');
+    });
+  });
+
+  it.each([
+    ['malformed JSON', '{not json', PARSE_FAILED],
+    ['an empty object', '{}', ROLE_REQUIRED],
+    ['an unknown role', '{"role":"manager"}', ROLE_REQUIRED],
+    ['a role that is not a string', '{"role":1}', ROLE_REQUIRED],
+    ['an array body', '[]', ROLE_REQUIRED],
+    // A null body answered 500 before it was validated; it is now a body without a role.
+    ['a null body', 'null', ROLE_REQUIRED],
+  ])('PATCH answers %s with 400 and its own message', async (_name, body, expected) => {
+    await withMultiUserApp(async (app) => {
+      const upload = await uploadFixture(app);
+      const add = await app.request(`/api/documents/${upload.documentId}/collaborators`, {
+        method: 'POST',
+        headers: asUserJson('mock-user-1'),
+        body: JSON.stringify({ userId: 'mock-user-2', role: 'responder' }),
+      });
+      expect(add.status).toBe(201);
+      const res = await app.request(`/api/documents/${upload.documentId}/collaborators/mock-user-2`, {
+        method: 'PATCH',
+        headers: asUserJson('mock-user-1'),
+        body,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toBe(expected);
+    });
+  });
+});

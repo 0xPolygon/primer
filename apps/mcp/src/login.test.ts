@@ -21,8 +21,8 @@ const ISSUER = 'https://primer.example';
 
 /** The Primer server: metadata and the token endpoint. The browser's
  *  redirect to the loopback listener uses the real fetch. */
-function primer(token: () => Response = () => jsonResponse({ access_token: 'primer_at_abcdefgh', refresh_token: 'primer_rt_x', expires_in: 3600 })) {
-  return vi.fn(async (url: string, _init?: RequestInit) => {
+function primer(token: () => Response = () => jsonResponse({ access_token: 'primer_at_abcdefgh', token_type: 'bearer', refresh_token: 'primer_rt_x', expires_in: 3600 })) {
+  return vi.fn<typeof fetch>(async (url) => {
     if (url === `${BASE}/.well-known/oauth-authorization-server`) {
       return jsonResponse({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth/authorize`, token_endpoint: `${ISSUER}/oauth/token` });
     }
@@ -103,7 +103,7 @@ describe('refresh', () => {
     );
     const mockFetch = vi.fn(async () => {
       await new Promise((r) => setTimeout(r, 30));
-      return jsonResponse({ access_token: 'new', refresh_token: 'rt-2', expires_in: 3600 });
+      return jsonResponse({ access_token: 'new', token_type: 'bearer', refresh_token: 'rt-2', expires_in: 3600 });
     });
     const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
     const [a, b] = await Promise.all([resolveFreshToken(opts), resolveFreshToken(opts)]);
@@ -130,7 +130,7 @@ describe('refresh', () => {
       const old = new Date(Date.now() - 20_000);
       await fsp.utimes(`${storePath}.lock`, old, old);
       await new Promise((r) => setTimeout(r, 300));
-      return jsonResponse({ access_token: 'new', refresh_token: 'rt-2', expires_in: 3600 });
+      return jsonResponse({ access_token: 'new', token_type: 'bearer', refresh_token: 'rt-2', expires_in: 3600 });
     });
     const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch as unknown as typeof fetch };
     const first = resolveFreshToken(opts);
@@ -165,5 +165,56 @@ describe('refresh', () => {
     } finally {
       timeout.mockRestore();
     }
+  });
+});
+
+describe('sign-in responses are parsed, not trusted', () => {
+  it('server metadata with a non-string endpoint is treated as no OAuth', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth/authorize`, token_endpoint: 42 }),
+    );
+    const login = startLogin({ baseUrl: BASE, fetchImpl: fetchImpl });
+    await expect(login).rejects.toBeInstanceOf(PrimerApiError);
+    await expect(login).rejects.toThrow(/PRIMER_API_TOKEN/);
+  });
+
+  it('a refusal whose error_description is not a string reports the status text', async () => {
+    const refusal = () =>
+      new Response(JSON.stringify({ error: 'invalid_grant', error_description: 42 }), {
+        status: 400,
+        statusText: 'Bad Request',
+        headers: { 'content-type': 'application/json' },
+      });
+    const login = await startLogin({ baseUrl: BASE, fetchImpl: primer(refusal) });
+    const q = new URL(login.url).searchParams;
+    await fetch(`${q.get('redirect_uri')}?code=c&state=${q.get('state')}`);
+    expect(await login.outcome).toEqual({ status: 'failed', message: 'Bad Request' });
+  });
+});
+
+describe('token responses follow RFC 6749', () => {
+  it('a refresh that does not rotate the refresh token keeps the stored one', async () => {
+    const storePath = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'primer-rf-')), 'tokens.json');
+    await saveToken(
+      {
+        baseUrl: BASE, token: 'old', prefix: 'old', kind: 'oauth', refreshToken: 'rt-1', clientId: 'cid',
+        accessExpiresAt: new Date(Date.now() + 5_000).toISOString(),
+      },
+      { path: storePath },
+    );
+    const mockFetch = vi.fn<typeof fetch>(async () => jsonResponse({ access_token: 'new', token_type: 'bearer' }));
+    const opts = { env: {}, baseUrl: BASE, storePath, fetchImpl: mockFetch };
+    expect(await resolveFreshToken(opts)).toBe('new');
+    expect((await loadToken(BASE, { path: storePath }))?.refreshToken).toBe('rt-1');
+  });
+
+  it('a token response without token_type is refused', async () => {
+    const login = await startLogin({
+      baseUrl: BASE,
+      fetchImpl: primer(() => jsonResponse({ access_token: 'primer_at_abcdefgh' })),
+    });
+    const q = new URL(login.url).searchParams;
+    await fetch(`${q.get('redirect_uri')}?code=c&state=${q.get('state')}`);
+    expect(await login.outcome).toEqual({ status: 'failed', message: 'empty or invalid token response' });
   });
 });

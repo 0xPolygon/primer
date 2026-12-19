@@ -109,4 +109,67 @@ describe('POST /oauth/register', () => {
     const body = await res.json();
     expect(body.error).toBe('invalid_client_metadata');
   });
+
+  describe('refusals keep their RFC 7591 bodies', () => {
+    const REQUIRED = {
+      error: 'invalid_client_metadata',
+      error_description: 'client_name and 1 to 10 redirect_uris required',
+    };
+    const post = (body: string) =>
+      makeApp().then((app) =>
+        app.request('/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body }),
+      );
+
+    it('answers a body that is not JSON', async () => {
+      const res = await post('{not json');
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'invalid_client_metadata', error_description: 'body must be JSON' });
+    });
+
+    it('answers a JSON body that is not an object as missing metadata', async () => {
+      for (const body of ['null', '[]', '"x"', '5']) {
+        const res = await post(body);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual(REQUIRED);
+      }
+    });
+
+    it('answers a name that is not a string, or too many callbacks, as missing metadata', async () => {
+      const uris = Array.from({ length: 11 }, (_, i) => `http://127.0.0.1:${8000 + i}/callback`);
+      for (const body of [{}, { client_name: 5, redirect_uris: [uris[0]] }, { client_name: 'X', redirect_uris: uris }]) {
+        const res = await post(JSON.stringify(body));
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual(REQUIRED);
+      }
+    });
+
+    it('names the unsupported grant type', async () => {
+      const res = await post(
+        JSON.stringify({
+          client_name: 'X',
+          redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+          grant_types: ['implicit'],
+        }),
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: 'invalid_client_metadata',
+        error_description: 'grant_type not supported: implicit',
+      });
+    });
+
+    it('drops entries that are not strings and defaults grant_types that is not an array', async () => {
+      const res = await post(
+        JSON.stringify({
+          client_name: 'X',
+          redirect_uris: ['https://claude.ai/api/mcp/auth_callback', 7],
+          grant_types: 'password',
+        }),
+      );
+      expect(res.status).toBe(201);
+      const body = await res.json();
+      expect(body.redirect_uris).toEqual(['https://claude.ai/api/mcp/auth_callback']);
+      expect(body.grant_types).toEqual(['authorization_code', 'refresh_token']);
+    });
+  });
 });

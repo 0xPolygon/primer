@@ -27,10 +27,8 @@ export default defineConfig([
   },
   {
     // The database client is reached only through the modules that own a
-    // query; anything new goes through one of them. The ratchet fails on a new
-    // file under apps/api/src that names the client in an import, re-export or
-    // import() written on one line with a plain quoted relative path; any
-    // other spelling is review's to catch.
+    // query; anything new goes through one of them. Adding a file to the
+    // allowlist below is review's to catch.
     files: ['src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
