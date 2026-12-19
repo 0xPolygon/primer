@@ -1,13 +1,17 @@
 import type { Context } from 'hono';
+
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+
 import type { AppVariables } from '../app.ts';
+import type {ToolDeps} from './tools.ts';
+
 import { tokenScopes } from '../auth/scopes.ts';
 import {
   buildMcpToolHandlers,
   TOOL_CONFIGS,
-  toolsForScopes,
-  type ToolDeps,
+  toolsForScopes
+
 } from './tools.ts';
 
 export interface McpTransportDeps extends ToolDeps {

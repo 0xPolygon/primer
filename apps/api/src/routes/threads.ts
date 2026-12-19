@@ -1,18 +1,24 @@
 import type { Hono } from 'hono';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+
 import { createHash } from 'node:crypto';
-import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
-import type { AppVariables, AppDeps } from '../app.ts';
-import { logger } from '../logger.ts';
+
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+
 import type { CommentDTO, CreateThreadRequest, Provenance, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
-import { threads, comments, users } from '../db/schema.ts';
-import { db } from '../db/client.ts';
-import { validateAndCleanMentions } from '../notifications/mentions.ts';
+
+import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
+
+import type { AppVariables, AppDeps } from '../app.ts';
 import type { Visibility } from '../lib/permissions.ts';
+
+import { db } from '../db/client.ts';
+import { threads, comments, users } from '../db/schema.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 import { effectiveRole, canRead, canComment, loadCollaboratorRole } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
-import { transactionWithRecord } from '../lib/events.ts';
 import { createThread } from '../lib/threads.ts';
+import { logger } from '../logger.ts';
+import { validateAndCleanMentions } from '../notifications/mentions.ts';
 
 async function loadDocContextForVersion(
   versionId: string,
@@ -20,6 +26,7 @@ async function loadDocContextForVersion(
   | { ok: false }
   | { ok: true; docId: string; uploaderId: string; visibility: Visibility }
 > {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [r] = (await db.execute(sql`
     SELECT d.id AS "docId",
            d.uploader_id AS "uploaderId",
@@ -46,6 +53,7 @@ async function loadDocContextForThread(
   | { ok: false }
   | { ok: true; docId: string; uploaderId: string; visibility: Visibility }
 > {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [r] = (await db.execute(sql`
     SELECT d.id AS "docId",
            d.uploader_id AS "uploaderId",
@@ -134,6 +142,7 @@ async function computeVersionEtag(versionId: string): Promise<string> {
     LEFT JOIN comments c ON c.thread_id = t.id
     WHERE t.version_id = ${versionId}
   `);
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const row = (result as unknown as { max_ts: string | Date; thread_count: number; comment_count: number }[])[0];
   const maxTsIso = row.max_ts instanceof Date ? row.max_ts.toISOString() : new Date(row.max_ts).toISOString();
   const hash = createHash('sha256')
@@ -313,6 +322,7 @@ export function registerThreadRoutes(
     }
 
     // Reject posting to a non-latest version, and fetch doc/version context for notifier.
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [latestRow] = (await db.execute(sql`
       SELECT MAX(v2.version_number)::int AS max_n,
              v.version_number::int AS this_n,
@@ -449,6 +459,7 @@ async function authorizeThreadMutation(
   threadId: string,
   userId: string
 ): Promise<'ok' | 'not_found' | 'forbidden'> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [row] = (await db.execute(sql`
     SELECT d.uploader_id AS "uploaderId",
            (

@@ -1,4 +1,5 @@
 import type { CommentDTO, ThreadDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+
 import { isElementPathAnchor, isTextRangeAnchor } from '@polygonlabs/primer-api-types';
 
 /**

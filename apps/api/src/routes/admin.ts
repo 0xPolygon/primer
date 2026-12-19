@@ -1,13 +1,16 @@
 import type { Hono } from 'hono';
-import type { AppVariables } from '../app.ts';
+
 import type { AdminStatsResponse } from '@polygonlabs/primer-api-types';
+
+import type { AppVariables } from '../app.ts';
+
+import { sessionOnly } from '../auth/sessionOnly.ts';
 import {
   buildTotals,
   buildAdoption,
   buildEngagement,
   buildOperational,
 } from '../services/adminStats.ts';
-import { sessionOnly } from '../auth/sessionOnly.ts';
 
 export function registerAdminRoute(app: Hono<{ Variables: AppVariables }>): void {
   app.get('/api/admin/stats', sessionOnly, async (c) => {

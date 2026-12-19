@@ -10,10 +10,11 @@
 // node_modules deps external so they load from the installed node_modules at
 // runtime.
 
-import { build } from 'esbuild';
 import { readFile, mkdir, copyFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { build } from 'esbuild';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const apiRoot = resolve(here, '..');

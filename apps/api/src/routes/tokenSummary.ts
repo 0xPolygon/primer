@@ -1,9 +1,8 @@
 import { desc, inArray, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { db } from '../db/client.ts';
-import { apiTokens } from '../db/schema.ts';
-import { generateToken } from '../auth/tokens.ts';
+
 import type { ApiTokenScope, ApiTokenSummary, CreateTokenResponse } from '@polygonlabs/primer-api-types';
+
 import {
   canonicalScopes,
   expandBundles,
@@ -11,9 +10,13 @@ import {
   isApiTokenScope,
   isConsentScope,
 } from '@polygonlabs/primer-api-types';
+
+import { recheckAccess } from '../auth/revocation.ts';
 import { parseStoredScopes } from '../auth/scopes.ts';
 import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
-import { recheckAccess } from '../auth/revocation.ts';
+import { generateToken } from '../auth/tokens.ts';
+import { db } from '../db/client.ts';
+import { apiTokens } from '../db/schema.ts';
 
 export const MAX_ACTIVE_TOKENS_PER_USER = 25;
 export const MAX_TOKEN_NAME_LENGTH = 100;
@@ -57,6 +60,7 @@ export function toSummary(row: TokenRow): ApiTokenSummary {
 }
 
 export async function listTokensForUser(userId: string): Promise<ApiTokenSummary[]> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT id,
            name,
@@ -174,6 +178,7 @@ export async function mintTokenForUser(
   expiresAt: Date | null,
 ): Promise<CreateTokenResponse | 'token_limit' | 'full_access_refused'> {
   if (await refusesFullAccess(userId, scopes)) return 'full_access_refused';
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const countRows = (await db.execute(sql`
     SELECT count(*)::int AS count
     FROM api_tokens
@@ -219,6 +224,7 @@ export async function mintTokenForUser(
  * "doesn't exist"). Idempotent: revoking an already-revoked token succeeds.
  */
 export async function revokeTokenForUser(userId: string, id: string): Promise<boolean> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT id, token_hash AS "tokenHash" FROM api_tokens
     WHERE id = ${id} AND user_id = ${userId}

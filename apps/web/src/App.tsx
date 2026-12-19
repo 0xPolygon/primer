@@ -1,15 +1,16 @@
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+
 import { AppShell } from './AppShell.tsx';
-import { HomePage } from './routes/home.tsx';
-import { UploadPage } from './routes/upload.tsx';
-import { DocumentPage } from './routes/document.tsx';
-import { DevHarnessPage } from './routes/devHarness.tsx';
 import { AdminPage } from './routes/admin.tsx';
-import { TokenSettingsPage } from './routes/settings-tokens.tsx';
-import { NotFoundPage } from './routes/notFound.tsx';
-import CompareSelectPage from './routes/compareSelect.tsx';
 import ComparePage from './routes/compare.tsx';
+import CompareSelectPage from './routes/compareSelect.tsx';
+import { DevHarnessPage } from './routes/devHarness.tsx';
+import { DocumentPage } from './routes/document.tsx';
+import { HomePage } from './routes/home.tsx';
+import { NotFoundPage } from './routes/notFound.tsx';
+import { TokenSettingsPage } from './routes/settings-tokens.tsx';
 import { SharePage } from './routes/share.tsx';
+import { UploadPage } from './routes/upload.tsx';
 
 const router = createBrowserRouter([
   { path: '/share/:shareToken', element: <SharePage /> },

@@ -1,8 +1,12 @@
 import type { Context } from 'hono';
+
 import { randomBytes } from 'node:crypto';
+
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import type { ConsentScope } from '@polygonlabs/primer-api-types';
+
 import {
   CONSENT_SCOPES,
   CONSENT_SCOPE_DESCRIPTIONS,
@@ -10,13 +14,15 @@ import {
   LEGACY_OAUTH_SCOPE,
   isConsentScope,
 } from '@polygonlabs/primer-api-types';
+
+import type { ResourcePath } from './grants.ts';
+
 import { db } from '../../db/client.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
 import { hasPrimerBearer } from '../bearer.ts';
 import { parseCookie } from '../cookies.ts';
 import { lookupSession } from '../session.ts';
 import { isLoopback } from './clients.ts';
-import type { ResourcePath } from './grants.ts';
 import { hashHex } from './tokens.ts';
 
 const REQUEST_TTL_MS = 10 * 60 * 1000;
@@ -118,6 +124,7 @@ export async function createConsentRequest(input: {
  */
 export async function consumeConsentRequest(csrf: string, sid: string): Promise<ConsentRequestRow | null> {
   if (!csrf) return null;
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     UPDATE oauth_consent_requests SET consumed_at = now()
     WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}
@@ -136,6 +143,7 @@ export async function consumeConsentRequest(csrf: string, sid: string): Promise<
  */
 export async function confirmConsentRequest(csrf: string, sid: string): Promise<{ clientId: string; redirectUri: string } | null> {
   if (!csrf) return null;
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     UPDATE oauth_consent_requests SET confirmed_at = now()
     WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+
 import { ApiError } from './apiError.ts';
 import {
   MAX_SERVICE_ACCOUNT_NAME_LENGTH,

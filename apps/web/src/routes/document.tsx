@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import {
   useCallback,
   useEffect,
@@ -7,12 +8,7 @@ import {
   useState,
 } from 'react';
 import { Navigate, Link, useParams, useNavigate, useLocation } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
-import type {
-  InboundProtocolMessage,
-  OutboundProtocolMessage,
-  SerializableRect,
-} from '../companion/protocol.ts';
+
 import type {
   AnchorData,
   EventInput,
@@ -20,58 +16,71 @@ import type {
   TextRangeAnchor,
   ElementPathAnchor,
 } from '@polygonlabs/primer-api-types';
-import { useDocument, useDeleteDocument, useEditDocument } from '../queries/documents.ts';
-import { useMe } from '../queries/me.ts';
-import { useVersionsQuery } from '../queries/versions.ts';
-import { useThreadsQuery } from '../queries/threads.ts';
-import { useCreateThread } from '../queries/mutations.ts';
+
+import type {
+  InboundProtocolMessage,
+  OutboundProtocolMessage,
+  SerializableRect,
+} from '../companion/protocol.ts';
+import type {SnapPoint} from '../components/BottomSheet.tsx';
+import type {ActionFeedback} from '../components/HeaderActions.tsx';
+import type {CopyResult} from '../lib/clipboardCopy.ts';
+import type {PillPosition} from '../lib/computePillPosition.ts';
+import type {GrantEnvelope, GrantScope} from '../lib/eventsGrant.ts';
+import type {VersionLatch} from '../lib/viewedVersion.ts';
+
+import { handleOpenExternal, isSafeExternalUrl } from '../companion/client.ts';
+import { AddVersionModal } from '../components/AddVersionModal.tsx';
 import { ArtifactIframe } from '../components/ArtifactIframe.tsx';
+import { BottomSheet  } from '../components/BottomSheet.tsx';
 import { CommentSidebar } from '../components/CommentSidebar.tsx';
 import { EditableField } from '../components/EditableField.tsx';
-import { HeaderActions, type ActionFeedback } from '../components/HeaderActions.tsx';
-import { PrivateLockIcon } from '../components/PrivateLockIcon.tsx';
-import { AddVersionModal } from '../components/AddVersionModal.tsx';
-import { ShareModal } from '../components/ShareModal.tsx';
+import { EventsGrantPrompt } from '../components/EventsGrantPrompt.tsx';
+import { HeaderActions  } from '../components/HeaderActions.tsx';
 import { NotebookLmModal } from '../components/NotebookLmModal.tsx';
-import { handleOpenExternal, isSafeExternalUrl } from '../companion/client.ts';
-import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
+import { PrivateLockIcon } from '../components/PrivateLockIcon.tsx';
+import { ShareModal } from '../components/ShareModal.tsx';
+import { copyDeferredText, copyText  } from '../lib/clipboardCopy.ts';
 import {
-  composerPendingFrom,
-  nextLatch,
-  resolveViewedVersion,
-  type VersionLatch,
-} from '../lib/viewedVersion.ts';
-import { useTheme } from '../lib/useTheme.ts';
+  computePillPosition
+
+} from '../lib/computePillPosition.ts';
+import { canEditDoc, canSubmitEventsDoc } from '../lib/docCapabilities.ts';
+import { extractCanonicalDocId } from '../lib/docIdParam.ts';
+import { browserEventSourceFactory, createEventsFeed } from '../lib/eventsFeed.ts';
+import {
+  createGrantStore,
+  decideSubmission,
+  summarizeEnvelope
+
+
+} from '../lib/eventsGrant.ts';
 import {
   commentsFilename,
   formatThreadsAsMarkdown,
   htmlFilename,
   markdownFilename,
 } from '../lib/exportComments.ts';
-import { buildNotebookLmSource, countLiveComments } from '../lib/notebookLm.ts';
+import { api } from '../lib/fetch.ts';
 import { internalDocUrl } from '../lib/internalDocUrl.ts';
 import { hasAnyComments, hasLiveComments } from '../lib/liveComments.ts';
-import { BottomSheet, type SnapPoint } from '../components/BottomSheet.tsx';
+import { buildNotebookLmSource, countLiveComments } from '../lib/notebookLm.ts';
+import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import { useMediaQuery } from '../lib/useMediaQuery.ts';
-import { copyDeferredText, copyText, type CopyResult } from '../lib/clipboardCopy.ts';
-import { canEditDoc, canSubmitEventsDoc } from '../lib/docCapabilities.ts';
-import { extractCanonicalDocId } from '../lib/docIdParam.ts';
+import { useTheme } from '../lib/useTheme.ts';
 import {
-  computePillPosition,
-  type PillPosition,
-} from '../lib/computePillPosition.ts';
-import { useLibraryQuery } from '../queries/library.ts';
+  composerPendingFrom,
+  nextLatch,
+  resolveViewedVersion
+
+} from '../lib/viewedVersion.ts';
+import { useDocument, useDeleteDocument, useEditDocument } from '../queries/documents.ts';
 import { useSendEvents } from '../queries/events.ts';
-import { browserEventSourceFactory, createEventsFeed } from '../lib/eventsFeed.ts';
-import {
-  createGrantStore,
-  decideSubmission,
-  summarizeEnvelope,
-  type GrantEnvelope,
-  type GrantScope,
-} from '../lib/eventsGrant.ts';
-import { EventsGrantPrompt } from '../components/EventsGrantPrompt.tsx';
-import { api } from '../lib/fetch.ts';
+import { useLibraryQuery } from '../queries/library.ts';
+import { useMe } from '../queries/me.ts';
+import { useCreateThread } from '../queries/mutations.ts';
+import { useThreadsQuery } from '../queries/threads.ts';
+import { useVersionsQuery } from '../queries/versions.ts';
 
 // First-submission grants (issue #78, security requirement 6): per
 // (viewer, document, artifact content version), fronted by an in-memory map
@@ -425,7 +434,7 @@ function DocumentPageInner() {
           const fn = msg.level === 'error' ? console.error
                    : msg.level === 'warn'  ? console.warn
                    : console.log;
-          // eslint-disable-next-line no-console
+
           fn('[companion]', msg.message);
           break;
         }

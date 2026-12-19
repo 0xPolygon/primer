@@ -1,7 +1,8 @@
-import { config } from 'dotenv';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { config } from 'dotenv';
 
 // Walk up from this file looking for a .env. Works whether this script is
 // running from src/ (tsx dev) or apps/api/dist/db/ (compiled). Silently

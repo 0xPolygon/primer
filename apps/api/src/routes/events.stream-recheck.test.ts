@@ -1,3 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { eq } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
 // How an open event stream re-checks access: failures close the stream
 // instead of escaping as unhandled rejections (which would exit the API
 // process), a burst of rows costs a bounded number of access checks rather
@@ -8,18 +14,15 @@
 // lives in its own file because vi.mock replaces the module for every test
 // in the file.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
-import { v7 as uuidv7 } from 'uuid';
+
+import type { SendEventsResponse } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
-import type { SendEventsResponse } from '@polygonlabs/primer-api-types';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
 

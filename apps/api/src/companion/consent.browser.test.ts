@@ -1,3 +1,7 @@
+import type {Server} from 'node:http';
+import type {Browser, Page} from 'playwright-core';
+
+import { readFileSync } from 'node:fs';
 // REAL-BROWSER consent-gate tier (issue #78, security requirement 1).
 //
 // Run with `pnpm --filter @primer/api test:browser` (needs an installed
@@ -18,11 +22,11 @@
 //   - an auto-fired submit with no gesture is REFUSED;
 //   - one physical tap with greedy handlers on all five tap events yields
 //     exactly ONE forward.
-import { createServer, type Server } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { createServer  } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Page } from 'playwright-core';
+
+import { chromium   } from 'playwright-core';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));

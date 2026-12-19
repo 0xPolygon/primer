@@ -1,13 +1,17 @@
 import type { Hono } from 'hono';
+
 import { and, eq } from 'drizzle-orm';
+
 import type { AppVariables } from '../app.ts';
-import { documents, folders, documentFolders } from '../db/schema.ts';
+import type {Visibility} from '../lib/permissions.ts';
+
 import { db } from '../db/client.ts';
+import { documents, folders, documentFolders } from '../db/schema.ts';
 import {
   canRead,
   effectiveRole,
-  loadCollaboratorRole,
-  type Visibility,
+  loadCollaboratorRole
+
 } from '../lib/permissions.ts';
 
 async function canReadDoc(docId: string, userId: string): Promise<boolean> {

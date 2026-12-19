@@ -1,9 +1,11 @@
+import { sql } from 'drizzle-orm';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { MailgunNotifier } from './mailgun.ts';
+
+import type { NotifyCommentArgs, NotifyCollaboratorAddedArgs } from './notifier.ts';
+
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
-import type { NotifyCommentArgs, NotifyCollaboratorAddedArgs } from './notifier.ts';
-import { sql } from 'drizzle-orm';
+import { MailgunNotifier } from './mailgun.ts';
 
 const NOW = new Date('2026-05-20T12:00:00Z');
 

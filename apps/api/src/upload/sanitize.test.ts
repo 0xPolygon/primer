@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { sanitizeUploadedHtml } from './sanitize.ts';
 
 describe('sanitizeUploadedHtml — dangerous content', () => {

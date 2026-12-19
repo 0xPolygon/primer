@@ -1,15 +1,19 @@
 import type { Hono } from 'hono';
+
 import { v7 as uuidv7 } from 'uuid';
-import type { AppVariables, AppDeps } from '../app.ts';
+
 import type { UploadResponse } from '@polygonlabs/primer-api-types';
+
+import type { AppVariables, AppDeps } from '../app.ts';
+
+import { insufficientScope, tokenScopes } from '../auth/scopes.ts';
 import { documents, versions } from '../db/schema.ts';
-import { validateUpload } from '../upload/validate.ts';
+import { transactionWithRecord } from '../lib/events.ts';
+import { resolveCreateVisibility } from '../lib/permissions.ts';
+import { logger } from '../logger.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
 import { markdownToHtml } from '../upload/markdown.ts';
-import { logger } from '../logger.ts';
-import { resolveCreateVisibility } from '../lib/permissions.ts';
-import { insufficientScope, tokenScopes } from '../auth/scopes.ts';
-import { transactionWithRecord } from '../lib/events.ts';
+import { validateUpload } from '../upload/validate.ts';
 
 export function registerUploadRoute(
   app: Hono<{ Variables: AppVariables }>,

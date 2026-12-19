@@ -1,10 +1,12 @@
-import { describe, it, expect } from 'vitest';
-import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { describe, it, expect } from 'vitest';
+
+import { createApp } from '../app.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 
 describe('GET /companion/v1.js', () => {
   it('serves the companion stub with javascript content-type', async () => {

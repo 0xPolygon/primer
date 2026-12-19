@@ -1,25 +1,28 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { v7 as uuidv7 } from 'uuid';
+
 import { sql } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect } from 'vitest';
+
+import type { AuthorizationsListResponse, EventRowDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
-import { mockMultiResolver } from '../auth/resolver.ts';
 import { createClient } from '../auth/oauth/clients.ts';
-import { PLATFORM_ENV, withHostedPlatform } from '../auth/oauth/testlib.ts';
 import { createGrant } from '../auth/oauth/grants.ts';
+import { PLATFORM_ENV, withHostedPlatform } from '../auth/oauth/testlib.ts';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
+import { mockMultiResolver } from '../auth/resolver.ts';
 import { generateToken } from '../auth/tokens.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, documents, oauthAccessTokens, threads, users, versions } from '../db/schema.ts';
-import { asUser, asUserJson } from '../test/harness.ts';
-import type { AuthorizationsListResponse, EventRowDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { bearer as bearerWith, seedGrant, withCredentialApp } from '../test/credentials.ts';
+import { asUser, asUserJson } from '../test/harness.ts';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-authz-test-'));

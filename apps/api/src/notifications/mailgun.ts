@@ -1,8 +1,7 @@
 import { inArray } from 'drizzle-orm';
+
 import type { CollaboratorRole } from '@polygonlabs/primer-api-types';
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
-import { logger } from '../logger.ts';
+
 import type {
   Notifier,
   NotifyCommentArgs,
@@ -10,6 +9,10 @@ import type {
   NotifyExternalOtpArgs,
   NotifyExternalFirstViewArgs,
 } from './notifier.ts';
+
+import { db } from '../db/client.ts';
+import { users } from '../db/schema.ts';
+import { logger } from '../logger.ts';
 
 export interface MailgunConfig {
   apiKey: string;

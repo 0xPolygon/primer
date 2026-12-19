@@ -1,16 +1,20 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect } from 'vitest';
+
+import type { FolderDTO } from '@polygonlabs/primer-api-types';
+
+import type { Notifier } from '../notifications/notifier.ts';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { users, documents, documentCollaborators, documentFolders } from '../db/schema.ts';
-import type { Notifier } from '../notifications/notifier.ts';
-import type { FolderDTO } from '@polygonlabs/primer-api-types';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
 

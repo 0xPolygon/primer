@@ -1,7 +1,9 @@
 import { sql } from 'drizzle-orm';
+
+import type { UserResolver } from '../resolver.ts';
+
 import { db } from '../../db/client.ts';
 import { grantProvenance } from '../../lib/provenance.ts';
-import type { UserResolver } from '../resolver.ts';
 import { parseStoredScopes } from '../scopes.ts';
 import { grantLabel, touchGrant } from './grants.ts';
 import { ACCESS_TOKEN_PREFIX, hashHex } from './tokens.ts';
@@ -39,6 +41,7 @@ export function makeOAuthBearerResolver(): UserResolver {
     if (!token.startsWith(ACCESS_TOKEN_PREFIX)) return null;
 
     const tokenHash = hashHex(token);
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const rows = (await db.execute(sql`
       SELECT u.id, u.email, u.display_name, t.scopes AS token_scopes, t.grant_id,
              g.scopes AS grant_scopes, g.label AS grant_label, g.resource_path, cl.client_name

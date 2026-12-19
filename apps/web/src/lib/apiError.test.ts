@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { ApiError, parseApiError, describeApiError, isNonLatestVersionError } from './apiError.ts';
 
 describe('parseApiError', () => {

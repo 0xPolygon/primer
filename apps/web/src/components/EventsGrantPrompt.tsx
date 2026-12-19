@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
-import { AUDIENCE_MEANING, type GrantEnvelope } from '../lib/eventsGrant.ts';
+
+import type {GrantEnvelope} from '../lib/eventsGrant.ts';
+
+import { AUDIENCE_MEANING  } from '../lib/eventsGrant.ts';
 
 interface Props {
   envelope: GrantEnvelope;

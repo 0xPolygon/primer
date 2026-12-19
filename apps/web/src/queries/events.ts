@@ -1,5 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
+
 import type { EventInput, SendEventsResponse } from '@polygonlabs/primer-api-types';
+
 import { api } from '../lib/fetch.ts';
 
 /**

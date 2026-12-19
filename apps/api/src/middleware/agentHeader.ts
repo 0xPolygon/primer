@@ -1,5 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
+
 import type { AppVariables } from '../app.ts';
+
 import { sanitizeLabel } from '../lib/actors.ts';
 
 // `<id>; label="<label>"`. A quoted label admits no bare `"`, so two header

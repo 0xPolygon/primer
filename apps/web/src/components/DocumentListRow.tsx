@@ -1,4 +1,5 @@
 import type { DeletedDocumentEntry } from '@polygonlabs/primer-api-types';
+
 import { useRestoreDocument } from '../queries/documents.ts';
 
 interface DeletedRowProps {

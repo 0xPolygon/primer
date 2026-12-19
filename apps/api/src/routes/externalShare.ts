@@ -1,18 +1,21 @@
 import type { Hono, Context } from 'hono';
+
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import type { AppVariables, AppDeps } from '../app.ts';
+
+import { parseCookie, serializeCookie } from '../auth/cookies.ts';
 import { db } from '../db/client.ts';
 import { externalViews } from '../db/schema.ts';
-import { checkRateLimit } from '../lib/rateLimiter.ts';
-import { parseCookie, serializeCookie } from '../auth/cookies.ts';
 import { issueOtp, verifyOtp } from '../external/otp.ts';
 import {
   createViewerSession, lookupViewerSession,
   VIEWER_COOKIE_NAME, VIEWER_SESSION_TTL_MS,
 } from '../external/session.ts';
-import { ARTIFACT_CSP } from './versionContent.ts';
+import { checkRateLimit } from '../lib/rateLimiter.ts';
 import { logger } from '../logger.ts';
+import { ARTIFACT_CSP } from './versionContent.ts';
 
 const GENERIC_OK = { ok: true } as const;
 
@@ -32,6 +35,7 @@ async function findActiveRecipient(
   shareToken: string,
   email: string,
 ): Promise<{ recipientId: string } | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [row] = (await db.execute(sql`
     SELECT r.id AS "recipientId"
     FROM external_recipients r
@@ -160,6 +164,7 @@ export function registerExternalShareRoutes(
 
     // Keyed by the share row's own pointer — this endpoint cannot be steered
     // to any other version or document.
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [version] = (await db.execute(sql`
       SELECT id, storage_key AS "storageKey"
       FROM versions
@@ -178,6 +183,7 @@ export function registerExternalShareRoutes(
     if (ctx.recipient.firstViewedAt === null) {
       // RETURNING guards the race: only the request that flips the flag
       // sends the notification.
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const updated = (await db.execute(sql`
         UPDATE external_recipients
         SET first_viewed_at = now()

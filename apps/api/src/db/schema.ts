@@ -13,6 +13,7 @@ import {
   primaryKey,
   index,
 } from 'drizzle-orm/pg-core';
+
 import type { AnchorData, Provenance } from '@polygonlabs/primer-api-types';
 
 // Write provenance (lib/provenance.ts), on the rows readers get it from;

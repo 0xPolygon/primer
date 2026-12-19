@@ -21,6 +21,7 @@ under MIT or Apache-2.0, and you can run your own instance.
 - [Configuration](#configuration)
 - [Running your own instance](#running-your-own-instance)
 - [Testing](#testing)
+- [Lint](#lint)
 - [Contributing](#contributing)
 - [Security](#security)
 - [License](#license)
@@ -242,6 +243,52 @@ Other test suites:
   migrates the database it's given, so point it at a throwaway Postgres; the
   comment at the top of the script has the details.
 
+## Lint
+
+`pnpm lint` runs ESLint with the Polygon apps team config over the whole
+repository, and CI runs it on every pull request together with
+`pnpm run lint:ratchet`.
+
+- **Type-safety rules need a reasoned, one-line disable.** The type-safety
+  rules can be turned off for one line only, with
+  `// eslint-disable-next-line <rule> -- <reason>` where the reason names the
+  constraint; a bare disable of one of them fails lint. Any other rule can be
+  disabled with an ordinary directive, which review judges. A directive that
+  no longer suppresses anything fails lint.
+- **Existing errors are recorded, not hidden.** `eslint-suppressions.json` is a
+  temporary baseline of the errors that predate the config; they don't fail
+  `pnpm lint`, a new error does. It counts errors per rule per file, so run
+  lint from the repository root. A renamed file keeps its entry under the new
+  name. Once those errors are fixed, the baseline, the ratchet script and its
+  CI step are deleted together, in one commit.
+- **Existing warnings have a ceiling.** The `lint` script is exactly
+  `eslint . --max-warnings <N>`, so a new warning fails it. Suppressions cover
+  only errors, and this number covers the rest. `lint:ratchet` fails on any
+  other form of the script, because a dropped or repeated flag, a narrower
+  path or `|| true` would loosen the gate without changing the number.
+- **The baseline and the database-client importers can only shrink.**
+  `lint:ratchet` compares, with the base branch's, every file and rule in
+  `eslint-suppressions.json` (a count may not rise, an entry may not appear,
+  and an entry for a file that does not exist is invalid), the
+  `--max-warnings` number, and the set of database-client importers: a file
+  under `apps/api/src` that names the client in an import, re-export or
+  `import()` written on one line with a plain quoted relative path (test files
+  and the `src/test` and `src/testing` directories excepted). Any rise, or any
+  new importer, fails. Any other spelling of an import is review's to catch.
+- **After fixing a baselined error, prune it.** An error that's fixed but still
+  recorded makes `pnpm lint` fail. Run `pnpm exec eslint . --prune-suppressions`
+  and commit the smaller `eslint-suppressions.json`. When you fix a warning,
+  lower `--max-warnings` to match.
+
+What these checks do not see, and review has to: fixing one error and adding
+another of the same rule in the same file; a configuration comment
+(`/* eslint <rule>: "off" */`), which works wherever it stands in a file; a
+new or changed `eslint.config.js`, in any directory; an import of the
+database client spelled any other way than above (split across lines, in
+backticks, or by a non-relative path); a new file in the test directories or
+outside `apps/api/src` that passes the client on, and a path alias; and a
+`prelint` or `postlint` script.
+
 ## Contributing
 
 Issues and pull requests are welcome. Before you open a pull request:
@@ -253,7 +300,7 @@ Issues and pull requests are welcome. Before you open a pull request:
    use it. CI checks for one.
 3. Commit any new migration that `pnpm db:generate` creates.
 
-CI runs the typecheck, build and tests on every pull request.
+CI runs the typecheck, build, tests and lint on every pull request.
 
 **Dependencies are locked down on purpose.** `pnpm-workspace.yaml` won't
 install a package version less than 14 days old, allows install scripts only

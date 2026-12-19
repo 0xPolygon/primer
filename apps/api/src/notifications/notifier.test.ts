@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { NoopNotifier, type NotifyCommentArgs, type NotifyCollaboratorAddedArgs } from './notifier.ts';
+
+import type {NotifyCommentArgs, NotifyCollaboratorAddedArgs} from './notifier.ts';
+
+import { NoopNotifier   } from './notifier.ts';
 
 const ARGS: NotifyCommentArgs = {
   doc: { id: 'doc-1', title: 'Test Doc' },

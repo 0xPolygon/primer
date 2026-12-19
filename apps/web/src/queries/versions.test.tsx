@@ -1,3 +1,8 @@
+import type {Root} from 'react-dom/client';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, createElement } from 'react';
+import { createRoot  } from 'react-dom/client';
 // @vitest-environment jsdom
 //
 // Publishing a new version from the document page awaits the add-version
@@ -11,12 +16,11 @@
 // what AddVersionModal does: await mutateAsync, then let the next page render
 // latch from whatever the cache holds at that moment.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
 import type { VersionSummaryDTO, VersionsListResponse } from '@polygonlabs/primer-api-types';
-import { useAddVersion, useVersionsQuery } from './versions.ts';
+
 import { nextLatch } from '../lib/viewedVersion.ts';
+import { useAddVersion, useVersionsQuery } from './versions.ts';
 
 // React 19 warns unless the test environment says it uses act().
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

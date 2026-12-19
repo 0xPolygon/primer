@@ -1,16 +1,20 @@
+import type { Context } from 'hono';
+
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 // Dev-only mock-persona selector: cookie-based selection, the strict
 // registration gate (mock mode AND not production), and the resolver's
 // fallback behavior for unknown cookies.
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { MOCK_USER, MOCK_USERS, MOCK_USER_COOKIE, mockResolver } from '../auth/resolver.ts';
-import type { Context } from 'hono';
+
 import type { AppVariables } from '../app.ts';
+
+import { createApp } from '../app.ts';
+import { MOCK_USER, MOCK_USERS, MOCK_USER_COOKIE, mockResolver } from '../auth/resolver.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 
 const savedAuthMode = process.env.AUTH_MODE;
 const savedNodeEnv = process.env.NODE_ENV;

@@ -1,12 +1,16 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+
 import type { CommentDTO, EventRowDTO, ThreadsListResponse } from '@polygonlabs/primer-api-types';
+
+import type {App} from '../test/credentials.ts';
+
 import { db } from '../db/client.ts';
 import { comments, documents, threads, users, versions } from '../db/schema.ts';
 import { MailgunNotifier } from '../notifications/mailgun.ts';
+import { bearer, seedKey, withCredentialApp  } from '../test/credentials.ts';
 import { asUserJson } from '../test/harness.ts';
-import { bearer, seedKey, withCredentialApp, type App } from '../test/credentials.ts';
 
 const OWNER = 'mock-user-1'; // "Mock User"
 const READER = 'agent-header-reader';

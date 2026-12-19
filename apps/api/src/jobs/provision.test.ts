@@ -1,19 +1,22 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { eq, inArray } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect, beforeEach } from 'vitest';
+
 import { CONSENT_SCOPES, expandBundles, FULL_ACCESS } from '@polygonlabs/primer-api-types';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
-import { makeOktaResolver } from '../auth/resolver.ts';
 import { makeMockOktaAdapter } from '../auth/okta.ts';
+import { makeOktaResolver } from '../auth/resolver.ts';
 import { generateToken } from '../auth/tokens.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, documents, users, versions } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 import { listKeys, provision, revokeKey } from './provision.ts';
 
 const ISSUER = 'https://idp.example.test';

@@ -1,17 +1,20 @@
-import { useMemo } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import ReactDiffViewer, { DiffMethod } from 'react-diff-viewer-continued';
-import { useVersionsQuery } from '../queries/versions.ts';
-import { useDocument } from '../queries/documents.ts';
-import { useTheme } from '../lib/useTheme.ts';
-import { api } from '../lib/fetch.ts';
-import { extractText } from '../lib/extractText.ts';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+
+import type {CompareView} from '../lib/compareParams.ts';
+
 import {
   parseViewParam,
-  resolveCompareParams,
-  type CompareView,
+  resolveCompareParams
+
 } from '../lib/compareParams.ts';
+import { extractText } from '../lib/extractText.ts';
+import { api } from '../lib/fetch.ts';
+import { useTheme } from '../lib/useTheme.ts';
+import { useDocument } from '../queries/documents.ts';
+import { useVersionsQuery } from '../queries/versions.ts';
 
 function useVersionContent(versionId: string | undefined) {
   return useQuery({

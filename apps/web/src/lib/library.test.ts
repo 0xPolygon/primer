@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { filterAndSort, hashHue, normalizeFolderNameClient, FOLDER_UNCATEGORIZED } from './library';
+
 import type { LibraryDocument } from '@polygonlabs/primer-api-types';
+
+import { filterAndSort, hashHue, normalizeFolderNameClient, FOLDER_UNCATEGORIZED } from './library';
 
 function doc(partial: Partial<LibraryDocument>): LibraryDocument {
   return {

@@ -1,15 +1,18 @@
 import { describe, it, expect } from 'vitest';
+
+import type {Visibility, CollaboratorRole, EffectiveRole} from './permissions.ts';
+
+import { canWriteEvents } from './events.ts';
 import {
   effectiveRole,
   canRead,
   canComment,
   canEdit,
-  canManage,
-  type Visibility,
-  type CollaboratorRole,
-  type EffectiveRole,
+  canManage, loadCollaboratorRole, loadCollaboratorRoles
+
+
+
 } from './permissions.ts';
-import { canWriteEvents } from './events.ts';
 
 describe('effectiveRole', () => {
   const doc = { uploaderId: 'owner-1', visibility: 'org' as Visibility };
@@ -96,9 +99,9 @@ describe('canWriteEvents', () => {
 });
 
 import { v7 as uuidv7 } from 'uuid';
+
 import { db } from '../db/client.ts';
 import { documents, users, documentCollaborators } from '../db/schema.ts';
-import { loadCollaboratorRole, loadCollaboratorRoles } from './permissions.ts';
 
 async function seedUser(id: string): Promise<void> {
   await db

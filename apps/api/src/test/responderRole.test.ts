@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 // End-to-end acceptance test for the `responder` collaborator role (issue #124).
 //
 // Every step goes through the HTTP app the way a user would drive it: the
@@ -14,16 +18,7 @@
 // - a responder reads, comments and writes events but cannot publish a
 //   version, rename the document or edit a version note.
 import { describe, it, expect } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { mockMultiResolver } from '../auth/resolver.ts';
-import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
+
 import type {
   ApiTokenScope,
   CollaboratorsListResponse,
@@ -32,8 +27,16 @@ import type {
   EventsListResponse,
   SendEventsResponse,
 } from '@polygonlabs/primer-api-types';
-import { asUser, asUserJson } from './harness.ts';
+
+import { createApp } from '../app.ts';
+import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
+import { mockMultiResolver } from '../auth/resolver.ts';
+import { db } from '../db/client.ts';
+import { users } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { asUser, asUserJson } from './harness.ts';
 
 type App = ReturnType<typeof createApp>;
 

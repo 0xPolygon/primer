@@ -4,15 +4,19 @@
 // re-prompts that batch-splitting cannot bypass, and the single-held-
 // submission rule (no queue-jumping or piggybacking on a grant click).
 import { describe, it, expect } from 'vitest';
+
 import type { EventInput } from '@polygonlabs/primer-api-types';
+
+import type {GrantStorageLike} from './eventsGrant.ts';
+
 import {
   AUDIENCE_RANK,
   createGrantStore,
   decideSubmission,
   grantKey,
   requiredTier,
-  summarizeEnvelope,
-  type GrantStorageLike,
+  summarizeEnvelope
+
 } from './eventsGrant.ts';
 
 const ev = (audience: EventInput['audience'], namespace = 'padd'): EventInput => ({

@@ -1,23 +1,29 @@
 import type { Hono } from 'hono';
-import { v7 as uuidv7 } from 'uuid';
+
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
-import type { AppVariables, AppDeps } from '../app.ts';
-import { logger } from '../logger.ts';
+import { v7 as uuidv7 } from 'uuid';
+
 import type { CommentBodyRequest, CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
+
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
-import { threads, comments, users } from '../db/schema.ts';
+
+import type { AppVariables, AppDeps } from '../app.ts';
+import type {Visibility} from '../lib/permissions.ts';
+
 import { db } from '../db/client.ts';
-import { validateAndCleanMentions } from '../notifications/mentions.ts';
+import { threads, comments, users } from '../db/schema.ts';
+import { transactionWithRecord } from '../lib/events.ts';
 import {
-  type Visibility,
+
   effectiveRole,
   canRead,
   canComment,
   loadCollaboratorRole,
-  mayEditComment,
+  mayEditComment
 } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
-import { transactionWithRecord } from '../lib/events.ts';
+import { logger } from '../logger.ts';
+import { validateAndCleanMentions } from '../notifications/mentions.ts';
 
 async function loadDocContextForThread(
   threadId: string,
@@ -25,6 +31,7 @@ async function loadDocContextForThread(
   | { ok: false }
   | { ok: true; docId: string; uploaderId: string; visibility: Visibility }
 > {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [r] = (await db.execute(sql`
     SELECT d.id AS "docId", d.uploader_id AS "uploaderId",
            d.visibility AS "visibility", d.deleted_at AS "deletedAt"
@@ -46,6 +53,7 @@ async function loadDocContextForComment(
   | { ok: false }
   | { ok: true; docId: string; uploaderId: string; visibility: Visibility }
 > {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [r] = (await db.execute(sql`
     SELECT d.id AS "docId", d.uploader_id AS "uploaderId",
            d.visibility AS "visibility", d.deleted_at AS "deletedAt"
@@ -207,6 +215,7 @@ export function registerCommentRoutes(
     }
 
     // Load thread context (existence check + doc/version info for notifier).
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [threadCtx] = (await db.execute(sql`
       SELECT d.id AS doc_id, d.title AS doc_title,
              d.uploader_id AS uploader_id,
@@ -246,6 +255,7 @@ export function registerCommentRoutes(
     const insertedAt = new Date();
 
     // Prior thread participants (only non-deleted comments).
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const priorRows = (await db.execute(sql`
       SELECT DISTINCT author_id AS author_id
       FROM comments
@@ -351,6 +361,7 @@ export function registerCommentRoutes(
     });
 
     if (newlyAdded.length > 0) {
+      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
       const [editCtx] = (await db.execute(sql`
         SELECT d.id AS doc_id, d.title AS doc_title,
                v.id AS version_id, v.version_number::int AS version_number

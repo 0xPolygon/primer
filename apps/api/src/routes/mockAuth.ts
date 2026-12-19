@@ -14,9 +14,11 @@
 // this adds zero surface there. The cookie is a convenience, never an
 // authorization input: unknown values fall back to the default persona.
 import type { Hono } from 'hono';
+
 import type { AppVariables } from '../app.ts';
-import { MOCK_USER, MOCK_USERS, MOCK_USER_COOKIE } from '../auth/resolver.ts';
+
 import { serializeCookie } from '../auth/cookies.ts';
+import { MOCK_USER, MOCK_USERS, MOCK_USER_COOKIE } from '../auth/resolver.ts';
 
 // One year: the persona choice should outlive any drill session; it is
 // per-browser state with no security weight (see gate above).

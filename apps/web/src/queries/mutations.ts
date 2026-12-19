@@ -1,13 +1,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+
 import type {
   AnchorData,
   CommentDTO,
   CreateThreadRequest,
   ThreadDTO,
 } from '@polygonlabs/primer-api-types';
-import { clearThreadsEtag, type ThreadsQueryShape } from './threads.ts';
-import { api } from '../lib/fetch.ts';
+
+import type {ThreadsQueryShape} from './threads.ts';
+
 import { parseApiError } from '../lib/apiError.ts';
+import { api } from '../lib/fetch.ts';
+import { clearThreadsEtag  } from './threads.ts';
 
 // Throws an ApiError carrying the server's own { error, message } on
 // failure, instead of a generic Error wrapping raw (often JSON) response

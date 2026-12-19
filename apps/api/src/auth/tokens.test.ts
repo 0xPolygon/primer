@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
+
+import { describe, it, expect } from 'vitest';
+
 import {
   TOKEN_PREFIX,
   hashToken,

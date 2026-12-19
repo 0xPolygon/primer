@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+
 import { CONSENT_SCOPES, LEGACY_OAUTH_SCOPE } from '@polygonlabs/primer-api-types';
 
 const SCOPES_SUPPORTED = [...CONSENT_SCOPES, LEGACY_OAUTH_SCOPE];

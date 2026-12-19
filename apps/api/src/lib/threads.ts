@@ -1,8 +1,11 @@
 import { desc, eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import type { AnchorData } from '@polygonlabs/primer-api-types';
-import { comments, threads, versions } from '../db/schema.ts';
+
 import type { AuthUser } from '../app.ts';
+
+import { comments, threads, versions } from '../db/schema.ts';
 import { transactionWithRecord } from './events.ts';
 
 export interface NewThread {

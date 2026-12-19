@@ -1,7 +1,8 @@
-import { writeFile, mkdir, stat, unlink } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
+import { writeFile, mkdir, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
+
 import type { Storage } from './types.ts';
 
 export class FilesystemStorage implements Storage {

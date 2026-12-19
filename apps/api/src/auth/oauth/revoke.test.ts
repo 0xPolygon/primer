@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
-import { sql } from 'drizzle-orm';
+import { describe, it, expect, beforeEach } from 'vitest';
+
 import { db } from '../../db/client.ts';
 import {
   oauthAccessTokens,
@@ -9,9 +10,9 @@ import {
   oauthRefreshTokens,
   users,
 } from '../../db/schema.ts';
-import { registerOAuthRevocationRoute } from './revoke.ts';
 import { createClient } from './clients.ts';
 import { createGrant, getGrant } from './grants.ts';
+import { registerOAuthRevocationRoute } from './revoke.ts';
 import { generateAccessToken, generateRefreshToken } from './tokens.ts';
 
 async function seed(): Promise<{ userId: string; clientId: string }> {

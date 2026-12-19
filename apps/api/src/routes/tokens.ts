@@ -1,14 +1,17 @@
 import type { Hono } from 'hono';
-import type { AppVariables } from '../app.ts';
+
 import type { ApiTokensListResponse } from '@polygonlabs/primer-api-types';
+
+import type { AppVariables } from '../app.ts';
+
+import { isFlaggedServiceAccount } from '../auth/serviceAccountRule.ts';
+import { sessionOnly } from '../auth/sessionOnly.ts';
 import {
   listTokensForUser,
   mintTokenForUser,
   parseCreateTokenBody,
   revokeTokenForUser,
 } from './tokenSummary.ts';
-import { sessionOnly } from '../auth/sessionOnly.ts';
-import { isFlaggedServiceAccount } from '../auth/serviceAccountRule.ts';
 
 export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): void {
   app.get('/api/tokens', async (c) => {

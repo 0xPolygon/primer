@@ -16,10 +16,14 @@
 // Primer never reads a role, grant or permission out of a payload, so no page
 // can widen its own or anyone's access by submitting one.
 import { sql } from 'drizzle-orm';
-import { db } from '../db/client.ts';
-import type { AuthUser } from '../app.ts';
-import type { Provenance } from '@polygonlabs/primer-api-types';
-import { viaDTO } from './provenance.ts';
+
+import type { Provenance,
+  EventAudience,
+  EventRowDTO,
+  PrimerEventPayloads,
+  PrimerEventType,
+  RecordPerson } from '@polygonlabs/primer-api-types';
+
 import {
   EVENT_NAMESPACE_RE,
   EVENT_TYPE_RE,
@@ -29,19 +33,20 @@ import {
   MAX_EVENTS_PER_BATCH,
   isEventAudience,
   PRIMER_EVENT_NAMESPACE,
-  type EventAudience,
-  type EventRowDTO,
-  type PrimerEventPayloads,
-  type PrimerEventType,
-  type RecordPerson,
 } from '@polygonlabs/primer-api-types';
+
+import type { AuthUser } from '../app.ts';
+import type {EffectiveRole, Visibility} from './permissions.ts';
+
+import { db } from '../db/client.ts';
 import {
   canRead,
   effectiveRole,
-  loadCollaboratorRole,
-  type EffectiveRole,
-  type Visibility,
+  loadCollaboratorRole
+
+
 } from './permissions.ts';
+import { viaDTO } from './provenance.ts';
 
 export const DEFAULT_EVENTS_PAGE_SIZE = 100;
 export const MAX_EVENTS_PAGE_SIZE = 500;
@@ -104,6 +109,7 @@ export interface EventDocContext {
 
 export async function loadEventDocContext(documentId: string): Promise<EventDocContext | null> {
   if (!UUID_RE.test(documentId)) return null;
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [row] = (await db.execute(sql`
     SELECT d.id, d.uploader_id AS "uploaderId", d.visibility, d.deleted_at AS "deletedAt"
     FROM documents d WHERE d.id = ${documentId} LIMIT 1
@@ -288,6 +294,7 @@ export async function findForeignVersionIds(
     distinct.map((id) => sql`${id}::uuid`),
     sql`, `,
   );
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT id FROM versions
     WHERE document_id = ${documentId} AND id IN (${idList})
@@ -346,6 +353,7 @@ async function insertRows(
   const viaJson = JSON.stringify(author.via);
   const rows: EventRowDTO[] = [];
   for (const ev of batch) {
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [row] = (await tx.execute(sql`
       INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
       VALUES (${documentId}, ${ev.versionId}, ${author.id}, ${ev.audience},
@@ -571,6 +579,7 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
 
   const where = sql.join(conditions, sql` AND `);
   // Fetch one extra row to learn whether another page exists.
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     SELECT ${SELECT_COLUMNS}
     FROM events

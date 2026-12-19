@@ -1,5 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
+
 import type { AppVariables } from '../app.ts';
+
 import { PUBLIC_PATHS } from '../middleware/auth.ts';
 
 export const CSRF_HEADER = 'x-primer-csrf';

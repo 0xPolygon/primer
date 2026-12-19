@@ -1,14 +1,15 @@
-import { useAdminStats } from '../queries/admin.ts';
 import type { AdminStatsResponse } from '@polygonlabs/primer-api-types';
-import { DesktopOnly } from '../components/DesktopOnly.tsx';
-import { StatCard, SkeletonCard } from '../components/admin/StatCard.tsx';
+
 import { AreaChart } from '../components/admin/AreaChart.tsx';
-import { LineChart } from '../components/admin/LineChart.tsx';
 import { BarList } from '../components/admin/BarList.tsx';
-import { Histogram } from '../components/admin/Histogram.tsx';
-import { StackedBar } from '../components/admin/StackedBar.tsx';
-import { Sparkline } from '../components/admin/Sparkline.tsx';
 import { formatBytes } from '../components/admin/chartGeom.ts';
+import { Histogram } from '../components/admin/Histogram.tsx';
+import { LineChart } from '../components/admin/LineChart.tsx';
+import { Sparkline } from '../components/admin/Sparkline.tsx';
+import { StackedBar } from '../components/admin/StackedBar.tsx';
+import { StatCard, SkeletonCard } from '../components/admin/StatCard.tsx';
+import { DesktopOnly } from '../components/DesktopOnly.tsx';
+import { useAdminStats } from '../queries/admin.ts';
 
 const METRICS: { key: 'users' | 'documents' | 'versions' | 'threads' | 'comments' | 'documentViews'; label: string }[] = [
   { key: 'users',         label: 'Users' },

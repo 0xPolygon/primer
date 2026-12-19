@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+
 import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
+
+import type {MenuItemId} from '../lib/documentActionsMenu.ts';
+
+import { buildMenuItems  } from '../lib/documentActionsMenu.ts';
 import { VersionSelector } from './VersionSelector.tsx';
-import { buildMenuItems, type MenuItemId } from '../lib/documentActionsMenu.ts';
 
 export interface ActionFeedback {
   kind: 'success' | 'error';

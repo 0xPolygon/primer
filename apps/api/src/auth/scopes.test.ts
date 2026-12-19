@@ -1,21 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { composeResolvers, makeBearerResolver } from './bearer.ts';
-import { mockMultiResolver } from './resolver.ts';
-import { PUBLIC_PATHS } from '../middleware/auth.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
-import { asUser, asUserJson } from '../test/harness.ts';
-import { bearer as bearerHeaders, seedKey } from '../test/credentials.ts';
-import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseStoredScopes } from './scopes.ts';
-import { TOOL_NAMES, TOOL_SCOPES, toolsForScopes } from '../mcp/tools.ts';
+
+import { describe, it, expect, beforeEach } from 'vitest';
+
 import type { ApiTokenScope, CreateTokenResponse } from '@polygonlabs/primer-api-types';
-import { mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
+
 import {
   API_TOKEN_SCOPES,
   CONSENT_SCOPES,
@@ -23,6 +13,20 @@ import {
   SCOPE_BUNDLES,
   expandConsent,
 } from '@polygonlabs/primer-api-types';
+
+import { createApp } from '../app.ts';
+import { db } from '../db/client.ts';
+import { apiTokens, users } from '../db/schema.ts';
+import { TOOL_NAMES, TOOL_SCOPES, toolsForScopes } from '../mcp/tools.ts';
+import { PUBLIC_PATHS } from '../middleware/auth.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { bearer as bearerHeaders, seedKey } from '../test/credentials.ts';
+import { asUser, asUserJson } from '../test/harness.ts';
+import { composeResolvers, makeBearerResolver } from './bearer.ts';
+import { mockMultiResolver } from './resolver.ts';
+import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseStoredScopes } from './scopes.ts';
 
 const ADMIN_ID = 'admin-user';
 const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;

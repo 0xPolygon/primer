@@ -1,12 +1,16 @@
 import type { Hono } from 'hono';
-import type { AppDeps, AppVariables } from '../app.ts';
-import { serializeCookie, parseCookie, sessionCookieOpts } from '../auth/cookies.ts';
-import { makeDisabledOktaAdapter, type OktaAdapter } from '../auth/okta.ts';
-import { logger } from '../logger.ts';
+
 import { sql } from 'drizzle-orm';
-import { db } from '../db/client.ts';
-import { createSession, deleteSession } from '../auth/session.ts';
+
+import type { AppDeps, AppVariables } from '../app.ts';
+import type {OktaAdapter} from '../auth/okta.ts';
+
+import { serializeCookie, parseCookie, sessionCookieOpts } from '../auth/cookies.ts';
+import { makeDisabledOktaAdapter  } from '../auth/okta.ts';
 import { claimMarksServiceAccount } from '../auth/serviceAccountClaim.ts';
+import { createSession, deleteSession } from '../auth/session.ts';
+import { db } from '../db/client.ts';
+import { logger } from '../logger.ts';
 import { SERVICE_ACCOUNT_ID_PREFIX } from './serviceAccounts.ts';
 
 const STATE_COOKIE_MAX_AGE_SEC = 10 * 60;            // 10 minutes
@@ -119,6 +123,7 @@ export function registerAuthRoutes(
       claims.serviceAccountClaim,
       deps.serviceAccountClaim,
     );
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const upserted = (await db.execute(sql`
       WITH prior AS (
         SELECT is_service_account FROM users WHERE id = ${claims.sub}

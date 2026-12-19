@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { createHash } from 'node:crypto';
+
+import { describe, expect, it, vi } from 'vitest';
+
 import { PrimerApiError } from './client.ts';
 import { CLIENT_ID, resolveFreshToken, startLogin } from './login.ts';
 import { loadToken, saveToken } from './tokenStore.ts';

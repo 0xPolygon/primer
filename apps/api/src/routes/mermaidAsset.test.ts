@@ -1,11 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { describe, it, expect } from 'vitest';
+
+import { createApp } from '../app.ts';
 import { MERMAID_VERSION } from '../companion/mermaidVersion.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 
 describe(`GET /companion/mermaid-v${MERMAID_VERSION}.js`, () => {
   it('serves the vendored bundle with the right headers', async () => {

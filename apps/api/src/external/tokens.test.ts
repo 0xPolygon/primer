@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { generateShareToken, generateOtpCode, hashOtpCode, otpHashesEqual } from './tokens.ts';
 
 describe('external tokens', () => {

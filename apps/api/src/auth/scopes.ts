@@ -1,6 +1,9 @@
 import type { Context, MiddlewareHandler } from 'hono';
+
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+
 import { bundleOf, canonicalScopes, isApiTokenScope } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';

@@ -1,14 +1,19 @@
+import type {PointerEvent as ReactPointerEvent, ReactNode} from 'react';
+
 import {
   createContext,
   useContext,
   useEffect,
   useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
+  useState
+
+
 } from 'react';
-import { resolveSnap, type SnapDef, type SnapPoint } from './BottomSheet.snap.ts';
+
+import type {SnapDef, SnapPoint} from './BottomSheet.snap.ts';
+
 import { useKeyboardInset } from '../lib/useKeyboardInset.ts';
+import { resolveSnap   } from './BottomSheet.snap.ts';
 
 export type { SnapPoint } from './BottomSheet.snap.ts';
 

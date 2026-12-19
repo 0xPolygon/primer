@@ -1,5 +1,7 @@
 import type { Hono } from 'hono';
+
 import type { AppVariables } from '../app.ts';
+
 import { sql } from '../db/client.ts';
 import { logger } from '../logger.ts';
 

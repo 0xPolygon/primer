@@ -1,24 +1,28 @@
-import { describe, it, expect, vi } from 'vitest';
-import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
-import type { AppVariables } from '../app.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
-import { generateToken, TOKEN_PREFIX } from './tokens.ts';
-import { makeBearerResolver, composeResolvers } from './bearer.ts';
-import {
-  makeOktaResolver,
-  mockMultiResolver,
-  type UserResolver,
-} from './resolver.ts';
-import { createSession } from './session.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { eq } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { describe, it, expect, vi } from 'vitest';
+
+import type { AppVariables } from '../app.ts';
+import type {UserResolver} from './resolver.ts';
+
 import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
+import { db } from '../db/client.ts';
+import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
+import { makeBearerResolver, composeResolvers } from './bearer.ts';
+import {
+  makeOktaResolver,
+  mockMultiResolver
+
+} from './resolver.ts';
+import { createSession } from './session.ts';
+import { generateToken, TOKEN_PREFIX } from './tokens.ts';
 
 interface Captured {
   user: string | null;

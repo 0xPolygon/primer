@@ -1,0 +1,3 @@
+# Committed generated output: collapsed in diffs, as the team's code-generation standard asks.
+# drizzle-kit writes the schema snapshots and the migration journal.
+apps/api/drizzle/meta/** linguist-generated=true

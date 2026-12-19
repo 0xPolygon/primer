@@ -1,4 +1,7 @@
-import { parse, defaultTreeAdapter, type DefaultTreeAdapterMap } from 'parse5';
+import type {DefaultTreeAdapterMap} from 'parse5';
+
+import { parse, defaultTreeAdapter  } from 'parse5';
+
 import type { TextRangeAnchor } from '@polygonlabs/primer-api-types';
 
 export type QuoteAnchorResult =

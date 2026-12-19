@@ -1,6 +1,9 @@
 import type { Context } from 'hono';
+
 import type { Provenance } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables, AuthUser } from '../app.ts';
+
 import { sessionProvenance } from '../lib/provenance.ts';
 import { parseCookie, serializeCookie, sessionCookieOpts } from './cookies.ts';
 import { lookupSession, refreshSessionIfStale, sessionDueToSlide } from './session.ts';

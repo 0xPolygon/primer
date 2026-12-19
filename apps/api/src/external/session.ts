@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
+
 import { sql } from 'drizzle-orm';
+
 import { db } from '../db/client.ts';
 import { externalViewerSessions } from '../db/schema.ts';
 
@@ -33,6 +35,7 @@ export async function lookupViewerSession(
   id: string,
   shareToken: string,
 ): Promise<ViewerContext | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const [row] = (await db.execute(sql`
     SELECT s.id                    AS "sessionId",
            r.id                    AS "recipientId",

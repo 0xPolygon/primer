@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+
 import { sanitizeLabel } from '../../lib/actors.ts';
 import { createClient, isRedirectUriAllowed } from './clients.ts';
 

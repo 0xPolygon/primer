@@ -1,14 +1,20 @@
 import type { Context, Hono } from 'hono';
-import { v7 as uuidv7 } from 'uuid';
+
 import { sql } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
+
+import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+
+import { describeScopes } from '@polygonlabs/primer-api-types';
+
+import type {GrantRow} from './grants.ts';
+
 import { db } from '../../db/client.ts';
 import { oauthAccessTokens, oauthRefreshTokens } from '../../db/schema.ts';
-import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
-import { describeScopes } from '@polygonlabs/primer-api-types';
+import { recheckAccess } from '../revocation.ts';
 import { parseStoredScopes } from '../scopes.ts';
 import { getClient } from './clients.ts';
-import { deleteGrant, getGrant, type GrantRow } from './grants.ts';
-import { recheckAccess } from '../revocation.ts';
+import { deleteGrant, getGrant  } from './grants.ts';
 import { resourcePath } from './resource.ts';
 import { generateAccessToken, generateRefreshToken, hashHex, verifyPkceS256 } from './tokens.ts';
 
@@ -24,6 +30,7 @@ export function err(c: Context, error: string, description: string, status: numb
 /** Locks the grant a code or refresh token belongs to, so
  *  rotation, reuse detection, narrowing and revocation serialize on it. */
 export async function lockGrant(tx: Tx, grantId: string): Promise<GrantRow | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const locked = (await tx.execute(sql`SELECT id FROM oauth_consents WHERE id = ${grantId} FOR UPDATE`)) as unknown as unknown[];
   if (locked.length === 0) return null;
   return getGrant(grantId, tx);
@@ -113,6 +120,7 @@ async function handleAuthCode(c: Context, body: URLSearchParams, issuer: string)
   const client = await getClient(clientId);
   if (!client) return err(c, 'invalid_client', 'unknown client_id');
 
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const consumed = (await db.execute(sql`
     UPDATE oauth_authorization_codes
     SET consumed_at = now()
@@ -159,6 +167,7 @@ interface RefreshRow {
 }
 
 const refreshByHash = (tx: Tx, tokenHash: string, lock: boolean) =>
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   tx.execute(sql`
     SELECT id, family_id AS "familyId", user_id AS "userId", client_id AS "clientId",
            scopes, expires_at AS "expiresAt", rotated_at AS "rotatedAt",

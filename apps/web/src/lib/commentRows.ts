@@ -1,4 +1,5 @@
 import type { CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
+
 import { COMMENT_UNDO_WINDOW_MS } from '@polygonlabs/primer-api-types';
 
 /**

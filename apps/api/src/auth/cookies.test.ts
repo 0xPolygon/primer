@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { parseCookie, serializeCookie } from './cookies.ts';
 
 describe('parseCookie', () => {

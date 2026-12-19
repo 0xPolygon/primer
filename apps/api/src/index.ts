@@ -1,18 +1,22 @@
 import './env.ts';
 import { serve } from '@hono/node-server';
+
+import type {OktaAdapter} from './auth/okta.ts';
+import type {UserResolver} from './auth/resolver.ts';
+import type { Notifier } from './notifications/notifier.ts';
+
 import { createApp } from './app.ts';
 import { parseAdminEmails } from './auth/admin.ts';
-import { logger } from './logger.ts';
-import { storageFromEnv } from './storage/fromEnv.ts';
-import { NoopNotifier } from './notifications/notifier.ts';
-import { MailgunNotifier } from './notifications/mailgun.ts';
-import type { Notifier } from './notifications/notifier.ts';
-import { startPurgeInterval } from './jobs/purge.ts';
-import { mockResolver, makeOktaResolver, type UserResolver } from './auth/resolver.ts';
-import { OpenIdClientAdapter, makeDisabledOktaAdapter, type OktaAdapter } from './auth/okta.ts';
-import { buildOktaScope, parseServiceAccountClaimSetting } from './auth/serviceAccountClaim.ts';
 import { makeBearerResolver, composeResolvers } from './auth/bearer.ts';
 import { makeOAuthBearerResolver } from './auth/oauth/bearer.ts';
+import { OpenIdClientAdapter, makeDisabledOktaAdapter  } from './auth/okta.ts';
+import { mockResolver, makeOktaResolver  } from './auth/resolver.ts';
+import { buildOktaScope, parseServiceAccountClaimSetting } from './auth/serviceAccountClaim.ts';
+import { startPurgeInterval } from './jobs/purge.ts';
+import { logger } from './logger.ts';
+import { MailgunNotifier } from './notifications/mailgun.ts';
+import { NoopNotifier } from './notifications/notifier.ts';
+import { storageFromEnv } from './storage/fromEnv.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 const { storage, description: storageDescription } = storageFromEnv();

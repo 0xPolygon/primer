@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
 import type {
   ApiTokensListResponse,
   CreateServiceAccountRequest,
@@ -10,8 +11,9 @@ import type {
   ServiceAccountsListResponse,
   UpdateAuthorizationRequest,
 } from '@polygonlabs/primer-api-types';
-import { api } from '../lib/fetch.ts';
+
 import { parseApiError } from '../lib/apiError.ts';
+import { api } from '../lib/fetch.ts';
 
 async function createToken(path: string, body: CreateTokenRequest): Promise<CreateTokenResponse> {
   const res = await api(path, {

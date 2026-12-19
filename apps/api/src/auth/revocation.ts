@@ -1,8 +1,12 @@
-import { createHash } from 'node:crypto';
 import type { Context } from 'hono';
+
+import { createHash } from 'node:crypto';
+
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables, AuthUser } from '../app.ts';
 import type { UserResolver } from './resolver.ts';
+
 import { logger } from '../logger.ts';
 
 // Long-lived connections (event streams) authenticate once and then stay

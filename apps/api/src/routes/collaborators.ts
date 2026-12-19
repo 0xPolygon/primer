@@ -1,26 +1,33 @@
 import type { Hono } from 'hono';
+
 import { and, eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import type { AppVariables, AppDeps } from '../app.ts';
+
+import type {AddCollaboratorRequest, Collaborator, CollaboratorsListResponse, UpdateCollaboratorRequest} from '@polygonlabs/primer-api-types';
+
 import {
-  isCollaboratorRole,
-  type AddCollaboratorRequest,
-  type Collaborator,
-  type CollaboratorsListResponse,
-  type UpdateCollaboratorRequest,
+  isCollaboratorRole
+
+
+
+
 } from '@polygonlabs/primer-api-types';
-import { documents, documentCollaborators, users } from '../db/schema.ts';
+
+import type { AppVariables, AppDeps } from '../app.ts';
+import type {CollaboratorRole, Visibility} from '../lib/permissions.ts';
+
 import { db } from '../db/client.ts';
-import { logger } from '../logger.ts';
+import { documents, documentCollaborators, users } from '../db/schema.ts';
+import { recordPerson, transactionWithRecord } from '../lib/events.ts';
 import {
   canManage,
   canRead,
   effectiveRole,
-  loadCollaboratorRole,
-  type CollaboratorRole,
-  type Visibility,
+  loadCollaboratorRole
+
+
 } from '../lib/permissions.ts';
-import { recordPerson, transactionWithRecord } from '../lib/events.ts';
+import { logger } from '../logger.ts';
 
 async function loadDocForManage(
   docId: string,

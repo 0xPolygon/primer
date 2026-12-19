@@ -1,13 +1,15 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { v7 as uuidv7 } from 'uuid';
 import { Hono } from 'hono';
+import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect, beforeEach } from 'vitest';
+
 import type { AppVariables } from '../../app.ts';
+
 import { db } from '../../db/client.ts';
 import { oauthAccessTokens, oauthClients, users } from '../../db/schema.ts';
 import { makeOAuthBearerResolver } from './bearer.ts';
-import { generateAccessToken } from './tokens.ts';
 import { createClient } from './clients.ts';
 import { createGrant } from './grants.ts';
+import { generateAccessToken } from './tokens.ts';
 
 async function seedUser(id: string): Promise<void> {
   await db.insert(users).values({ id, email: `${id}@x.test`, displayName: id });

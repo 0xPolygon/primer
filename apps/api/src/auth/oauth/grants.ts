@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
+
 import { db } from '../../db/client.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
-import { parseStoredScopes } from '../scopes.ts';
 import { recheckAccess } from '../revocation.ts';
+import { parseStoredScopes } from '../scopes.ts';
 
 export type ResourcePath = '/' | '/mcp';
 
@@ -73,12 +75,14 @@ const SELECT_GRANT = sql`
 `;
 
 async function findGrant(userId: string, clientId: string): Promise<GrantRow | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`${SELECT_GRANT} WHERE g.user_id = ${userId} AND g.client_id = ${clientId} LIMIT 1`)) as unknown as DbGrantRow[];
   return rows[0] ? toGrant(rows[0]) : null;
 }
 
 /** `exec`: a transaction already holding the grant's lock reads through itself. */
 export async function getGrant(id: string, exec: Pick<typeof db, 'execute'> = db): Promise<GrantRow | null> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await exec.execute(sql`${SELECT_GRANT} WHERE g.id = ${id} LIMIT 1`)) as unknown as DbGrantRow[];
   return rows[0] ? toGrant(rows[0]) : null;
 }
@@ -128,11 +132,13 @@ export async function findCoveringGrant(
 }
 
 export async function listGrants(userId: string): Promise<GrantRow[]> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`${SELECT_GRANT} WHERE g.user_id = ${userId} ORDER BY g.created_at DESC`)) as unknown as DbGrantRow[];
   return rows.map(toGrant);
 }
 
 export async function renameGrant(userId: string, id: string, label: string): Promise<boolean> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await db.execute(sql`
     UPDATE oauth_consents SET label = ${sanitizeLabel(label)}, updated_at = now()
     WHERE id = ${id} AND user_id = ${userId}
@@ -147,6 +153,7 @@ export async function renameGrant(userId: string, id: string, label: string): Pr
  * rechecks open connections after commit.
  */
 export async function deleteGrant(tx: Pick<typeof db, 'execute'>, userId: string | null, id: string): Promise<boolean> {
+  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
   const rows = (await tx.execute(sql`
     DELETE FROM oauth_consents
     WHERE id = ${id} AND (${userId}::text IS NULL OR user_id = ${userId})
@@ -184,6 +191,7 @@ export async function narrowGrant(
   scopes: readonly ApiTokenScope[],
 ): Promise<'ok' | 'not_found' | 'wider'> {
   const outcome = await db.transaction(async (tx) => {
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const locked = (await tx.execute(sql`
       SELECT id FROM oauth_consents WHERE id = ${id} AND user_id = ${userId} FOR UPDATE
     `)) as unknown as unknown[];

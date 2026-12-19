@@ -1,8 +1,12 @@
+import type {Root} from 'react-dom/client';
+
+import { act, createElement } from 'react';
+import { createRoot  } from 'react-dom/client';
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest';
-import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+
 import type { ProvenanceDTO } from '@polygonlabs/primer-api-types';
+
 import { AuthorName } from './AuthorName.tsx';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

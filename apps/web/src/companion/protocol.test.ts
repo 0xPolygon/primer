@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { parseInboundMessage, parseWindowEnvelope } from './protocol.ts';
+
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
+
+import { parseInboundMessage, parseWindowEnvelope } from './protocol.ts';
 
 describe('parseInboundMessage', () => {
   it('round-trips selection_captured', () => {

@@ -1,9 +1,11 @@
 import { sql } from 'drizzle-orm';
-import { db } from '../db/client.ts';
-import { hashToken, TOKEN_PREFIX } from './tokens.ts';
+
 import type { UserResolver } from './resolver.ts';
-import { parseStoredScopes } from './scopes.ts';
+
+import { db } from '../db/client.ts';
 import { keyProvenance } from '../lib/provenance.ts';
+import { parseStoredScopes } from './scopes.ts';
+import { hashToken, TOKEN_PREFIX } from './tokens.ts';
 
 interface BearerLookupRow {
   id: string;
@@ -53,6 +55,7 @@ export function makeBearerResolver(): UserResolver {
     if (!token.startsWith(TOKEN_PREFIX)) return null;
 
     const tokenHash = hashToken(token);
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const rows = (await db.execute(sql`
       SELECT u.id, u.email, u.display_name, t.id AS token_id, t.name AS token_name, t.scopes
       FROM api_tokens t

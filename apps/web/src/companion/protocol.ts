@@ -20,6 +20,7 @@ import type {
   EventRowDTO,
   TextRangeAnchor,
 } from '@polygonlabs/primer-api-types';
+
 import {
   EVENT_NAMESPACE_RE,
   EVENT_TYPE_RE,

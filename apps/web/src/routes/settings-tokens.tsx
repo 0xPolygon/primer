@@ -1,13 +1,5 @@
 import { useState } from 'react';
-import {
-  API_TOKEN_SCOPES,
-  API_TOKEN_SCOPE_DESCRIPTIONS,
-  CONSENT_SCOPES,
-  CONSENT_SCOPE_DESCRIPTIONS,
-  DEFAULT_CONSENT,
-  describeScopes,
-  FULL_ACCESS,
-} from '@polygonlabs/primer-api-types';
+
 import type {
   ApiTokenScope,
   ApiTokenSummary,
@@ -17,6 +9,23 @@ import type {
   CreateTokenResponse,
   ServiceAccountSummary,
 } from '@polygonlabs/primer-api-types';
+
+import {
+  API_TOKEN_SCOPES,
+  API_TOKEN_SCOPE_DESCRIPTIONS,
+  CONSENT_SCOPES,
+  CONSENT_SCOPE_DESCRIPTIONS,
+  DEFAULT_CONSENT,
+  describeScopes,
+  FULL_ACCESS,
+} from '@polygonlabs/primer-api-types';
+
+import {
+  MAX_SERVICE_ACCOUNT_NAME_LENGTH,
+  describeCreateServiceAccountError,
+  serviceAccountNameProblem,
+} from '../lib/serviceAccounts.ts';
+import { useMe } from '../queries/me.ts';
 import {
   useAuthorizations,
   useCreateServiceAccount,
@@ -27,12 +36,6 @@ import {
   useServiceAccounts,
   useUpdateAuthorization,
 } from '../queries/tokens.ts';
-import { useMe } from '../queries/me.ts';
-import {
-  MAX_SERVICE_ACCOUNT_NAME_LENGTH,
-  describeCreateServiceAccountError,
-  serviceAccountNameProblem,
-} from '../lib/serviceAccounts.ts';
 
 const MAX_NAME_LENGTH = 100;
 

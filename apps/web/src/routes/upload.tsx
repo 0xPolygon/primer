@@ -1,8 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import type {FormEvent} from 'react';
+
+import { useEffect, useState  } from 'react';
 import { useNavigate } from 'react-router-dom';
+
 import type { UploadErrorResponse, UploadResponse } from '@polygonlabs/primer-api-types';
-import { FileDropZone } from '../components/FileDropZone.tsx';
+
 import { DesktopOnly } from '../components/DesktopOnly.tsx';
+import { FileDropZone } from '../components/FileDropZone.tsx';
 import { api } from '../lib/fetch.ts';
 import { extractFrontmatterTitle } from '../lib/frontmatterTitle.ts';
 

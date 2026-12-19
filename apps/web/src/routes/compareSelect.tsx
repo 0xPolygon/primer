@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+
 import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
-import { useVersionsQuery } from '../queries/versions.ts';
-import { useDocument } from '../queries/documents.ts';
+
 import { pickDefaultFromVersion } from '../lib/compareParams.ts';
+import { useDocument } from '../queries/documents.ts';
+import { useVersionsQuery } from '../queries/versions.ts';
 
 const EMPTY_VERSIONS: VersionSummaryDTO[] = [];
 

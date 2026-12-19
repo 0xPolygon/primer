@@ -1,7 +1,9 @@
-import { describe, it, expect } from 'vitest';
 import { Hono } from 'hono';
-import { csrfMiddleware, CSRF_HEADER } from './csrf.ts';
+import { describe, it, expect } from 'vitest';
+
 import type { AppVariables } from '../app.ts';
+
+import { csrfMiddleware, CSRF_HEADER } from './csrf.ts';
 
 function makeApp() {
   const app = new Hono();

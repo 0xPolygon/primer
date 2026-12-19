@@ -1,4 +1,5 @@
 import type { Provenance, ProvenanceDTO } from '@polygonlabs/primer-api-types';
+
 import { sanitizeLabel } from './actors.ts';
 
 export function sessionProvenance(userId: string): Provenance {

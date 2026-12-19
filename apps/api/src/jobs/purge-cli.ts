@@ -1,7 +1,7 @@
 import '../env.ts';
+import { logger } from '../logger.ts';
 import { storageFromEnv } from '../storage/fromEnv.ts';
 import { purgeExpiredDocuments } from './purge.ts';
-import { logger } from '../logger.ts';
 
 const { storage } = storageFromEnv();
 const report = await purgeExpiredDocuments({ storage });

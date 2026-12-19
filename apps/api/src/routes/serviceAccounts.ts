@@ -1,16 +1,20 @@
 import type { Hono, MiddlewareHandler } from 'hono';
+
 import { eq, sql } from 'drizzle-orm';
 import { validate as isUuid } from 'uuid';
-import type { AppVariables } from '../app.ts';
+
 import type {
   CreateServiceAccountResponse,
   ServiceAccountSummary,
   ServiceAccountsListResponse,
 } from '@polygonlabs/primer-api-types';
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
+
+import type { AppVariables } from '../app.ts';
+
 import { isAdmin } from '../auth/admin.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
+import { db } from '../db/client.ts';
+import { users } from '../db/schema.ts';
 import {
   listTokensForUsers,
   mintTokenForUser,

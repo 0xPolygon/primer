@@ -1,12 +1,18 @@
 import type { Hono } from 'hono';
+
 import { sql } from 'drizzle-orm';
+
 import type { ApiTokenScope, AuthorizationsListResponse, AuthorizationSummary } from '@polygonlabs/primer-api-types';
+
 import { canonicalScopes, expandBundles, isApiTokenScope, isConsentScope } from '@polygonlabs/primer-api-types';
+
 import type { AppVariables } from '../app.ts';
+import type {GrantRow} from '../auth/oauth/grants.ts';
+
+import { REDIRECT_URI_ALLOWLIST } from '../auth/oauth/clients.ts';
+import { grantLabel, listGrants, narrowGrant, renameGrant, revokeGrant  } from '../auth/oauth/grants.ts';
 import { db } from '../db/client.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
-import { grantLabel, listGrants, narrowGrant, renameGrant, revokeGrant, type GrantRow } from '../auth/oauth/grants.ts';
-import { REDIRECT_URI_ALLOWLIST } from '../auth/oauth/clients.ts';
 import { listTokensForUser, revokeTokenForUser } from './tokenSummary.ts';
 
 /** Bundle or fine names to fine scopes; null when any is unknown or none given. */
@@ -102,6 +108,7 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
       const found =
         kind === 'oauth_grant'
           ? await renameGrant(userId, id, label)
+          // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
           : ((await db.execute(sql`
               UPDATE api_tokens SET name = ${label}
               WHERE id = ${id} AND user_id = ${userId} AND revoked_at IS NULL

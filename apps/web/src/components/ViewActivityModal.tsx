@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { useExternalShareViews } from '../queries/externalShare.ts';
+
 import { relativeTime } from '../lib/relativeTime.ts';
+import { useExternalShareViews } from '../queries/externalShare.ts';
 
 interface Props {
   open: boolean;

@@ -1,5 +1,7 @@
 import { eq } from 'drizzle-orm';
+
 import { isFullAccess } from '@polygonlabs/primer-api-types';
+
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
 

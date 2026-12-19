@@ -1,16 +1,18 @@
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { db } from '../db/client.ts';
-import { sessions, users } from '../db/schema.ts';
-import { createApp } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
-import { mockResolver, makeOktaResolver } from '../auth/resolver.ts';
-import { makeMockOktaAdapter } from '../auth/okta.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { eq } from 'drizzle-orm';
+import { describe, it, expect } from 'vitest';
+
+import { createApp } from '../app.ts';
+import { makeMockOktaAdapter } from '../auth/okta.ts';
+import { mockResolver, makeOktaResolver } from '../auth/resolver.ts';
 import { createSession } from '../auth/session.ts';
+import { db } from '../db/client.ts';
+import { sessions, users } from '../db/schema.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 
 async function withAppForAuth<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-'));

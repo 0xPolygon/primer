@@ -8,8 +8,8 @@
  * parent-side companion protocol module).
  */
 
-import type { ApiTokenScope, ConsentScope } from './scopes.js';
 import type { ProvenanceDTO } from './provenance.js';
+import type { ApiTokenScope, ConsentScope } from './scopes.js';
 
 export * from './scopes.js';
 export * from './provenance.js';

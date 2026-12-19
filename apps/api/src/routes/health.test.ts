@@ -1,11 +1,15 @@
-import { describe, it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createApp, type AppDeps } from '../app.ts';
-import { FilesystemStorage } from '../storage/filesystem.ts';
-import { NoopNotifier } from '../notifications/notifier.ts';
+
+import { describe, it, expect } from 'vitest';
+
+import type {AppDeps} from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
+
+import { createApp  } from '../app.ts';
+import { NoopNotifier } from '../notifications/notifier.ts';
+import { FilesystemStorage } from '../storage/filesystem.ts';
 
 // No session: proves both probes are reachable unauthenticated (kubelet and
 // the load balancer send no credentials).

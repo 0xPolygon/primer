@@ -1,20 +1,25 @@
 import type { Hono } from 'hono';
+
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import type { AppVariables, AppDeps } from '../app.ts';
+
 import type {
   AddExternalRecipientRequest, ExternalShareResponse, ExternalShareViewsResponse,
   PublishExternalShareRequest,
 } from '@polygonlabs/primer-api-types';
-import { documents, versions, externalShares, externalRecipients } from '../db/schema.ts';
+
+import type { AppVariables, AppDeps } from '../app.ts';
+import type {Visibility} from '../lib/permissions.ts';
+
 import { db } from '../db/client.ts';
-import { logger } from '../logger.ts';
-import {
-  canManage, canRead, effectiveRole, loadCollaboratorRole, type Visibility,
-} from '../lib/permissions.ts';
-import { generateShareToken } from '../external/tokens.ts';
+import { documents, versions, externalShares, externalRecipients } from '../db/schema.ts';
 import { deleteSessionsForRecipient, deleteSessionsForShare } from '../external/session.ts';
+import { generateShareToken } from '../external/tokens.ts';
 import { transactionWithRecord } from '../lib/events.ts';
+import {
+  canManage, canRead, effectiveRole, loadCollaboratorRole
+} from '../lib/permissions.ts';
+import { logger } from '../logger.ts';
 
 const DEFAULT_EXPIRY_DAYS = 90;
 const MAX_EXPIRY_DAYS = 365;
@@ -84,6 +89,7 @@ export function registerExternalShareAdminRoutes(
       publishedVersionNumber = v?.versionNumber ?? null;
     }
 
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const recipients = (await db.execute(sql`
       SELECT r.id, r.email,
              r.created_at      AS "createdAt",
@@ -293,6 +299,7 @@ export function registerExternalShareAdminRoutes(
     // Full audit trail for the share: revoked recipients' historical views
     // are included on purpose — revoking access must not erase history.
     // IP and user-agent stay in the DB, deliberately not exposed here.
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const rows = (await db.execute(sql`
       SELECT v.id,
              r.email,
@@ -310,6 +317,7 @@ export function registerExternalShareAdminRoutes(
       versionNumber: number;
       viewedAt: Date | string;
     }>;
+    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [count] = (await db.execute(sql`
       SELECT count(*)::int AS total
       FROM external_views v

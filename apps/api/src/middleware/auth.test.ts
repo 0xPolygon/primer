@@ -1,8 +1,11 @@
-import { describe, it, expect } from 'vitest';
 import { Hono } from 'hono';
+import { describe, it, expect } from 'vitest';
+
 import type { AppVariables } from '../app.ts';
+import type {UserResolver} from '../auth/resolver.ts';
+
+import { MOCK_USER  } from '../auth/resolver.ts';
 import { authMiddleware } from './auth.ts';
-import { MOCK_USER, type UserResolver } from '../auth/resolver.ts';
 
 function makeApp(resolver: UserResolver) {
   const app = new Hono<{ Variables: AppVariables }>();

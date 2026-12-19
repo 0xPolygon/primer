@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { copyText, type CopyResult } from '../lib/clipboardCopy.ts';
+
+import type {CopyResult} from '../lib/clipboardCopy.ts';
+
+import { copyText  } from '../lib/clipboardCopy.ts';
 import { countWords, NOTEBOOKLM_URL } from '../lib/notebookLm.ts';
 
 type CopyStatus = 'copying' | 'copied' | 'failed';

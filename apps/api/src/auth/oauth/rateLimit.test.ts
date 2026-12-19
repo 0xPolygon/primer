@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Hono } from 'hono';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+
 import { makeRateLimiter, oauthRateLimitMiddleware } from './rateLimit.ts';
 
 describe('makeRateLimiter', () => {

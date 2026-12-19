@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
+
 import type {
   Anchor,
   InboundProtocolMessage,
   OutboundProtocolMessage,
   Theme,
 } from '../companion/protocol.ts';
-import { parseInboundMessage, parseWindowEnvelope } from '../companion/protocol.ts';
+import type {FitState} from '../lib/fitToWidth.ts';
+
 import { createMessageBuffer } from '../companion/buffer.ts';
+import { parseInboundMessage, parseWindowEnvelope } from '../companion/protocol.ts';
 import {
   computeFitScale,
   fitIframeStyle,
   hasResidualOverflow,
-  nextFitState,
-  type FitState,
+  nextFitState
+
 } from '../lib/fitToWidth.ts';
 
 interface Props {
@@ -137,7 +140,7 @@ export function ArtifactIframe({ src, anchors, theme, onMessage, registerSender,
       if (envelope.type === 'companion_ready') {
         sendInit();
       } else if (envelope.type === 'companion_panic') {
-        // eslint-disable-next-line no-console
+
         console.error('[companion] panic:', envelope.reason);
       }
     };

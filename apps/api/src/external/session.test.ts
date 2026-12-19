@@ -1,16 +1,17 @@
-import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import { describe, it, expect } from 'vitest';
+
 import { db } from '../db/client.ts';
 import {
   documents, externalShares, externalRecipients, externalViewerSessions,
 } from '../db/schema.ts';
-import { generateShareToken } from './tokens.ts';
 import {
   createViewerSession, lookupViewerSession,
   deleteSessionsForRecipient, deleteSessionsForShare,
   VIEWER_SESSION_TTL_MS,
 } from './session.ts';
+import { generateShareToken } from './tokens.ts';
 
 interface Chain { docId: string; shareId: string; shareToken: string; recipientId: string }
 

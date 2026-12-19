@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type {KeyboardEvent} from 'react';
+
+import { useEffect, useRef, useState  } from 'react';
 
 interface Props {
   value: string | null;
