@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { isElementPathAnchor, isTextRangeAnchor } from '../anchors.js';
 import { ApiErrorBody } from './errors.js';
 import {
   AddExternalRecipientResponse,
   AddVersionResponse,
   AdminStatsResponse,
+  AnchorData,
   AuthorizationsListResponse,
   Collaborator,
   CollaboratorsListResponse,
@@ -364,4 +366,43 @@ describe('response schemas read the bodies @primer/api 0.5.0 sends', () => {
       expect(schema.safeParse(body).success).equal(true);
     });
   }
+});
+
+// A read is never stricter than the write: the server stores a thread's anchor
+// as the write guard let it through and returns it as stored, so whatever the
+// guard accepts must parse on read, with every key kept. Otherwise one such
+// thread makes a version's whole thread list unreadable.
+describe('anchor read schemas accept everything the write guard accepts', () => {
+  const position = { type: 'text-range', selectorText: 't', start: 1, end: 5 };
+  const legacy = { type: 'text-range', selectorText: 't', prefix: '', suffix: '', containerPath: 'body' };
+  const element = { type: 'element-path', path: 'p', innerHash: 'h' };
+  const accepted: Array<[string, Record<string, unknown>]> = [
+    ['text-range, position shape', position],
+    ['text-range, legacy shape', legacy],
+    ['legacy shape with a wrong-typed start and end', { ...legacy, start: 'x', end: {} }],
+    ['position shape with a numeric prefix', { ...position, prefix: 5 }],
+    ['position shape with a null containerPath', { ...position, containerPath: null }],
+    ['position shape with a wrong-typed suffix', { ...position, suffix: [1] }],
+    ['text-range with an extra key', { ...position, color: 'red', nested: { a: 1 } }],
+    ['element-path', element],
+    ['element-path with a numeric innerText', { ...element, innerText: 5 }],
+    ['element-path with an extra key', { ...element, extra: true }]
+  ];
+
+  for (const [name, anchor] of accepted) {
+    it(name, () => {
+      expect(isTextRangeAnchor(anchor) || isElementPathAnchor(anchor)).equal(true);
+      const parsed = AnchorData.safeParse(anchor);
+      expect(parsed.success).equal(true);
+      expect(parsed.data).deep.equal(anchor);
+    });
+  }
+
+  it('a thread list holding such anchors parses, anchors kept as stored', () => {
+    const anchors = accepted.map(([, anchor]) => anchor);
+    const body = { threads: anchors.map((anchor, i) => ({ ...thread, id: `th-${i}`, anchor })), asOf: T };
+    const parsed = ThreadsListResponse.safeParse(body);
+    expect(parsed.success).equal(true);
+    expect(parsed.data?.threads.map((t) => t.anchor)).deep.equal(anchors);
+  });
 });

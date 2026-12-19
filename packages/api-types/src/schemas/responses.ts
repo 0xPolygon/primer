@@ -53,35 +53,41 @@ const ApiTokenScopeSchema = z.enum(API_TOKEN_SCOPES);
 /** Text-range anchor. New captures (v1.1+) emit `start`/`end` raw
  *  character offsets into the artifact's flattened text. Legacy captures
  *  (pre-v1.1) carry `prefix`/`suffix`/`containerPath` for text-pattern
- *  resolution. Both shapes are valid on the wire and in storage, so every
- *  field but the type and the selected text is optional here; the stricter
- *  write-side check is `isTextRangeAnchor`. */
-export const TextRangeAnchor = z.object({
+ *  resolution. The write guard, `isTextRangeAnchor`, checks only the type,
+ *  the selected text, and that one of those two shapes is whole; a stored
+ *  anchor can therefore hold a field of the other shape with any value, and
+ *  the server stores and returns the anchor as sent. A read is never stricter
+ *  than the write, so those fields are `unknown` here and other keys are
+ *  kept: narrow a field where it is used. */
+export const TextRangeAnchor = z.looseObject({
   type: z.literal('text-range'),
   selectorText: z.string(),
   /** Inclusive raw cumulative character offset (position-based shape). */
-  start: z.number().optional(),
+  start: z.unknown().optional(),
   /** Exclusive raw cumulative character offset (position-based shape). */
-  end: z.number().optional(),
+  end: z.unknown().optional(),
   /** Legacy: text-context prefix. Present on pre-v1.1 anchors. */
-  prefix: z.string().optional(),
+  prefix: z.unknown().optional(),
   /** Legacy: text-context suffix. Present on pre-v1.1 anchors. */
-  suffix: z.string().optional(),
+  suffix: z.unknown().optional(),
   /** Legacy: CSS path to the nearest block ancestor. Present on pre-v1.1
    *  anchors. */
-  containerPath: z.string().optional()
+  containerPath: z.unknown().optional()
 });
 
 export type TextRangeAnchor = z.infer<typeof TextRangeAnchor>;
 
-export const ElementPathAnchor = z.object({
+/** Element-path anchor. The write guard, `isElementPathAnchor`, checks the
+ *  type, `path` and `innerHash` only; everything else is returned as sent, so
+ *  it is `unknown` here and other keys are kept. */
+export const ElementPathAnchor = z.looseObject({
   type: z.literal('element-path'),
   path: z.string(),
   innerHash: z.string(),
   /** Captured text content of the picked element when it was picked, for
    *  previews in the comment sidebar. Absent on rows created before the field
-   *  existed. */
-  innerText: z.string().optional()
+   *  existed; not checked on write. */
+  innerText: z.unknown().optional()
 });
 
 export type ElementPathAnchor = z.infer<typeof ElementPathAnchor>;

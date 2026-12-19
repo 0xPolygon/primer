@@ -57,7 +57,7 @@ function anchorQuote(anchor: ThreadDTO['anchor']): string {
     // Element-path anchors don't carry the quoted text — they were captured by
     // pointing at a node. Fall back to innerText when the companion captured
     // it, else surface a placeholder so the line stays well-formed.
-    return anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
+    return typeof anchor.innerText === 'string' && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
   }
   return '(no quote)';
 }

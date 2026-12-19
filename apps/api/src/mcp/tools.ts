@@ -113,7 +113,7 @@ function formatCommentsMarkdown(
     if (isTextRangeAnchor(anchor)) {
       quote = anchor.selectorText;
     } else if (isElementPathAnchor(anchor)) {
-      quote = anchor.innerText && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
+      quote = typeof anchor.innerText === 'string' && anchor.innerText.length > 0 ? anchor.innerText : '(no quote)';
     } else {
       quote = '(no quote)';
     }
