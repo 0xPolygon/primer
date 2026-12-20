@@ -41,7 +41,7 @@ import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 
-import type {EventRowDTO, EventsListResponse, SendEventsResponse} from '@polygonlabs/primer-api-types';
+import type {EventsListResponse, SendEventsResponse} from '@polygonlabs/primer-api-types';
 
 import {
   EventIdCursor,
@@ -56,7 +56,7 @@ import {
 import type { AppVariables } from '../app.ts';
 import type { UserResolver } from '../auth/resolver.ts';
 import type {OpenedWith} from '../auth/revocation.ts';
-import type {EventFilters, EventReadIdentity} from '../lib/events.ts';
+import type {EventFilters, EventReadIdentity, EventRow} from '../lib/events.ts';
 import type { Refusal } from '../lib/validate.ts';
 
 import { credentialHashOf, stillResolves, watchAccess  } from '../auth/revocation.ts';
@@ -365,7 +365,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
         return fresh.identity;
       };
 
-      const sendRow = async (row: EventRowDTO, identity: EventReadIdentity): Promise<void> => {
+      const sendRow = async (row: EventRow, identity: EventReadIdentity): Promise<void> => {
         if (closed) return;
         if (!eventMatchesFilters(row, filters)) return;
         if (!identityMayReadEvent(row, identity)) return;
@@ -384,7 +384,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
       // is judged by the identity its own check returned, so a slower check
       // that started earlier (the keepalive's, say) can never re-grant
       // access part-way through a batch.
-      const liveQueue: EventRowDTO[] = [];
+      const liveQueue: EventRow[] = [];
       let draining = false;
       const drain = async (): Promise<void> => {
         if (draining) return;
@@ -405,7 +405,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
       // The drain starts on a microtask: a POST publishes all its rows in one
       // synchronous loop, so the whole POST lands in one batch and costs one
       // check per open stream.
-      const enqueueLive = (row: EventRowDTO): void => {
+      const enqueueLive = (row: EventRow): void => {
         if (closed) return;
         liveQueue.push(row);
         queueMicrotask(() => {
@@ -416,7 +416,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
       // Live rows may arrive while the backlog query runs; hold them and
       // queue them after the backlog (sendRow's id guard dedupes the overlap).
       let backlogDone = false;
-      const pending: EventRowDTO[] = [];
+      const pending: EventRow[] = [];
       unsubscribe = subscribeDocEvents(documentId, (row) => {
         if (!backlogDone) {
           pending.push(row);

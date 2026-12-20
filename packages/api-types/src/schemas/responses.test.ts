@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+
 import { describe, expect, it } from 'vitest';
 
 import { isElementPathAnchor, isTextRangeAnchor } from '../anchors.js';
@@ -258,16 +260,9 @@ describe('response schemas accept the bodies the server sends', () => {
 describe('response schemas refuse malformed bodies', () => {
   const cases: Array<[string, { safeParse: (v: unknown) => { success: boolean } }, unknown]> = [
     ['users: displayName missing', MeResponse, { id: 'u-1', email: 'a@x.test', isAdmin: false, isServiceAccount: false }],
-    ['documents: unknown visibility', DocumentDetailResponse, { document: { ...summary, visibility: 'public', externallyShared: false }, latestVersion: version, myRole: 'owner' }],
     ['documents: PATCH body with neither shape', DocumentPatchResponse, { id: 'doc-1' }],
     ['versions: sizeBytes as a string', VersionsListResponse, { versions: [{ ...version, sizeBytes: '1024' }] }],
-    ['library: unknown ownership', LibraryResponse, { folders: [], documents: [{ ...summary, ownership: 'team', threadCount: 0, activeThreadCount: 0, lastActivityAt: T, folderId: null }], recentlyDeleted: [] }],
     ['threads: anchor of an unknown type', ThreadsListResponse, { threads: [{ ...thread, anchor: { type: 'point', x: 1 } }], asOf: T }],
-    ['threads: provenance of an unknown kind', ThreadDTO, { ...thread, resolvedVia: { ...via, kind: 'cookie' } }],
-    ['collaborators: role owner', CollaboratorsListResponse, { collaborators: [{ userId: 'u-2', displayName: 'Bo', role: 'owner', grantedBy: 'u-1', createdAt: T }] }],
-    ['admin: a range other than 30 days', AdminStatsResponse, { ...adminStats, rangeDays: 7 }],
-    ['tokens: an unknown scope', CreateTokenResponse, { token: 't', summary: { ...tokenSummary, scopes: ['admin'] } }],
-    ['authorizations: unknown kind', AuthorizationsListResponse, { authorizations: [{ kind: 'cookie', id: 'x', label: 'x', scopes: [], createdAt: T, lastUsedAt: null, expiresAt: null }] }],
     ['external share: recipients missing', ExternalShareResponse, { share: null, emailEnabled: true }],
     ['share session: verified without a title', ShareSessionResponse, { authenticated: true, published: true }],
     ['ok: ok false', OkResponse, { ok: false }],
@@ -284,6 +279,136 @@ describe('response schemas refuse malformed bodies', () => {
       expect(schema.safeParse(body).success).equal(false);
     });
   }
+});
+
+// A newer server may send a value this client does not list: a new role,
+// visibility, scope or audience. The client must keep the whole response, and
+// the value itself, rather than refuse the body, or every installed client
+// breaks the day the server adds one.
+describe('response schemas and values the client does not list', () => {
+  interface Probe {
+    name: string;
+    sent: unknown;
+    read: () => { parsed: boolean; value: unknown };
+  }
+
+  function probe<S extends z.ZodType>(args: {
+    name: string;
+    schema: S;
+    body: unknown;
+    sent: unknown;
+    read: (parsed: z.output<S>) => unknown;
+  }): Probe {
+    const { name, schema, body, sent, read } = args;
+    return {
+      name,
+      sent,
+      read: () => {
+        const result = schema.safeParse(body);
+        return result.success ? { parsed: true, value: read(result.data) } : { parsed: false, value: undefined };
+      }
+    };
+  }
+
+  it('keeps a value the client does not list, in every field whose values can grow', () => {
+    const detail = { document: { ...summary, externallyShared: false }, latestVersion: version, myRole: 'owner' };
+    const libraryEntry = { ...summary, ownership: 'mine', threadCount: 0, activeThreadCount: 0, lastActivityAt: T, folderId: null };
+    const authorization = { kind: 'api_key', id: 'tok-1', label: 'CI', scopes: ['documents:read'], createdAt: T, lastUsedAt: null, expiresAt: null };
+    const probes: Probe[] = [
+      probe({
+        name: 'ProvenanceDTO.kind',
+        schema: ThreadDTO,
+        body: { ...thread, resolvedVia: { ...via, kind: 'device_code' } },
+        sent: 'device_code',
+        read: (p) => p.resolvedVia?.kind
+      }),
+      probe({
+        name: 'DocumentDetailResponse visibility',
+        schema: DocumentDetailResponse,
+        body: { ...detail, document: { ...detail.document, visibility: 'public' } },
+        sent: 'public',
+        read: (p) => p.document.visibility
+      }),
+      probe({
+        name: 'DocumentPatchResponse visibility, publish-only arm',
+        schema: DocumentPatchResponse,
+        body: { id: 'doc-1', visibility: 'public' },
+        sent: 'public',
+        read: (p) => p.visibility
+      }),
+      probe({
+        name: 'LibraryResponse visibility',
+        schema: LibraryResponse,
+        body: { folders: [], documents: [{ ...libraryEntry, visibility: 'public' }], recentlyDeleted: [] },
+        sent: ['public'],
+        read: (p) => p.documents.map((d) => d.visibility)
+      }),
+      probe({
+        name: 'LibraryResponse ownership',
+        schema: LibraryResponse,
+        body: { folders: [], documents: [{ ...libraryEntry, ownership: 'team' }], recentlyDeleted: [] },
+        sent: ['team'],
+        read: (p) => p.documents.map((d) => d.ownership)
+      }),
+      probe({
+        name: 'DocumentDetailResponse.myRole',
+        schema: DocumentDetailResponse,
+        body: { ...detail, myRole: 'auditor' },
+        sent: 'auditor',
+        read: (p) => p.myRole
+      }),
+      probe({
+        name: 'CollaboratorsListResponse role',
+        schema: CollaboratorsListResponse,
+        body: { collaborators: [{ userId: 'u-2', displayName: 'Bo', role: 'reviewer', grantedBy: 'u-1', createdAt: T }] },
+        sent: ['reviewer'],
+        read: (p) => p.collaborators.map((c) => c.role)
+      }),
+      probe({
+        name: 'AdminStatsResponse.rangeDays',
+        schema: AdminStatsResponse,
+        body: { ...adminStats, rangeDays: 90 },
+        sent: 90,
+        read: (p) => p.rangeDays
+      }),
+      probe({
+        name: 'CreateTokenResponse scopes',
+        schema: CreateTokenResponse,
+        body: { token: 'primer_pat_secret', summary: { ...tokenSummary, scopes: ['documents:read', 'folders:admin'] } },
+        sent: ['documents:read', 'folders:admin'],
+        read: (p) => p.summary.scopes
+      }),
+      probe({
+        name: 'AuthorizationsListResponse scopes',
+        schema: AuthorizationsListResponse,
+        body: { authorizations: [{ ...authorization, scopes: ['folders:admin'] }] },
+        sent: [['folders:admin']],
+        read: (p) => p.authorizations.map((a) => a.scopes)
+      }),
+      probe({
+        name: 'AuthorizationsListResponse kind',
+        schema: AuthorizationsListResponse,
+        body: { authorizations: [{ ...authorization, kind: 'device_grant' }] },
+        sent: ['device_grant'],
+        read: (p) => p.authorizations.map((a) => a.kind)
+      }),
+      probe({
+        name: 'EventRowDTO.audience',
+        schema: EventRowDTO,
+        body: { ...eventRow, audience: 'reviewers' },
+        sent: 'reviewers',
+        read: (p) => p.audience
+      })
+    ];
+
+    const failed = probes
+      .filter((p) => {
+        const { parsed, value } = p.read();
+        return !parsed || JSON.stringify(value) !== JSON.stringify(p.sent);
+      })
+      .map((p) => p.name);
+    expect(failed).deep.equal([]);
+  });
 });
 
 // The MCP server is published separately from the API, so it must read what

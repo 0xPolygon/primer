@@ -18,7 +18,7 @@ import type {
   SendEventsResponse,
 } from '@polygonlabs/primer-api-types';
 
-import { PRIMER_EVENT_NAMESPACE } from '@polygonlabs/primer-api-types';
+import { PRIMER_EVENT_NAMESPACE, isEventAudience } from '@polygonlabs/primer-api-types';
 
 import type { Notifier } from '../notifications/notifier.ts';
 
@@ -866,7 +866,10 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
       const sse = makeSseReader(res);
       // A concurrent writer whose transaction drew a LOWER id commits only
       // now — simulate by publishing the earlier row into the live fanout.
-      publishDocEvents(documentId, [posted.body.events[0]]);
+      const lowRow = posted.body.events[0];
+      const lowAudience = lowRow.audience;
+      if (!isEventAudience(lowAudience)) throw new Error(`posted row has an audience the server does not store: ${lowAudience}`);
+      publishDocEvents(documentId, [{ ...lowRow, audience: lowAudience }]);
       const frame = await sse.waitFor((f) => f.id === String(lowId));
       expect((JSON.parse(frame.data ?? '{}') as EventRowDTO).id).toBe(lowId);
       await sse.close();

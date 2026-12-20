@@ -312,8 +312,15 @@ interface EventDbRow {
   via: Provenance | null;
 }
 
-function rowToDTO(r: EventDbRow): EventRowDTO {
-  const dto: EventRowDTO = {
+/** An event row the way the server holds it. The audience column is validated
+ *  on write, so the server's own rows carry the closed `EventAudience`; the
+ *  wire type (`EventRowDTO`) is deliberately wider than what the server
+ *  stores, so that clients keep reading when an audience is added. Only this
+ *  type reaches the access check. */
+export type EventRow = Omit<EventRowDTO, 'audience'> & { audience: EventAudience };
+
+function rowToDTO(r: EventDbRow): EventRow {
+  const dto: EventRow = {
     id: Number(r.id),
     documentId: r.documentId,
     authorId: r.authorId,
@@ -343,9 +350,9 @@ async function insertRows(
   documentId: string,
   author: AuthUser,
   batch: Pick<ValidatedEvent, 'namespace' | 'type' | 'audience' | 'payloadJson' | 'versionId'>[],
-): Promise<EventRowDTO[]> {
+): Promise<EventRow[]> {
   const viaJson = JSON.stringify(author.via);
-  const rows: EventRowDTO[] = [];
+  const rows: EventRow[] = [];
   for (const ev of batch) {
     // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
     const [row] = (await tx.execute(sql`
@@ -368,7 +375,7 @@ export async function insertEventBatch(
   documentId: string,
   author: AuthUser,
   batch: ValidatedEvent[],
-): Promise<EventRowDTO[]> {
+): Promise<EventRow[]> {
   return db.transaction((tx) => insertRows(tx, documentId, author, batch));
 }
 
@@ -401,7 +408,7 @@ export async function transactionWithRecord<T>(
   fn: (tx: Tx, record: RecordChange) => Promise<T>,
 ): Promise<T> {
   let records: ChangeRecord[] = [];
-  let written: EventRowDTO[] = [];
+  let written: EventRow[] = [];
   const value = await db.transaction(async (tx) => {
     records = [];
     written = [];
@@ -530,7 +537,7 @@ export interface ListEventsArgs {
 }
 
 export interface ListEventsPage {
-  rows: EventRowDTO[];
+  rows: EventRow[];
   nextPageToken: string | null;
 }
 
@@ -590,7 +597,7 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
 // single-node deployment; swap for Postgres LISTEN/NOTIFY if the API ever
 // scales out horizontally.
 
-export type DocEventListener = (row: EventRowDTO) => void;
+export type DocEventListener = (row: EventRow) => void;
 
 const listenersByDoc = new Map<string, Set<DocEventListener>>();
 
@@ -611,7 +618,7 @@ export function subscribeDocEvents(documentId: string, listener: DocEventListene
 
 /** Called after a batch commits — rows are already visible, so every
  *  listener that re-reads sees at least what it is being pushed. */
-export function publishDocEvents(documentId: string, rows: EventRowDTO[]): void {
+export function publishDocEvents(documentId: string, rows: EventRow[]): void {
   const set = listenersByDoc.get(documentId);
   if (!set) return;
   for (const listener of set) {

@@ -1,9 +1,5 @@
 import { z } from 'zod';
 
-import { API_TOKEN_SCOPES } from '../scopes.js';
-import { CollaboratorRole } from './collaborators.js';
-import { AuthorizationKind } from './tokens.js';
-
 // Response schemas: the bodies the `/api` routes send on success, which the
 // web app and the MCP server parse. Each schema accepts every body the route
 // sends today, so a field that is nullable or optional on the server is
@@ -15,6 +11,14 @@ import { AuthorizationKind } from './tokens.js';
 // strings, but checking the format would only refuse a body the client reads
 // today without complaint. Counts and sizes are plain numbers for the same
 // reason.
+//
+// A field whose values can grow (a role, a visibility, a scope, an audience)
+// is a plain string, and the one numeric case a plain number, so a client
+// keeps working when the server adds a value. The exported lists
+// (`ViewerRole`, `CollaboratorRole`, `API_TOKEN_SCOPES` and the rest) say
+// what the values are today, and are what a client compares against before it
+// branches. The anchor shapes are the exception: `AnchorData` is closed,
+// and a new anchor kind is a breaking change of the contract.
 
 // ───────────────────────────── Shared pieces ─────────────────────────────
 
@@ -27,7 +31,8 @@ export type ProvenanceKind = z.infer<typeof ProvenanceKind>;
  *  resolver, returned beside it. `null` where it is used means the row was
  *  written before provenance was recorded. */
 export const ProvenanceDTO = z.object({
-  kind: ProvenanceKind,
+  /** One of `ProvenanceKind` today; a client must expect others. */
+  kind: z.string(),
   /** api_tokens.id or the OAuth grant's id; null for sessions, system writes
    *  and OAuth tokens minted before grants existed. */
   authId: z.string().nullable(),
@@ -43,10 +48,6 @@ export type ProvenanceDTO = z.infer<typeof ProvenanceDTO>;
 export const OkResponse = z.object({ ok: z.literal(true) });
 
 export type OkResponse = z.infer<typeof OkResponse>;
-
-const Visibility = z.enum(['org', 'private']);
-
-const ApiTokenScopeSchema = z.enum(API_TOKEN_SCOPES);
 
 // ───────────────────────────── Anchors ─────────────────────────────
 
@@ -155,7 +156,8 @@ export const DocumentSummary = z.object({
   description: z.string().nullable(),
   uploaderId: z.string(),
   uploaderDisplayName: z.string(),
-  visibility: Visibility,
+  /** 'org' or 'private' today; a client must expect others. */
+  visibility: z.string(),
   createdAt: z.string()
 });
 
@@ -194,7 +196,8 @@ export type VersionSummary = z.infer<typeof VersionSummary>;
 export const DocumentDetailResponse = z.object({
   document: DocumentDetail,
   latestVersion: VersionSummary,
-  myRole: ViewerRole
+  /** One of `ViewerRole` today; a client must expect others. */
+  myRole: z.string()
 });
 
 export type DocumentDetailResponse = z.infer<typeof DocumentDetailResponse>;
@@ -206,7 +209,7 @@ export type DocumentDetailResponse = z.infer<typeof DocumentDetailResponse>;
  */
 export const DocumentPatchResponse = z.union([
   DocumentSummary,
-  z.object({ id: z.string(), visibility: Visibility })
+  z.object({ id: z.string(), visibility: z.string() })
 ]);
 
 export type DocumentPatchResponse = z.infer<typeof DocumentPatchResponse>;
@@ -281,8 +284,10 @@ export const LibraryDocument = z.object({
   description: z.string().nullable(),
   uploaderId: z.string(),
   uploaderDisplayName: z.string(),
-  visibility: Visibility,
-  ownership: z.enum(['mine', 'collaborator', 'org']),
+  /** 'org' or 'private' today; a client must expect others. */
+  visibility: z.string(),
+  /** 'mine', 'collaborator' or 'org' today; a client must expect others. */
+  ownership: z.string(),
   threadCount: z.number(),
   activeThreadCount: z.number(),
   lastActivityAt: z.string(),
@@ -373,7 +378,8 @@ export type CreateCommentResponse = z.infer<typeof CreateCommentResponse>;
 export const Collaborator = z.object({
   userId: z.string(),
   displayName: z.string(),
-  role: CollaboratorRole,
+  /** One of `CollaboratorRole` today; a client must expect others. */
+  role: z.string(),
   grantedBy: z.string(),
   createdAt: z.string()
 });
@@ -460,7 +466,8 @@ export const AdminStatsResponse = z.object({
   threads: AdminStatsBucket,
   comments: AdminStatsBucket,
   documentViews: AdminStatsBucket,
-  rangeDays: z.literal(30),
+  /** 30 today; a client must expect another range. */
+  rangeDays: z.number(),
   adoption: AdminAdoptionBlock,
   engagement: AdminEngagementBlock,
   operational: AdminOperationalBlock
@@ -474,7 +481,8 @@ export const ApiTokenSummary = z.object({
   id: z.string(),
   name: z.string(),
   tokenPrefix: z.string(),
-  scopes: z.array(ApiTokenScopeSchema),
+  /** Each one of `API_TOKEN_SCOPES` today; a client must expect others. */
+  scopes: z.array(z.string()),
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
   expiresAt: z.string().nullable(),
@@ -503,10 +511,12 @@ export type CreateTokenResponse = z.infer<typeof CreateTokenResponse>;
 /** One credential acting for the signed-in person: an API key or an OAuth
  *  grant. GET /api/authorizations lists both. */
 export const AuthorizationSummary = z.object({
-  kind: AuthorizationKind,
+  /** One of `AuthorizationKind` today; a client must expect others. */
+  kind: z.string(),
   id: z.string(),
   label: z.string(),
-  scopes: z.array(ApiTokenScopeSchema),
+  /** Each one of `API_TOKEN_SCOPES` today; a client must expect others. */
+  scopes: z.array(z.string()),
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
   expiresAt: z.string().nullable(),
@@ -653,9 +663,6 @@ export type ShareSessionResponse = z.infer<typeof ShareSessionResponse>;
 
 // ───────────────────────────── Document events ─────────────────────────────
 
-/** Per-row read scope; see `EventAudience` in the package index. */
-const EventAudienceSchema = z.enum(['author', 'collaborators', 'artifact']);
-
 /**
  * A stored event row, as the list, the write and the SSE stream send it.
  * `id` is the server-assigned ordering key, a positive integer (bigserial),
@@ -671,7 +678,9 @@ export const EventRowDTO = z.object({
   documentId: z.string(),
   versionId: z.string().optional(),
   authorId: z.string(),
-  audience: EventAudienceSchema,
+  /** Per-row read scope: one of `EventAudience` today; a client must expect
+   *  others. */
+  audience: z.string(),
   namespace: z.string(),
   type: z.string(),
   payload: z.unknown(),
