@@ -62,7 +62,7 @@ export function useCreateToken() {
 }
 
 type AuthorizationRef = Pick<AuthorizationSummary, 'kind' | 'id'>;
-const authorizationPath = (a: AuthorizationRef) => `/api/authorizations/${a.kind}/${encodeURIComponent(a.id)}`;
+const authorizationPath = (a: AuthorizationRef) => `/api/authorizations/${encodeURIComponent(a.kind)}/${encodeURIComponent(a.id)}`;
 
 export function useRevokeAuthorization() {
   const qc = useQueryClient();

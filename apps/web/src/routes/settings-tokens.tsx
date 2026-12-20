@@ -59,13 +59,23 @@ const CHIP = 'rounded bg-neutral-100 px-2 py-0.5 text-xs text-neutral-700 dark:b
 
 /** Bundles fully held, then any fine scopes outside them; Full access when all. */
 function ScopeList({ scopes }: { scopes: readonly string[] }) {
+  const unlisted = scopes
+    .filter((s) => !isApiTokenScope(s))
+    .map((s) => (
+      <span key={s} className={`${CHIP} font-mono`}>
+        {s}
+      </span>
+    ));
   if (FULL_ACCESS.every((s) => scopes.includes(s))) {
     return (
-      <span
-        className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
-        title="Every permission, including deleting and sharing outside the organization"
-      >
-        Full access
+      <span className="flex flex-wrap gap-1">
+        <span
+          className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
+          title="Every permission, including deleting and sharing outside the organization"
+        >
+          Full access
+        </span>
+        {unlisted}
       </span>
     );
   }
@@ -82,13 +92,7 @@ function ScopeList({ scopes }: { scopes: readonly string[] }) {
           {s}
         </span>
       ))}
-      {scopes
-        .filter((s) => !isApiTokenScope(s))
-        .map((s) => (
-          <span key={s} className={`${CHIP} font-mono`}>
-            {s}
-          </span>
-        ))}
+      {unlisted}
     </span>
   );
 }
