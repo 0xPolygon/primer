@@ -18,6 +18,7 @@ import {
   DEFAULT_CONSENT,
   describeScopes,
   FULL_ACCESS,
+  isApiTokenScope,
 } from '@polygonlabs/primer-api-types';
 
 import {
@@ -57,7 +58,7 @@ function formatExpires(iso: string | null): string {
 const CHIP = 'rounded bg-neutral-100 px-2 py-0.5 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300';
 
 /** Bundles fully held, then any fine scopes outside them; Full access when all. */
-function ScopeList({ scopes }: { scopes: readonly ApiTokenScope[] }) {
+function ScopeList({ scopes }: { scopes: readonly string[] }) {
   if (FULL_ACCESS.every((s) => scopes.includes(s))) {
     return (
       <span
@@ -68,7 +69,7 @@ function ScopeList({ scopes }: { scopes: readonly ApiTokenScope[] }) {
       </span>
     );
   }
-  const { bundles, extra } = describeScopes(scopes);
+  const { bundles, extra } = describeScopes(scopes.filter(isApiTokenScope));
   return (
     <span className="flex flex-wrap gap-1">
       {bundles.map((b) => (
@@ -81,6 +82,13 @@ function ScopeList({ scopes }: { scopes: readonly ApiTokenScope[] }) {
           {s}
         </span>
       ))}
+      {scopes
+        .filter((s) => !isApiTokenScope(s))
+        .map((s) => (
+          <span key={s} className={`${CHIP} font-mono`}>
+            {s}
+          </span>
+        ))}
     </span>
   );
 }
@@ -120,7 +128,7 @@ interface RowProps {
   label: string;
   badge: string;
   detail?: string;
-  scopes: readonly ApiTokenScope[];
+  scopes: readonly string[];
   createdAt: string;
   lastUsedAt: string | null;
   expiresAt: string | null;
@@ -186,7 +194,7 @@ function AuthorizationRow(p: RowProps) {
   const [narrowing, setNarrowing] = useState(false);
   const [draft, setDraft] = useState(p.label);
   const expired = isExpired(p.expiresAt);
-  const held = describeScopes(p.scopes).bundles;
+  const held = describeScopes(p.scopes.filter(isApiTokenScope)).bundles;
 
   function save() {
     const next = draft.trim();

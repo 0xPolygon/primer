@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { LibraryDocument, FolderDTO } from '@polygonlabs/primer-api-types';
 
 import { relativeTime } from '../lib/relativeTime.ts';
+import { unlistedVisibility } from '../lib/share.ts';
 import { DocFolderChip } from './DocFolderChip.tsx';
 import { DocKebabMenu } from './DocKebabMenu.tsx';
 import { PrivateLockIcon } from './PrivateLockIcon.tsx';
@@ -14,6 +15,7 @@ export interface DocRowProps {
 }
 
 export function DocRow({ doc, folders, selectedFolderId }: DocRowProps) {
+  const unlisted = unlistedVisibility(doc.visibility);
   const subtitle =
     doc.ownership === 'mine'
       ? doc.description ?? ''
@@ -31,6 +33,9 @@ export function DocRow({ doc, folders, selectedFolderId }: DocRowProps) {
           <span className="flex items-center gap-1.5 text-sm font-medium text-neutral-900 dark:text-neutral-100 min-w-0">
             {doc.visibility === 'private' && (
               <PrivateLockIcon className="h-3.5 w-3.5 shrink-0 text-purple-600 dark:text-purple-400" />
+            )}
+            {unlisted !== null && (
+              <span className="shrink-0 text-xs font-normal text-neutral-500">{unlisted}</span>
             )}
             <span className="truncate">{doc.title}</span>
           </span>

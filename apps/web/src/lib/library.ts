@@ -40,8 +40,9 @@ function matchesChip(d: LibraryDocument, chip: Chip): boolean {
       // Docs the caller created or is an explicit collaborator on.
       return d.ownership === 'mine' || d.ownership === 'collaborator';
     case 'shared':
-      // Org docs shared with the caller via link (opened, not owned/collab).
-      return d.ownership === 'org';
+      // Docs shared with the caller via link (opened, not owned/collab). An
+      // ownership this build does not list lands here too, never in no tab.
+      return d.ownership !== 'mine' && d.ownership !== 'collaborator';
     case 'deleted':
       // 'deleted' chip is handled by swapping data source in the page,
       // not by filtering LibraryDocument[]. This branch should never run

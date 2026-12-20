@@ -14,6 +14,7 @@ import {
   useSetVisibility,
 } from '../queries/collaborators.ts';
 import { useDocument } from '../queries/documents.ts';
+import { CollaboratorRoleSelect } from './CollaboratorRoleSelect.tsx';
 import { ExternalSharePanel } from './ExternalSharePanel.tsx';
 import { CopyIcon, CheckIcon } from './icons.tsx';
 
@@ -329,23 +330,11 @@ export function ShareModal({ open, docId, versionNumber, onClose }: Props) {
                       <div className="text-sm">{c.displayName}</div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <select
-                        value={c.role}
-                        onChange={(e) => onChangeRole(c, e.target.value as CollaboratorRole)}
-                        className="rounded border border-neutral-300 px-2 py-1 text-xs dark:border-neutral-700 dark:bg-neutral-950"
-                      >
-                        {options.map((o) => (
-                          <option
-                            key={o.value}
-                            value={o.value}
-                            disabled={o.disabled && o.value !== c.role}
-                            title={o.tooltip}
-                          >
-                            {o.label}
-                            {o.disabled && o.value !== c.role ? ' (private only)' : ''}
-                          </option>
-                        ))}
-                      </select>
+                      <CollaboratorRoleSelect
+                        role={c.role}
+                        options={options}
+                        onChange={(next) => onChangeRole(c, next)}
+                      />
                       <button
                         type="button"
                         aria-label={`Remove ${c.displayName}`}

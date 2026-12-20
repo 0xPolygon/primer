@@ -4,6 +4,7 @@ import type { LibraryDocument, FolderDTO } from '@polygonlabs/primer-api-types';
 
 import { hashHue } from '../lib/library.ts';
 import { relativeTime } from '../lib/relativeTime.ts';
+import { unlistedVisibility } from '../lib/share.ts';
 import { DocFolderChip } from './DocFolderChip.tsx';
 import { DocKebabMenu } from './DocKebabMenu.tsx';
 import { PrivateLockIcon } from './PrivateLockIcon.tsx';
@@ -17,10 +18,11 @@ export interface DocCardProps {
 export function DocCard({ doc, folders, selectedFolderId }: DocCardProps) {
   const hue = hashHue(doc.id);
   const hue2 = (hue + 40) % 360;
+  const unlisted = unlistedVisibility(doc.visibility);
   const banner =
-    doc.visibility === 'private'
-      ? { background: 'linear-gradient(135deg, hsl(220, 15%, 25%), hsl(220, 15%, 45%))' }
-      : { background: `linear-gradient(135deg, hsl(${hue}, 65%, 55%), hsl(${hue2}, 65%, 55%))` };
+    doc.visibility === 'org'
+      ? { background: `linear-gradient(135deg, hsl(${hue}, 65%, 55%), hsl(${hue2}, 65%, 55%))` }
+      : { background: 'linear-gradient(135deg, hsl(220, 15%, 25%), hsl(220, 15%, 45%))' };
 
   const byline = doc.ownership === 'mine' ? 'just you' : `by ${doc.uploaderDisplayName}`;
 
@@ -38,6 +40,9 @@ export function DocCard({ doc, folders, selectedFolderId }: DocCardProps) {
               <PrivateLockIcon className="h-3 w-3" />
               private
             </span>
+          )}
+          {unlisted !== null && (
+            <span className="absolute left-2 top-2 flex items-center gap-1 text-xs text-white">{unlisted}</span>
           )}
         </div>
         <div className="p-3">

@@ -1,0 +1,11 @@
+---
+"@primer/web": patch
+---
+
+The web app keeps working when the server sends a value it does not know yet, and never shows such a value as something broader than it may be.
+
+- Your own role on a document: a role the app does not know is read-only. It offers no editing and submits nothing in your name.
+- A collaborator's role: the share dialog shows a role it does not know by its name, where it used to display "Commenter". You can still change it to a role the app knows.
+- Visibility: a visibility the app does not know is shown by its name on the library card, the library row and the document header, without the organization-wide look, and the share dialog offers the narrowest set of roles.
+- Library: a document whose ownership the app does not know is listed with the organization's documents instead of in no tab.
+- Token scopes: a scope the app does not know is shown by its name.

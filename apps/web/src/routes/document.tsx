@@ -100,6 +100,7 @@ interface PendingGrant {
 }
 import { DocDetailFolderControl } from '../components/DocDetailFolderControl.tsx';
 import { relativeTime } from '../lib/relativeTime.ts';
+import { unlistedVisibility } from '../lib/share.ts';
 
 interface PendingSelection {
   anchor: TextRangeAnchor;
@@ -772,6 +773,9 @@ function DocumentPageInner() {
           <div className="flex min-w-0 items-center gap-2">
             {document.visibility === 'private' && (
               <PrivateLockIcon className="h-4 w-4 shrink-0 text-purple-600 dark:text-purple-400" />
+            )}
+            {unlistedVisibility(document.visibility) !== null && (
+              <span className="shrink-0 text-xs text-neutral-500">{unlistedVisibility(document.visibility)}</span>
             )}
             <EditableField
               value={document.title}
