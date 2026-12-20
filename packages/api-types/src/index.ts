@@ -221,12 +221,12 @@ export interface RecordPerson {
  *  never bodies. A record is written only when the change happened: a no-op
  *  write (reopening an open thread, setting the same note) records nothing. */
 export interface PrimerEventPayloads {
-  'document-created': { title: string; visibility: 'org' | 'private' };
+  'document-created': { title: string; visibility: string };
   'document-updated': {
     title?: { from: string; to: string };
     description?: { from: string | null; to: string | null };
   };
-  'visibility-changed': { from: 'org' | 'private'; to: 'org' | 'private' };
+  'visibility-changed': { from: string; to: string };
   'document-deleted': { title: string };
   'document-restored': { title: string };
   'version-added': { versionNumber: number };
