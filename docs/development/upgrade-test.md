@@ -29,7 +29,8 @@ migrations the way we meant it to?
    document in one, an external share with a recipient, and events; a private document that a
    person was added to and then removed from (another person stays on it); and a document that
    is trashed.
-5. It answers a fixed list of GET requests (`image-tests/upgrade/reads.ts`) three times on the
+5. It answers a fixed list of requests (`image-tests/upgrade/reads.ts`: GET requests, and a few
+   writes that are probes of a refusal, see "Credential probes") three times on the
    old version. The first answers are thrown away, because some reads write (opening a
    document records a view). The other two must be equal, apart from the fields in
    `VOLATILE`, which change because time passes or a key was used; each entry says why. If
@@ -135,10 +136,28 @@ are in `reads.ts` with `statusOnly`: the status is compared and the body is not.
   connector's access token are refused `GET /api/admin/stats`, which only a browser session may
   call. A scoped key and the service token are refused `GET /api/users` (the scope `users:read`
   is not theirs), and a key is refused an external share. The revoked key is refused
-  `GET /api/me`. The stranger and the person who was removed are refused a private document and
-  its content, and nobody reads the trashed document. The service token is also shown
-  working (the version list of an organisation-visible document), and so is the stranger (an
-  organisation-visible document, and the library that follows from reading it).
+  `GET /api/me`. The stranger is refused a private document, its content, its list of
+  collaborators, its threads (on its version) and its events; the person who was removed is
+  refused the document they were removed from and its content; and nobody reads the trashed
+  document. The service token is also shown working (the version list of an organisation-visible
+  document), and so is the stranger (an organisation-visible document, and the library that
+  follows from reading it).
+- **Writes.** Every scoped credential (the three scoped keys and the service token) is also
+  refused one write, aimed at an id that does not exist, so that nothing can change if it is ever
+  let through: a read-only key is refused `DELETE /api/documents/<id>`, the key with
+  `documents:write` is refused `POST /api/threads/<id>/resolve` (it has no `comments:write`),
+  another read-only key is refused `DELETE /api/comments/<id>`, and the service token is refused
+  `POST /api/documents/<id>/events`. The server checks a credential's scopes before any handler
+  runs, and a key skips the CSRF check, so a refusal is a 403 and a credential that gained the
+  scope is answered 404, because the id does not exist: either way the status changes and the run
+  fails. These too are read for their status only, and the run checks the last release refuses
+  each. If a planned change really lets a credential do such a write, the status change needs a
+  row from one of the four sources; if no source says so, it is a finding for the branch's
+  author, never a row from the run.
+- **What stops the list of refusals from shrinking.** `coverage.spec.ts` also fails if one of the
+  people or states the seed makes (`PEOPLE_AND_STATES` in `seed.ts`: the stranger, the removed
+  collaborator, the trashed document) has no probe that is refused. A probe says which it shows
+  with `covers` in `reads.ts`.
 
 The kept token of the service account, like every other plaintext credential, lives in the run's
 memory only and is never printed; a failure message names the read, and never a body that holds a
@@ -197,6 +216,12 @@ skipped on this branch when it is at or below the old version. Keys made with no
 example: the last release took them, this branch answers `scopes_required`, so those steps say
 `removedAfter: '0.5.0'`. When the next release is tagged, a step whose `removedAfter` is below
 the new old version is dead code: delete it with the table.
+
+## The harness is type-checked
+
+`test:upgrade` runs `tsc -p image-tests/upgrade/tsconfig.json` before the tests, so a type error
+in a harness file fails the run before any image is built or container started. (The package's
+`typecheck` script does not include these files.)
 
 ## Every GET route is read, or says why not
 
@@ -302,6 +327,12 @@ The comparer has its own cases, which need no Docker:
   them). The wording of a refusal (the message of
   a 403) is not compared either: it changed with the release, and nothing documents the change
   (a refusal's status is compared; see "Credential probes").
+- **Writes that are allowed, and writes by unscoped credentials.** A write is probed only as a
+  refusal, for a scoped credential, aimed at an id that does not exist. A write that a credential
+  is allowed (other than the two post-upgrade actions), what a write changes in a document, and
+  the writes of a key or grant with no scopes (the last release read those as unrestricted) are not
+  probed. Nor is any route other than the ones named under "Credential probes": a stranger's
+  access to the routes of a private document that are not listed there is not shown.
 - **States the seed never makes.** An edited or a deleted comment, a renamed folder, and a
   recipient of an external share who was removed. An outside person who views an external share:
   the list of views (`GET /api/documents/:document/external-share/views`) answers an empty list on

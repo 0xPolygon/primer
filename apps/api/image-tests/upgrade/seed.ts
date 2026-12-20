@@ -49,6 +49,14 @@ export const KEY_NAMES = ['laptop script', 'reader', 'writer', 'reviewer script'
 export const CREDENTIAL_NAMES = [...KEY_NAMES, 'service token', 'connector token', 'revoked key'] as const;
 export type KeyName = (typeof CREDENTIAL_NAMES)[number];
 
+/**
+ * The people with no access, and the states that shut a person out, that the seed makes: a person
+ * with no role on a private document, one who was added to a document and removed again, and a
+ * document that was trashed. Each needs a probe it is refused on (reads.ts `covers`; coverage.spec.ts checks).
+ */
+export const PEOPLE_AND_STATES = ['stranger', 'removed collaborator', 'trashed document'] as const;
+export type PersonOrState = (typeof PEOPLE_AND_STATES)[number];
+
 export interface Seeded {
   /** Step name to the id the server gave it. */
   ids: Record<string, string>;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { ROUTE_SCOPES, SESSION_ONLY } from '../../src/auth/scopes.ts';
-import { NEW_ROUTE_READS, NOT_READ, READS, readLabel } from './reads.ts';
-import { CREDENTIAL_NAMES } from './seed.ts';
+import { NEW_ROUTE_READS, NO_SUCH_ID, NOT_READ, READS, readLabel } from './reads.ts';
+import { CREDENTIAL_NAMES, PEOPLE_AND_STATES } from './seed.ts';
 
 // A GET route nobody reads back cannot show what a migration did to its rows.
 // This needs no Docker: every GET route that scopes.ts lists (the table the
@@ -17,7 +17,10 @@ function shape(route: string): string {
 }
 
 const getRoutes = [...ROUTE_SCOPES, ...SESSION_ONLY].filter((r) => r.method === 'GET').map((r) => `GET ${r.path}`);
-const ALL_READS = [...READS, ...NEW_ROUTE_READS];
+const allRoutes = [...ROUTE_SCOPES, ...SESSION_ONLY].map((r) => `${r.method} ${r.path}`);
+// The writes in the read list are probes of a refusal, not reads of a route's rows.
+const ALL_READS = [...READS, ...NEW_ROUTE_READS].filter((r) => r.method === undefined);
+const WRITE_PROBES = READS.filter((r) => r.method !== undefined);
 const readShapes = new Set(ALL_READS.map((r) => shape(`GET ${r.path}`)));
 const notReadShapes = new Set(NOT_READ.map((r) => shape(r.route)));
 
@@ -34,6 +37,9 @@ describe('GET routes and the upgrade test', () => {
       ...NOT_READ.map((r) => `NOT_READ: ${r.route}`).filter((r) => !known.has(shape(r.replace('NOT_READ: ', '')))),
     ];
     expect(unknown.join('\n'), 'entries that name no GET route in scopes.ts').toBe('');
+    const knownAll = new Set(allRoutes.map(shape));
+    const unknownWrites = WRITE_PROBES.map((r) => `${r.method ?? 'GET'} ${r.path.replace(NO_SUCH_ID, ':_')}`).filter((r) => !knownAll.has(shape(r)));
+    expect(unknownWrites.join('\n'), 'write probes that name no route in scopes.ts').toBe('');
     const both = NOT_READ.filter((r) => readShapes.has(shape(r.route))).map((r) => r.route);
     expect(both.join('\n'), 'routes both read and listed in NOT_READ').toBe('');
   });
@@ -50,6 +56,15 @@ describe('GET routes and the upgrade test', () => {
     for (const r of READS) if (r.statusOnly && typeof r.as !== 'string') probed.add(r.as.key);
     const bare = CREDENTIAL_NAMES.filter((name) => !probed.has(name));
     expect(bare.join('\n'), 'credentials with no statusOnly read (reads.ts)').toBe('');
+  });
+
+  // A person with no access, or a state that shuts one out, that is never shown refused cannot show
+  // that it let someone in. Each is read for its status only, and the run checks the last release refuses it.
+  it('gives every person without access and every state that shuts one out a probe that is refused', () => {
+    const probed = new Set<string>();
+    for (const r of READS) if (r.statusOnly && r.covers !== undefined) probed.add(r.covers);
+    const bare = PEOPLE_AND_STATES.filter((name) => !probed.has(name));
+    expect(bare.join('\n'), 'people and states with no statusOnly read (reads.ts: covers)').toBe('');
   });
 
   // The answers are kept by label, so a read listed twice would be one read, and a probe would hide.

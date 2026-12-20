@@ -87,7 +87,7 @@ function actorFor(seeded: Seeded, as: Read['as']): Actor {
 async function readEach(base: string, seeded: Seeded, reads: readonly Read[]): Promise<Map<string, { status: number; body: unknown }>> {
   const answers = new Map<string, { status: number; body: unknown }>();
   for (const read of reads) {
-    const { status, body } = await call(base, actorFor(seeded, read.as), 'GET', fillPath(read.path, seeded.ids));
+    const { status, body } = await call(base, actorFor(seeded, read.as), read.method ?? 'GET', fillPath(read.path, seeded.ids));
     answers.set(readLabel(read), { status, body: read.statusOnly ? null : body });
   }
   return answers;

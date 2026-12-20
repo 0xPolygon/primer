@@ -1,6 +1,6 @@
 import type { Person } from './client.ts';
 import type { EmptyByDesign, Volatile } from './compare.ts';
-import type { KeyName } from './seed.ts';
+import type { KeyName, PersonOrState } from './seed.ts';
 
 /**
  * The fixed list of GET requests answered before and after the upgrade, in
@@ -9,11 +9,21 @@ import type { KeyName } from './seed.ts';
  *
  * Every GET route that scopes.ts lists is either here or in NOT_READ
  * (coverage.spec.ts fails otherwise), so a new route has to be decided.
+ *
+ * A few entries are writes (`method`). They are probes that a credential is refused, aimed at an id
+ * that does not exist, so that nothing can change if one is ever let through.
  */
 
+/** An id no document, version, thread or comment has. A write aimed at it changes nothing. */
+export const NO_SUCH_ID = '7b1f4c2e-9d3a-4e58-a6c1-2f0d8e5b9a47';
+
 export interface Read {
+  /** GET unless said. A write is only ever a statusOnly probe of a refusal. */
+  method?: 'POST' | 'DELETE';
   path: string;
   as: Person | { key: KeyName };
+  /** The person or state this probe shows refused (coverage.spec.ts: each has at least one). */
+  covers?: PersonOrState;
   /**
    * Compare the status only. For a probe that is refused on the last release: what it must show is that
    * it is still refused, and the refusal's wording is not described by anything the table may cite, so
@@ -107,12 +117,25 @@ export const READS: readonly Read[] = [
   { path: '/api/documents/:document/external-share', as: { key: 'reader' }, statusOnly: true },
   // A key its owner revoked.
   { path: '/api/me', as: { key: 'revoked key' }, statusOnly: true },
-  // A person who holds no role on a private document, one who was removed from it, and the trashed document.
-  { path: '/api/documents/:private', as: 'seed-stranger', statusOnly: true },
-  { path: '/api/versions/:privateversion/content', as: 'seed-stranger', statusOnly: true },
-  { path: '/api/documents/:removed', as: 'seed-stranger', statusOnly: true },
-  { path: '/api/versions/:removedversion/content', as: 'seed-stranger', statusOnly: true },
-  { path: '/api/documents/:trashed', as: 'seed-owner', statusOnly: true },
+  // A person who holds no role on a private document: the document, its content, who else is on it, its
+  // comments and its events. One who was removed from it. The trashed document.
+  { path: '/api/documents/:private', as: 'seed-stranger', statusOnly: true, covers: 'stranger' },
+  { path: '/api/versions/:privateversion/content', as: 'seed-stranger', statusOnly: true, covers: 'stranger' },
+  { path: '/api/documents/:private/collaborators', as: 'seed-stranger', statusOnly: true, covers: 'stranger' },
+  { path: '/api/versions/:privateversion/threads', as: 'seed-stranger', statusOnly: true, covers: 'stranger' },
+  { path: '/api/documents/:private/events', as: 'seed-stranger', statusOnly: true, covers: 'stranger' },
+  { path: '/api/documents/:removed', as: 'seed-stranger', statusOnly: true, covers: 'removed collaborator' },
+  { path: '/api/versions/:removedversion/content', as: 'seed-stranger', statusOnly: true, covers: 'removed collaborator' },
+  { path: '/api/documents/:trashed', as: 'seed-owner', statusOnly: true, covers: 'trashed document' },
+
+  // Writes a scoped credential is refused on the last release: the scope each needs is not one it holds
+  // (a read-only key may not delete; a key with documents:write has no comments:write; a read-only key
+  // has no events:write). The scope check runs before any handler, and a key skips the CSRF check, so a
+  // refusal is a 403 and a credential that gained the scope is answered 404, as the id does not exist.
+  { method: 'DELETE', path: `/api/documents/${NO_SUCH_ID}`, as: { key: 'reader' }, statusOnly: true },
+  { method: 'POST', path: `/api/threads/${NO_SUCH_ID}/resolve`, as: { key: 'writer' }, statusOnly: true },
+  { method: 'DELETE', path: `/api/comments/${NO_SUCH_ID}`, as: { key: 'reviewer reader' }, statusOnly: true },
+  { method: 'POST', path: `/api/documents/${NO_SUCH_ID}/events`, as: { key: 'service token' }, statusOnly: true },
 ];
 
 /**
@@ -145,7 +168,7 @@ export const EMPTY_BY_DESIGN: readonly EmptyByDesign[] = [
 
 export function readLabel(read: Read): string {
   const who = typeof read.as === 'string' ? read.as : `key "${read.as.key}"`;
-  return `GET ${read.path} as ${who}`;
+  return `${read.method ?? 'GET'} ${read.path} as ${who}`;
 }
 
 /**
