@@ -8,17 +8,38 @@ export const UserLookupEmail = z.string().trim().min(1);
 
 export type UserLookupEmail = z.infer<typeof UserLookupEmail>;
 
+const RETURN_TO_BASE = 'http://return-to.invalid';
+const RETURN_TO_ORIGIN = new URL(RETURN_TO_BASE).origin;
+
+function sameOriginPath(value: string): string {
+  if (!value.startsWith('/') || value.startsWith('//')) return '/';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (value[i] === '\\' || code < 0x20 || code === 0x7f) return '/';
+  }
+  let url: URL;
+  try {
+    url = new URL(value, RETURN_TO_BASE);
+  } catch {
+    return '/';
+  }
+  if (url.origin !== RETURN_TO_ORIGIN) return '/';
+  const out = `${url.pathname}${url.search}${url.hash}`;
+  if (out.startsWith('//') || out.startsWith('/\\')) return '/';
+  return out;
+}
+
 /**
  * The `return_to` query parameter of the sign-in routes: where the browser
- * goes after signing in. Only a path on this origin is kept. Anything else,
- * including an absent value, an absolute URL and a protocol-relative `//host`
- * URL, becomes `/`, so the parameter can never redirect off the site. It is
- * never refused.
+ * goes after signing in. Only a path on this origin is kept. The value is read
+ * with the URL parser against a placeholder origin and kept only if it stays on
+ * that origin; the normalised path is then returned, and checked again, because
+ * normalising can produce a path that begins with two slashes. A value
+ * containing a backslash or a control character, and anything else (an absent
+ * value, an absolute URL, a protocol-relative `//host` URL), becomes `/`. It
+ * is never refused.
  */
-export const ReturnTo = z
-  .string()
-  .refine((path) => path.startsWith('/') && !path.startsWith('//'))
-  .catch('/');
+export const ReturnTo = z.string().transform(sameOriginPath).catch('/');
 
 export type ReturnTo = z.infer<typeof ReturnTo>;
 
