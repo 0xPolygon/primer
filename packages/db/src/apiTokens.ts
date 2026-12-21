@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 
 import type { DatabaseInternals } from './internal.ts';
 
@@ -58,6 +58,21 @@ export interface ApiTokensModule {
   /** Renames a live (unrevoked) token the user owns; false when there is
    *  none. */
   renameTokenForUser(params: { userId: string; tokenId: string; name: string }): Promise<boolean>;
+  /** The principal's keys, revoked and expired ones included, oldest first. */
+  listForPrincipal(params: { principalId: string }): Promise<ProvisionedKeyRow[]>;
+  /** Marks the key revoked at `revokedAt`; 'unchanged' when it already was,
+   *  'not_found' when no key has the id. Two statements, no transaction. */
+  revokeKey(params: { keyId: string; revokedAt: Date }): Promise<'revoked' | 'unchanged' | 'not_found'>;
+}
+
+/** A key the way the provisioning listing shows it. */
+export interface ProvisionedKeyRow {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  scopes: string[] | null;
+  expiresAt: Date | null;
+  revokedAt: Date | null;
 }
 
 const tokenColumns = {
@@ -157,6 +172,32 @@ export function createApiTokensModule({ db }: DatabaseInternals): ApiTokensModul
         .where(and(eq(apiTokens.id, tokenId), eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt)))
         .returning({ id: apiTokens.id });
       return rows.length > 0;
+    },
+
+    async listForPrincipal({ principalId }) {
+      return db
+        .select({
+          id: apiTokens.id,
+          name: apiTokens.name,
+          tokenPrefix: apiTokens.tokenPrefix,
+          scopes: apiTokens.scopes,
+          expiresAt: apiTokens.expiresAt,
+          revokedAt: apiTokens.revokedAt,
+        })
+        .from(apiTokens)
+        .where(eq(apiTokens.userId, principalId))
+        .orderBy(asc(apiTokens.createdAt));
+    },
+
+    async revokeKey({ keyId, revokedAt }) {
+      const revoked = await db
+        .update(apiTokens)
+        .set({ revokedAt })
+        .where(and(eq(apiTokens.id, keyId), isNull(apiTokens.revokedAt)))
+        .returning({ id: apiTokens.id });
+      if (revoked.length > 0) return 'revoked';
+      const [row] = await db.select({ id: apiTokens.id }).from(apiTokens).where(eq(apiTokens.id, keyId));
+      return row ? 'unchanged' : 'not_found';
     },
   };
 }

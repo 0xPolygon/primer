@@ -1,6 +1,6 @@
+import type { Database } from '@primer/db';
 import type { Hono, Context } from 'hono';
 
-import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import {
@@ -11,8 +11,6 @@ import type { AppVariables, AppDeps } from '../app.ts';
 import type { Refusal } from '../lib/validate.ts';
 
 import { parseCookie, serializeCookie } from '../auth/cookies.ts';
-import { db } from '../db/client.ts';
-import { externalViews } from '../db/schema.ts';
 import { issueOtp, verifyOtp } from '../external/otp.ts';
 import {
   createViewerSession, lookupViewerSession,
@@ -43,24 +41,11 @@ function viewerSessionId(c: Context<{ Variables: AppVariables }>): string | null
 
 /** Active recipient on an active share of a live doc, matched by email. */
 async function findActiveRecipient(
+  externalShares: Database['externalShares'],
   shareToken: string,
   email: string,
 ): Promise<{ recipientId: string } | null> {
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const [row] = (await db.execute(sql`
-    SELECT r.id AS "recipientId"
-    FROM external_recipients r
-    INNER JOIN external_shares sh ON sh.id = r.share_id
-    INNER JOIN documents d ON d.id = sh.document_id
-    WHERE sh.share_token = ${shareToken}
-      AND sh.revoked_at IS NULL
-      AND d.deleted_at IS NULL
-      AND r.email = ${email.trim().toLowerCase()}
-      AND r.revoked_at IS NULL
-      AND r.expires_at > now()
-    LIMIT 1
-  `)) as unknown as Array<{ recipientId: string }>;
-  return row ?? null;
+  return externalShares.findActiveRecipient({ shareToken, email: email.trim().toLowerCase() });
 }
 
 export function registerExternalShareRoutes(
@@ -75,7 +60,7 @@ export function registerExternalShareRoutes(
 
   app.get('/api/share/:shareToken/session', async (c) => {
     const sid = viewerSessionId(c);
-    const ctx = sid ? await lookupViewerSession(sid, c.req.param('shareToken')) : null;
+    const ctx = sid ? await lookupViewerSession(deps.db.externalShares, sid, c.req.param('shareToken')) : null;
     // Identical response for invalid token and valid-but-unauthenticated:
     // no token-validity oracle, no title before verification.
     if (!ctx) return c.json({ authenticated: false });
@@ -107,9 +92,9 @@ export function registerExternalShareRoutes(
     ) {
       return c.json({ error: 'rate_limited' }, 429);
     }
-    const recipient = await findActiveRecipient(shareToken, email);
+    const recipient = await findActiveRecipient(deps.db.externalShares, shareToken, email);
     if (recipient) {
-      const { code } = await issueOtp(recipient.recipientId);
+      const { code } = await issueOtp(deps.db.externalShares, recipient.recipientId);
       // Fire-and-forget so response latency doesn't reveal whether we sent.
       void deps.notifier
         .notifyExternalOtp({ toEmail: email, code })
@@ -135,13 +120,14 @@ export function registerExternalShareRoutes(
     ) {
       return c.json({ error: 'rate_limited' }, 429);
     }
-    const recipient = await findActiveRecipient(shareToken, email);
+    const recipient = await findActiveRecipient(deps.db.externalShares, shareToken, email);
     // Unknown email and wrong code are indistinguishable by design.
     if (!recipient) return c.json({ error: 'invalid_code' }, 400);
-    const ok = await verifyOtp(recipient.recipientId, code);
+    const ok = await verifyOtp(deps.db.externalShares, recipient.recipientId, code);
     if (!ok) return c.json({ error: 'invalid_code' }, 400);
 
     const session = await createViewerSession(
+      deps.db.externalShares,
       recipient.recipientId,
       c.req.header('user-agent') ?? null,
     );
@@ -171,7 +157,7 @@ export function registerExternalShareRoutes(
   app.get('/api/share/:shareToken/content', async (c) => {
     const shareToken = c.req.param('shareToken');
     const sid = viewerSessionId(c);
-    const ctx = sid ? await lookupViewerSession(sid, shareToken) : null;
+    const ctx = sid ? await lookupViewerSession(deps.db.externalShares, sid, shareToken) : null;
     if (!ctx || ctx.share.publishedVersionId === null) {
       // Not authenticated / expired / revoked / nothing published: back to
       // the branded landing page, which shows the right state.
@@ -180,33 +166,21 @@ export function registerExternalShareRoutes(
 
     // Keyed by the share row's own pointer — this endpoint cannot be steered
     // to any other version or document.
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const [version] = (await db.execute(sql`
-      SELECT id, storage_key AS "storageKey"
-      FROM versions
-      WHERE id = ${ctx.share.publishedVersionId}
-      LIMIT 1
-    `)) as unknown as Array<{ id: string; storageKey: string }>;
+    const version = await deps.db.versions.findWithDocument({ versionId: ctx.share.publishedVersionId });
     if (!version) return c.redirect(`/share/${shareToken}`, 302);
 
-    await db.insert(externalViews).values({
+    await deps.db.externalShares.recordView({
       id: uuidv7(),
       recipientId: ctx.recipient.id,
-      versionId: version.id,
+      versionId: version.versionId,
       ip: clientIp(c),
       userAgent: c.req.header('user-agent') ?? null,
     });
     if (ctx.recipient.firstViewedAt === null) {
       // RETURNING guards the race: only the request that flips the flag
       // sends the notification.
-      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-      const updated = (await db.execute(sql`
-        UPDATE external_recipients
-        SET first_viewed_at = now()
-        WHERE id = ${ctx.recipient.id} AND first_viewed_at IS NULL
-        RETURNING id
-      `)) as unknown as Array<{ id: string }>;
-      if (updated.length > 0) {
+      const updated = await deps.db.externalShares.markRecipientFirstViewed({ recipientId: ctx.recipient.id });
+      if (updated) {
         void deps.notifier
           .notifyExternalFirstView({
             sharerUserId: ctx.recipient.addedBy,

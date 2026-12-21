@@ -11,6 +11,7 @@ import type { FoldersModule } from './folders.ts';
 import type { DatabaseInternals } from './internal.ts';
 import type { LibraryModule } from './library.ts';
 import type { OAuthModule } from './oauth/index.ts';
+import type { ProvisioningModule } from './provisioning.ts';
 import type { SessionsModule } from './sessions.ts';
 import type { ThreadsModule } from './threads.ts';
 import type { UsersModule } from './users.ts';
@@ -26,6 +27,7 @@ import { createFoldersModule } from './folders.ts';
 import { registerInternals } from './internal.ts';
 import { createLibraryModule } from './library.ts';
 import { createOAuthModule } from './oauth/index.ts';
+import { createProvisioningModule } from './provisioning.ts';
 import * as schema from './schema.ts';
 import { createSessionsModule } from './sessions.ts';
 import { createThreadsModule } from './threads.ts';
@@ -46,6 +48,7 @@ export interface Database {
   sessions: SessionsModule;
   apiTokens: ApiTokensModule;
   oauth: OAuthModule;
+  provisioning: ProvisioningModule;
   ping(): Promise<void>;
   close(): Promise<void>;
 }
@@ -75,6 +78,7 @@ export function createDatabase({ url, onCommittedEvents }: CreateDatabaseParams)
     sessions: createSessionsModule(internals),
     apiTokens: createApiTokensModule(internals),
     oauth: createOAuthModule(internals),
+    provisioning: createProvisioningModule(internals),
     async ping() {
       await sql`select 1`;
     },

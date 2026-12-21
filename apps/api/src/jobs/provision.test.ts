@@ -19,7 +19,12 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { getTestDatabase } from '../testing/database.ts';
-import { listKeys, provision, revokeKey } from './provision.ts';
+import * as job from './provision.ts';
+
+// The functions under test, bound to the test database once.
+const provision = (input: unknown) => job.provision(getTestDatabase().provisioning, input);
+const listKeys = (principalId: string) => job.listKeys(getTestDatabase().apiTokens, principalId);
+const revokeKey = (keyId: string) => job.revokeKey(getTestDatabase().apiTokens, keyId);
 
 const ISSUER = 'https://idp.example.test';
 const principal = { issuer: ISSUER, subject: 'alice-sub-1', email: 'alice@example.com', name: 'Alice' };

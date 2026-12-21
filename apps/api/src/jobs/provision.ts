@@ -1,4 +1,5 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import type { Database } from '@primer/db';
+
 import { v7 as uuidv7 } from 'uuid';
 import { z } from 'zod';
 
@@ -6,8 +7,6 @@ import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 
 import { CONSENT_SCOPES, expandBundles, FULL_ACCESS, isFullAccess } from '@polygonlabs/primer-api-types';
 
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
 import { SERVICE_ACCOUNT_ID_PREFIX } from '../routes/serviceAccounts.ts';
 
@@ -98,107 +97,35 @@ function resolveKey(k: NonNullable<ProvisionSpec['key']>) {
   return { tokenHash: k.sha256, prefix: k.prefix, label, scopes, expiresAt };
 }
 
-/** The no-full-access rule (auth/serviceAccountRule.ts) with the flag read
- *  through provision's own transaction. */
-async function refusesFullAccessInTransaction({
-  exec,
-  userId,
-  scopes,
-}: {
-  exec: Pick<typeof db, 'select'>;
-  userId: string;
-  scopes: readonly string[];
-}): Promise<boolean> {
-  if (!isFullAccess(scopes)) return false;
-  const [row] = await exec
-    .select({ isServiceAccount: users.isServiceAccount })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  return row?.isServiceAccount === true;
-}
-
-export async function provision(input: unknown): Promise<ProvisionResult> {
+export async function provision(provisioning: Database['provisioning'], input: unknown): Promise<ProvisionResult> {
   const spec = parseSpec(input);
   const principal = resolvePrincipal(spec.principal);
   const key = spec.key ? resolveKey(spec.key) : null;
 
-  return db.transaction(async (tx) => {
-    let changed = false;
-
-    const inserted = await tx
-      .insert(users)
-      .values({
-        id: principal.id,
-        email: principal.email,
-        displayName: principal.name,
-        provisionedAs: principal.form,
-        isServiceAccount: principal.form === 'service',
-      })
-      .onConflictDoNothing()
-      .returning({ id: users.id });
-    if (inserted.length > 0) changed = true;
-    else {
-      const [person] = await tx.select().from(users).where(eq(users.id, principal.id));
-      if (!person) {
-        throw new Error(`${principal.id} conflicted on insert but no account with that id could be read`);
-      }
-      if (person.provisionedAs !== principal.form) {
-        throw new Error(`${principal.id} is an existing account provision did not create as a ${principal.form}: provision never names one`);
-      }
-      if (person.email !== principal.email || person.displayName !== principal.name) {
-        throw new Error(`${principal.id} was provisioned with another email or name: provision never changes them`);
-      }
-    }
-
-    if (!key) return { principalId: principal.id, changed };
-
-    // Read from the row, not the spec: a principal made as a person that was
-    // flagged afterwards is a service account too (D11). Throwing rolls back
-    // the principal this call just made.
-    if (await refusesFullAccessInTransaction({ exec: tx, userId: principal.id, scopes: key.scopes })) {
-      throw new Error('a service account cannot hold full access; list fewer scopes');
-    }
-
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const existing = (await tx.execute(sql`
-      SELECT id, user_id AS "userId", name, token_prefix AS "prefix", scopes, expires_at AS "expiresAt", revoked_at AS "revokedAt"
-      FROM api_tokens WHERE token_hash = ${key.tokenHash} FOR UPDATE
-    `)) as unknown as {
-      id: string;
-      userId: string;
-      name: string;
-      prefix: string;
-      scopes: string[] | null;
-      expiresAt: Date | string | null;
-      revokedAt: Date | string | null;
-    }[];
-    const row = existing[0];
-
-    if (!row) {
-      const id = uuidv7();
-      await tx.insert(apiTokens).values({
-        id,
-        userId: principal.id,
-        name: key.label,
-        tokenHash: key.tokenHash,
-        tokenPrefix: key.prefix,
-        scopes: key.scopes,
-        expiresAt: key.expiresAt,
-      });
-      return { principalId: principal.id, keyId: id, changed: true };
-    }
-    if (row.revokedAt !== null) throw new Error('this key was revoked; mint a new one');
-    if (row.userId !== principal.id) throw new Error('this key belongs to a different principal');
-
-    const sameScopes = JSON.stringify([...(row.scopes ?? [])].sort()) === JSON.stringify([...key.scopes].sort());
-    const sameExpiry = (row.expiresAt === null ? null : new Date(row.expiresAt).getTime()) === (key.expiresAt?.getTime() ?? null);
-    if (!(sameScopes && sameExpiry && row.name === key.label)) {
-      await tx.update(apiTokens).set({ name: key.label, scopes: key.scopes, expiresAt: key.expiresAt }).where(eq(apiTokens.id, row.id));
-      changed = true;
-    }
-    return { principalId: principal.id, keyId: row.id, changed };
+  // The no-full-access rule (auth/serviceAccountRule.ts): ensure reads the
+  // flag from the row inside its own transaction when the key is full access.
+  const outcome = await provisioning.ensure({
+    principal,
+    key: key ? { ...key, id: uuidv7(), fullAccess: isFullAccess(key.scopes) } : null,
   });
+  switch (outcome.status) {
+    case 'ok':
+      return outcome.keyId === null
+        ? { principalId: outcome.principalId, changed: outcome.changed }
+        : { principalId: outcome.principalId, keyId: outcome.keyId, changed: outcome.changed };
+    case 'conflict_unreadable':
+      throw new Error(`${principal.id} conflicted on insert but no account with that id could be read`);
+    case 'not_provisioned_as_form':
+      throw new Error(`${principal.id} is an existing account provision did not create as a ${principal.form}: provision never names one`);
+    case 'identity_changed':
+      throw new Error(`${principal.id} was provisioned with another email or name: provision never changes them`);
+    case 'service_account_full_access':
+      throw new Error('a service account cannot hold full access; list fewer scopes');
+    case 'key_revoked':
+      throw new Error('this key was revoked; mint a new one');
+    case 'key_of_other_principal':
+      throw new Error('this key belongs to a different principal');
+  }
 }
 
 export interface KeyListing {
@@ -210,8 +137,8 @@ export interface KeyListing {
   revokedAt: string | null;
 }
 
-export async function listKeys(principalId: string): Promise<KeyListing[]> {
-  const rows = await db.select().from(apiTokens).where(eq(apiTokens.userId, principalId)).orderBy(asc(apiTokens.createdAt));
+export async function listKeys(apiTokens: Database['apiTokens'], principalId: string): Promise<KeyListing[]> {
+  const rows = await apiTokens.listForPrincipal({ principalId });
   return rows.map((r) => ({
     id: r.id,
     label: r.name,
@@ -223,14 +150,8 @@ export async function listKeys(principalId: string): Promise<KeyListing[]> {
 }
 
 /** Revokes one key by id; revoking an already revoked key changes nothing. */
-export async function revokeKey(keyId: string): Promise<{ keyId: string; changed: boolean }> {
-  const revoked = await db
-    .update(apiTokens)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(apiTokens.id, keyId), isNull(apiTokens.revokedAt)))
-    .returning({ id: apiTokens.id });
-  if (revoked.length > 0) return { keyId, changed: true };
-  const [row] = await db.select({ id: apiTokens.id }).from(apiTokens).where(eq(apiTokens.id, keyId));
-  if (!row) throw new Error(`no key ${keyId}`);
-  return { keyId, changed: false };
+export async function revokeKey(apiTokens: Database['apiTokens'], keyId: string): Promise<{ keyId: string; changed: boolean }> {
+  const outcome = await apiTokens.revokeKey({ keyId, revokedAt: new Date() });
+  if (outcome === 'not_found') throw new Error(`no key ${keyId}`);
+  return { keyId, changed: outcome === 'revoked' };
 }

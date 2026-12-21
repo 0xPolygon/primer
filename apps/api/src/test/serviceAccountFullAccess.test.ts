@@ -125,7 +125,7 @@ const provisionJob: MintPath = {
     const t = generateToken();
     const scopes = form === 'full' ? 'full' : form === 'below' ? ['read'] : [...CONSENT_SCOPES];
     try {
-      await provision({
+      await provision(getTestDatabase().provisioning, {
         principal: { issuer: ISSUER, subject: id, email: `${id}@polygon.technology`, name: id, serviceAccount: flagged },
         key: { sha256: t.tokenHash, prefix: t.tokenPrefix, label: 'k', scopes: scopes as 'full' },
       });

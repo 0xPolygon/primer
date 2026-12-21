@@ -6,6 +6,7 @@ import { db } from '../db/client.ts';
 import {
   documents, externalShares, externalRecipients, externalViewerSessions,
 } from '../db/schema.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import {
   createViewerSession, lookupViewerSession,
   deleteSessionsForRecipient, deleteSessionsForShare,
@@ -36,8 +37,8 @@ describe('external viewer sessions', () => {
 
   it('creates and looks up a session through the full join chain', async () => {
     const ch = await createChain();
-    const s = await createViewerSession(ch.recipientId, 'vitest');
-    const ctx = await lookupViewerSession(s.id, ch.shareToken);
+    const s = await createViewerSession(getTestDatabase().externalShares, ch.recipientId, 'vitest');
+    const ctx = await lookupViewerSession(getTestDatabase().externalShares, s.id, ch.shareToken);
     expect(ctx).not.toBeNull();
     expect(ctx!.recipient.email).toBe('client@example.com');
     expect(ctx!.share.documentId).toBe(ch.docId);
@@ -47,8 +48,8 @@ describe('external viewer sessions', () => {
 
   it('rejects a session presented against a different share token', async () => {
     const ch = await createChain();
-    const s = await createViewerSession(ch.recipientId, null);
-    expect(await lookupViewerSession(s.id, generateShareToken())).toBeNull();
+    const s = await createViewerSession(getTestDatabase().externalShares, ch.recipientId, null);
+    expect(await lookupViewerSession(getTestDatabase().externalShares, s.id, generateShareToken())).toBeNull();
   });
 
   it.each([
@@ -64,18 +65,18 @@ describe('external viewer sessions', () => {
       db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, ch.docId))],
   ])('lookup dies on %s', async (_label, kill) => {
     const ch = await createChain();
-    const s = await createViewerSession(ch.recipientId, null);
+    const s = await createViewerSession(getTestDatabase().externalShares, ch.recipientId, null);
     await kill(ch, s.id);
-    expect(await lookupViewerSession(s.id, ch.shareToken)).toBeNull();
+    expect(await lookupViewerSession(getTestDatabase().externalShares, s.id, ch.shareToken)).toBeNull();
   });
 
   it('deleteSessionsForRecipient / ForShare remove sessions', async () => {
     const ch = await createChain();
-    const s1 = await createViewerSession(ch.recipientId, null);
-    await deleteSessionsForRecipient(ch.recipientId);
-    expect(await lookupViewerSession(s1.id, ch.shareToken)).toBeNull();
-    const s2 = await createViewerSession(ch.recipientId, null);
-    await deleteSessionsForShare(ch.shareId);
-    expect(await lookupViewerSession(s2.id, ch.shareToken)).toBeNull();
+    const s1 = await createViewerSession(getTestDatabase().externalShares, ch.recipientId, null);
+    await deleteSessionsForRecipient(getTestDatabase().externalShares, ch.recipientId);
+    expect(await lookupViewerSession(getTestDatabase().externalShares, s1.id, ch.shareToken)).toBeNull();
+    const s2 = await createViewerSession(getTestDatabase().externalShares, ch.recipientId, null);
+    await deleteSessionsForShare(getTestDatabase().externalShares, ch.shareId);
+    expect(await lookupViewerSession(getTestDatabase().externalShares, s2.id, ch.shareToken)).toBeNull();
   });
 });
