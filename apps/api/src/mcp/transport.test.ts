@@ -18,6 +18,7 @@ import { oauthAccessTokens, oauthClients, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-mcp-transport-'));
@@ -25,7 +26,7 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeOAuthBearerResolver()),
+      userResolver: composeResolvers(makeOAuthBearerResolver({ db: getTestDatabase() })),
       authBaseUrl: 'http://localhost:5173',
     }));
     return await fn(app);
@@ -38,11 +39,12 @@ async function seedAccessToken(): Promise<{ token: string; userId: string }> {
   const userId = `mcp-${Math.random().toString(36).slice(2, 8)}`;
   await db.insert(users).values({ id: userId, email: `${userId}@x.test`, displayName: userId });
   const client = await createClient({
+    clients: getTestDatabase().oauth.clients,
     clientName: 'test',
     redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
     grantTypes: ['authorization_code'],
   });
-  const grant = await createGrant({ userId, clientId: client.clientId, label: 'test', scopes: FULL_ACCESS, resourcePath: '/mcp' });
+  const grant = await createGrant({ grants: getTestDatabase().oauth.grants, userId, clientId: client.clientId, label: 'test', scopes: FULL_ACCESS, resourcePath: '/mcp' });
   const { token, tokenHash } = generateAccessToken();
   await db.insert(oauthAccessTokens).values({
     id: uuidv7(),

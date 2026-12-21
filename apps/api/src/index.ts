@@ -119,7 +119,7 @@ if (authMode === 'okta') {
 
 // OAuth bearer runs first (primer_oat_ tokens), then PAT bearer (primer_pat_),
 // then the session/mock resolver as fallback.
-userResolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver({ db }), userResolver);
+userResolver = composeResolvers(makeOAuthBearerResolver({ db }), makeBearerResolver({ db }), userResolver);
 
 // Count only — never log the emails themselves. Zero admins means the
 // service-token endpoints are unreachable (fail closed).

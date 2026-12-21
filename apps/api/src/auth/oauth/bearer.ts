@@ -1,26 +1,13 @@
-import { sql } from 'drizzle-orm';
+import type { Database } from '@primer/db';
 
 import { BearerAuthorization } from '@polygonlabs/primer-api-types';
 
 import type { UserResolver } from '../resolver.ts';
 
-import { db } from '../../db/client.ts';
 import { grantProvenance } from '../../lib/provenance.ts';
 import { parseStoredScopes } from '../scopes.ts';
 import { grantLabel, touchGrant } from './grants.ts';
 import { ACCESS_TOKEN_PREFIX, hashHex } from './tokens.ts';
-
-interface OAuthBearerRow {
-  id: string;
-  email: string;
-  display_name: string;
-  token_scopes: unknown;
-  grant_id: string;
-  grant_scopes: unknown;
-  grant_label: string;
-  resource_path: string;
-  client_name: string;
-}
 
 /**
  * Resolves `Authorization: Bearer primer_oat_<...>` to a user.
@@ -34,7 +21,7 @@ interface OAuthBearerRow {
  * The token acts with its grant's scopes narrowed by its own, so narrowing a
  * grant in settings applies to its live tokens at once.
  */
-export function makeOAuthBearerResolver(): UserResolver {
+export function makeOAuthBearerResolver(opts: { db: Database }): UserResolver {
   return async (c) => {
     const bearer = BearerAuthorization.safeParse(c.req.header('authorization'));
     if (!bearer.success) return null;
@@ -42,37 +29,26 @@ export function makeOAuthBearerResolver(): UserResolver {
     if (!token.startsWith(ACCESS_TOKEN_PREFIX)) return null;
 
     const tokenHash = hashHex(token);
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const rows = (await db.execute(sql`
-      SELECT u.id, u.email, u.display_name, t.scopes AS token_scopes, t.grant_id,
-             g.scopes AS grant_scopes, g.label AS grant_label, g.resource_path, cl.client_name
-      FROM oauth_access_tokens t
-      INNER JOIN users u ON u.id = t.user_id
-      INNER JOIN oauth_clients cl ON cl.client_id = t.client_id
-      INNER JOIN oauth_consents g ON g.id = t.grant_id
-      WHERE t.token_hash = ${tokenHash}
-        AND t.expires_at > now()
-      LIMIT 1
-    `)) as unknown as OAuthBearerRow[];
-
-    const row = rows[0];
+    const row = await opts.db.oauth.accessTokens.findLiveByHash({ tokenHash });
     if (!row) return null;
+    // The lookup joins the grant, so a token it finds always names one.
+    if (row.grantId === null) return null;
 
-    const tokenScopes = parseStoredScopes(row.token_scopes);
-    const scopes = parseStoredScopes(row.grant_scopes).filter((s) => tokenScopes.includes(s));
+    const tokenScopes = parseStoredScopes(row.tokenScopes);
+    const scopes = parseStoredScopes(row.grantScopes).filter((s) => tokenScopes.includes(s));
     if (scopes.length === 0) return null;
-    const label = grantLabel({ label: row.grant_label, clientName: row.client_name });
-    const via = grantProvenance(row.id, { id: row.grant_id, label });
+    const label = grantLabel({ label: row.grantLabel, clientName: row.clientName });
+    const via = grantProvenance(row.userId, { id: row.grantId, label });
 
-    touchGrant(row.grant_id);
+    touchGrant({ grants: opts.db.oauth.grants, grantId: row.grantId });
     c.set('authMethod', 'bearer');
     c.set('tokenScopes', scopes);
     c.set('authorization', {
       kind: 'oauth_grant',
-      id: row.grant_id,
+      id: row.grantId,
       label,
-      resourcePath: row.resource_path === '/' ? '/' : '/mcp',
+      resourcePath: row.grantResourcePath === '/' ? '/' : '/mcp',
     });
-    return { id: row.id, email: row.email, displayName: row.display_name, via };
+    return { id: row.userId, email: row.email, displayName: row.displayName, via };
   };
 }

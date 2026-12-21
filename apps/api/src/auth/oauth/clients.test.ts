@@ -2,12 +2,12 @@ import { describe, it, expect, beforeEach } from 'vitest';
 
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import {
   isLoopback,
   isRedirectUriAllowed,
   redirectMatches,
   verifiedName,
-  getClient,
   createClient,
   hostedPlatform,
   isPlatformCallback,
@@ -186,17 +186,18 @@ describe('hosted platform callbacks', () => {
 describe('createClient + getClient', () => {
   it('round-trips', async () => {
     const created = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'Claude',
       redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
       grantTypes: ['authorization_code', 'refresh_token'],
     });
     expect(created.clientId).toMatch(/^[A-Za-z0-9_-]+$/);
-    const fetched = await getClient(created.clientId);
+    const fetched = await getTestDatabase().oauth.clients.getClient({ clientId: created.clientId });
     expect(fetched?.clientName).toBe('Claude');
     expect(fetched?.redirectUris).toEqual(['https://claude.ai/api/mcp/auth_callback']);
   });
 
   it('returns null for unknown clientId', async () => {
-    expect(await getClient('does-not-exist')).toBeNull();
+    expect(await getTestDatabase().oauth.clients.getClient({ clientId: 'does-not-exist' })).toBeNull();
   });
 });

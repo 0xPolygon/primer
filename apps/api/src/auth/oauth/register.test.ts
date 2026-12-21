@@ -3,12 +3,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 
 import { db } from '../../db/client.ts';
 import { oauthClients } from '../../db/schema.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { registerOAuthRegistrationRoute } from './register.ts';
 import { withHostedPlatform } from './testlib.ts';
 
 async function makeApp(): Promise<Hono> {
   const app = new Hono();
-  registerOAuthRegistrationRoute(app);
+  registerOAuthRegistrationRoute(app, { db: getTestDatabase() });
   return app;
 }
 

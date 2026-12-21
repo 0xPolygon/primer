@@ -124,7 +124,7 @@ function app() {
   return createApp(testAppDeps({
     storage: new FilesystemStorage(tmp),
     notifier: new NoopNotifier(),
-    userResolver: composeResolvers(makeOAuthBearerResolver(), makeBearerResolver({ db: getTestDatabase() })),
+    userResolver: composeResolvers(makeOAuthBearerResolver({ db: getTestDatabase() }), makeBearerResolver({ db: getTestDatabase() })),
     authBaseUrl: ISSUER,
   }));
 }
@@ -132,7 +132,7 @@ function app() {
 /** The scopes a bearer resolves with. */
 async function resolvedScopes(token: string): Promise<string[]> {
   const probe = new Hono<{ Variables: AppVariables }>();
-  const resolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver({ db: getTestDatabase() }));
+  const resolver = composeResolvers(makeOAuthBearerResolver({ db: getTestDatabase() }), makeBearerResolver({ db: getTestDatabase() }));
   probe.get('/', async (c) => {
     const user = await resolver(c);
     return c.json(user ? [...(c.get('tokenScopes') ?? [])] : null);

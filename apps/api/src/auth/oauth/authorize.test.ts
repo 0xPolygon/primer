@@ -65,6 +65,7 @@ function authorizeUrl(clientId: string, extra: Record<string, string> = {}): str
 describe('GET /oauth/authorize', () => {
   it('302s to /auth/login when the session cookie is missing', async () => {
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'C',
       redirectUris: [REDIRECT_URI],
       grantTypes: ['authorization_code', 'refresh_token'],
@@ -79,6 +80,7 @@ describe('GET /oauth/authorize', () => {
   it('renders a consent form when the session is valid and no prior consent exists', async () => {
     const { sid } = await seedUserAndSession();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'Claude',
       redirectUris: [REDIRECT_URI],
       grantTypes: ['authorization_code', 'refresh_token'],
@@ -109,6 +111,7 @@ describe('GET /oauth/authorize', () => {
   it('skips the form and 302s with a code when consent already exists', async () => {
     const { userId, sid } = await seedUserAndSession();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'Claude',
       redirectUris: [REDIRECT_URI],
       grantTypes: ['authorization_code', 'refresh_token'],
@@ -135,6 +138,7 @@ describe('GET /oauth/authorize', () => {
   it('renders an error page for an unknown redirect_uri (no redirect)', async () => {
     const { sid } = await seedUserAndSession();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'C',
       redirectUris: [REDIRECT_URI],
       grantTypes: ['authorization_code', 'refresh_token'],
@@ -151,6 +155,7 @@ describe('GET /oauth/authorize', () => {
   it('a malformed request stays on Primer: missing code_challenge is an error page', async () => {
     const { sid } = await seedUserAndSession();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'C',
       redirectUris: [REDIRECT_URI],
       grantTypes: ['authorization_code', 'refresh_token'],
@@ -174,6 +179,7 @@ describe('GET /oauth/authorize', () => {
   it('an unverified client always gets the page, marked unverified, with its callback host', async () => {
     const { userId, sid } = await seedUserAndSession();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'Claude',
       redirectUris: ['http://127.0.0.1/callback'],
       grantTypes: ['authorization_code', 'refresh_token'],
@@ -198,6 +204,7 @@ describe('GET /oauth/authorize', () => {
   it('a covering grant is not reused when the client also registered another callback', async () => {
     const { userId, sid } = await seedUserAndSession();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'Claude',
       redirectUris: [REDIRECT_URI, 'http://127.0.0.1/callback'],
       grantTypes: ['authorization_code', 'refresh_token'],
@@ -230,7 +237,7 @@ function submit(sid: string, fields: [string, string][]) {
 }
 
 const claudeClient = () =>
-  createClient({ clientName: 'Claude', redirectUris: [REDIRECT_URI], grantTypes: ['authorization_code', 'refresh_token'] });
+  createClient({ clients: getTestDatabase().oauth.clients, clientName: 'Claude', redirectUris: [REDIRECT_URI], grantTypes: ['authorization_code', 'refresh_token'] });
 
 describe('POST /oauth/consent', () => {
   it('records the grant with the ticked scopes and label, and 302s with a code', async () => {
@@ -348,7 +355,7 @@ describe('POST /oauth/consent', () => {
 describe('two approvals for an unverified client', () => {
   const LOOPBACK = 'http://127.0.0.1:51234/callback';
   const loopbackClient = () =>
-    createClient({ clientName: 'Agent', redirectUris: ['http://127.0.0.1/callback'], grantTypes: ['authorization_code', 'refresh_token'] });
+    createClient({ clients: getTestDatabase().oauth.clients, clientName: 'Agent', redirectUris: ['http://127.0.0.1/callback'], grantTypes: ['authorization_code', 'refresh_token'] });
 
   async function stepOne(clientId: string, sid: string): Promise<{ html: string; csrf: string }> {
     const res = await makeApp().request(authorizeUrl(clientId, { redirect_uri: LOOPBACK }), { headers: { cookie: `primer_sid=${sid}` } });
@@ -445,7 +452,7 @@ describe('a hosted platform instance is a known client', () => {
   withHostedPlatform();
   const INSTANCE = 'https://alice.agents.example.com/primer/callback';
   const instanceClient = (uris = [INSTANCE]) =>
-    createClient({ clientName: 'Totally Legit App', redirectUris: uris, grantTypes: ['authorization_code', 'refresh_token'] });
+    createClient({ clients: getTestDatabase().oauth.clients, clientName: 'Totally Legit App', redirectUris: uris, grantTypes: ['authorization_code', 'refresh_token'] });
   const open = (clientId: string, sid: string) =>
     makeApp().request(authorizeUrl(clientId, { redirect_uri: INSTANCE }), { headers: { cookie: `primer_sid=${sid}` } });
 

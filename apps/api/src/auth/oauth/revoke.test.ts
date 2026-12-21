@@ -10,8 +10,9 @@ import {
   oauthRefreshTokens,
   users,
 } from '../../db/schema.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { createClient } from './clients.ts';
-import { createGrant, getGrant } from './grants.ts';
+import { createGrant } from './grants.ts';
 import { registerOAuthRevocationRoute } from './revoke.ts';
 import { generateAccessToken, generateRefreshToken } from './tokens.ts';
 
@@ -19,6 +20,7 @@ async function seed(): Promise<{ userId: string; clientId: string }> {
   const userId = `u-${Math.random().toString(36).slice(2, 8)}`;
   await db.insert(users).values({ id: userId, email: `${userId}@x.test`, displayName: userId });
   const client = await createClient({
+    clients: getTestDatabase().oauth.clients,
     clientName: 'C',
     redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
     grantTypes: ['authorization_code'],
@@ -28,7 +30,7 @@ async function seed(): Promise<{ userId: string; clientId: string }> {
 
 function makeApp(): Hono {
   const app = new Hono();
-  registerOAuthRevocationRoute(app);
+  registerOAuthRevocationRoute(app, { db: getTestDatabase() });
   return app;
 }
 
@@ -110,7 +112,7 @@ describe('POST /oauth/revoke', () => {
 
   it('revoking one login leaves other logins under the same grant working', async () => {
     const { userId, clientId } = await seed();
-    const grant = await createGrant({ userId, clientId, label: '', scopes: ['documents:read'], resourcePath: '/mcp' });
+    const grant = await createGrant({ grants: getTestDatabase().oauth.grants, userId, clientId, label: '', scopes: ['documents:read'], resourcePath: '/mcp' });
     const mine = generateRefreshToken();
     const other = generateRefreshToken();
     const otherFamily = uuidv7();
@@ -132,7 +134,7 @@ describe('POST /oauth/revoke', () => {
       body: new URLSearchParams({ token: mine.token }).toString(),
     });
     expect(res.status).toBe(200);
-    expect(await getGrant(grant.id)).not.toBeNull();
+    expect(await getTestDatabase().oauth.grants.getGrant({ grantId: grant.id })).not.toBeNull();
     const rows = (await db.execute(sql`
       SELECT revoked_at FROM oauth_refresh_tokens WHERE family_id = ${otherFamily}
     `)) as unknown as { revoked_at: Date | null }[];

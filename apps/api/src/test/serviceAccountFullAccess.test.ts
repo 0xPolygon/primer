@@ -148,6 +148,7 @@ async function seedSignedIn(flagged: boolean): Promise<{ userId: string; cookie:
   const sid = `s-${Math.random().toString(36).slice(2, 26)}`;
   await db.insert(sessions).values({ id: sid, userId, expiresAt: new Date(Date.now() + 24 * 3600 * 1000) });
   const client = await createClient({
+    clients: getTestDatabase().oauth.clients,
     clientName: 'Claude',
     redirectUris: [REDIRECT_URI],
     grantTypes: ['authorization_code', 'refresh_token'],

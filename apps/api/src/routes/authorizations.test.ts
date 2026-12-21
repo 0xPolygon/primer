@@ -35,7 +35,7 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
       createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
-        userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), makeOAuthBearerResolver(), mockMultiResolver),
+        userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), makeOAuthBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
       })),
     );
   } finally {
@@ -57,11 +57,13 @@ async function seed() {
     scopes: ['documents:read', 'users:read'],
   });
   const client = await createClient({
+    clients: getTestDatabase().oauth.clients,
     clientName: 'Claude',
     redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
     grantTypes: ['authorization_code'],
   });
   const grant = await createGrant({
+    grants: getTestDatabase().oauth.grants,
     userId,
     clientId: client.clientId,
     label: 'Claude',
@@ -209,11 +211,13 @@ describe('a hosted platform instance grant', () => {
   it('is listed with its callback host, never the name its registrant chose', async () => {
     const s = await seed();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'alice.agents.example.com',
       redirectUris: ['https://mallory.agents.example.com/primer/callback'],
       grantTypes: ['authorization_code'],
     });
     const grant = await createGrant({
+      grants: getTestDatabase().oauth.grants,
       userId: s.userId,
       clientId: client.clientId,
       label: 'Example Agents',
@@ -245,11 +249,13 @@ describe('a hosted platform instance grant', () => {
   it('is listed by name when its client also registered a loopback callback', async () => {
     const s = await seed();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: "Alice's agents",
       redirectUris: ['https://alice.agents.example.com/primer/callback', 'http://127.0.0.1/callback'],
       grantTypes: ['authorization_code'],
     });
     const grant = await createGrant({
+      grants: getTestDatabase().oauth.grants,
       userId: s.userId,
       clientId: client.clientId,
       label: "Alice's agents",
@@ -269,11 +275,13 @@ describe('a hosted platform instance grant', () => {
   it('falls back to its host, never the registered name, when its label is empty', async () => {
     const s = await seed();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'REGISTRANT TEXT',
       redirectUris: ['https://bob.agents.example.com/primer/callback'],
       grantTypes: ['authorization_code'],
     });
     const grant = await createGrant({
+      grants: getTestDatabase().oauth.grants,
       userId: s.userId,
       clientId: client.clientId,
       label: 'Example Agents',

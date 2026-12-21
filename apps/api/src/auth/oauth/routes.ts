@@ -24,8 +24,8 @@ export function registerOAuthRoutes<E extends Env>(app: Hono<E>, deps: OAuthRout
   app.use('/oauth/revoke', oauthRateLimitMiddleware({ capacity: 20, refillPerSecond: 1 / 3 }));
 
   registerOAuthMetadataRoutes(app, { issuer: deps.issuer });
-  registerOAuthRegistrationRoute(app);
+  registerOAuthRegistrationRoute(app, { db: deps.db });
   registerOAuthAuthorizationRoutes(app, { issuer: deps.issuer, sessionCookieName: deps.sessionCookieName, db: deps.db });
-  registerOAuthTokenRoute(app, { issuer: deps.issuer });
-  registerOAuthRevocationRoute(app);
+  registerOAuthTokenRoute(app, { issuer: deps.issuer, db: deps.db });
+  registerOAuthRevocationRoute(app, { db: deps.db });
 }

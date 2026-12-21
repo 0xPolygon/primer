@@ -30,7 +30,7 @@ export async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(
-        makeOAuthBearerResolver(),
+        makeOAuthBearerResolver({ db: getTestDatabase() }),
         makeBearerResolver({ db: getTestDatabase() }),
         makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() }),
       ),

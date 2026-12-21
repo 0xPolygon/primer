@@ -3,7 +3,6 @@ import type { Context } from 'hono';
 
 import { randomBytes } from 'node:crypto';
 
-import { sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type { ConsentScope } from '@polygonlabs/primer-api-types';
@@ -18,7 +17,6 @@ import {
 
 import type { ResourcePath } from './grants.ts';
 
-import { db } from '../../db/client.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
 import { hasPrimerBearer } from '../bearer.ts';
 import { parseCookie } from '../cookies.ts';
@@ -84,21 +82,12 @@ export async function consentSession(
   return session && sid ? { sid, user: session.user } : null;
 }
 
-export interface ConsentRequestRow {
-  id: string;
-  userId: string;
-  clientId: string;
-  redirectUri: string | null;
-  codeChallenge: string | null;
-  state: string | null;
-  requested: string[];
-  resourcePath: string;
-  confirmedAt: Date | string | null;
-}
+type ConsentRequests = Database['oauth']['consentRequests'];
 
 /** Stores a pending consent bound to this session, offering every bundle;
  *  returns the form's CSRF token. */
 export async function createConsentRequest(input: {
+  consentRequests: ConsentRequests;
   sid: string;
   userId: string;
   clientId: string;
@@ -109,15 +98,19 @@ export async function createConsentRequest(input: {
 }): Promise<string> {
   const csrf = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + REQUEST_TTL_MS);
-  await db.execute(sql`
-    INSERT INTO oauth_consent_requests
-      (id, csrf_hash, session_id, user_id, client_id, redirect_uri, code_challenge, state,
-       requested, resource_path, expires_at)
-    VALUES (${uuidv7()}, ${hashHex(csrf)}, ${input.sid}, ${input.userId}, ${input.clientId},
-            ${input.redirectUri}, ${input.codeChallenge}, ${input.state},
-            ${sql.raw(`ARRAY[${CONSENT_SCOPES.map((b) => `'${b}'`).join(',')}]::text[]`)},
-            ${input.resourcePath}, ${expiresAt.toISOString()})
-  `);
+  await input.consentRequests.createConsentRequest({
+    id: uuidv7(),
+    csrfHash: hashHex(csrf),
+    sessionId: input.sid,
+    userId: input.userId,
+    clientId: input.clientId,
+    redirectUri: input.redirectUri,
+    codeChallenge: input.codeChallenge,
+    state: input.state,
+    requested: [...CONSENT_SCOPES],
+    resourcePath: input.resourcePath,
+    expiresAt,
+  });
   return csrf;
 }
 
@@ -125,18 +118,17 @@ export async function createConsentRequest(input: {
  * Consumes a pending consent: single use, same session, unexpired. A
  * replayed, cross-session or forged form gets null and consumes nothing.
  */
-export async function consumeConsentRequest(csrf: string, sid: string): Promise<ConsentRequestRow | null> {
+export async function consumeConsentRequest({
+  consentRequests,
+  csrf,
+  sid,
+}: {
+  consentRequests: ConsentRequests;
+  csrf: string;
+  sid: string;
+}) {
   if (!csrf) return null;
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const rows = (await db.execute(sql`
-    UPDATE oauth_consent_requests SET consumed_at = now()
-    WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}
-      AND consumed_at IS NULL AND expires_at > now()
-    RETURNING id, user_id AS "userId", client_id AS "clientId", redirect_uri AS "redirectUri",
-              code_challenge AS "codeChallenge", state, requested, resource_path AS "resourcePath",
-              confirmed_at AS "confirmedAt"
-  `)) as unknown as ConsentRequestRow[];
-  return rows[0] ?? null;
+  return consentRequests.consumeConsentRequest({ csrfHash: hashHex(csrf), sessionId: sid });
 }
 
 /**
@@ -144,16 +136,17 @@ export async function consumeConsentRequest(csrf: string, sid: string): Promise<
  * the person (they started this sign-in), once, same session, unexpired and
  * not yet used. Step 2 is accepted only for a confirmed request.
  */
-export async function confirmConsentRequest(csrf: string, sid: string): Promise<{ clientId: string; redirectUri: string } | null> {
+export async function confirmConsentRequest({
+  consentRequests,
+  csrf,
+  sid,
+}: {
+  consentRequests: ConsentRequests;
+  csrf: string;
+  sid: string;
+}): Promise<{ clientId: string; redirectUri: string | null } | null> {
   if (!csrf) return null;
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const rows = (await db.execute(sql`
-    UPDATE oauth_consent_requests SET confirmed_at = now()
-    WHERE csrf_hash = ${hashHex(csrf)} AND session_id = ${sid}
-      AND confirmed_at IS NULL AND consumed_at IS NULL AND expires_at > now()
-    RETURNING client_id AS "clientId", redirect_uri AS "redirectUri"
-  `)) as unknown as { clientId: string; redirectUri: string }[];
-  return rows[0] ?? null;
+  return consentRequests.confirmConsentRequest({ csrfHash: hashHex(csrf), sessionId: sid });
 }
 
 /**

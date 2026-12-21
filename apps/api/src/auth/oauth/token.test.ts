@@ -17,6 +17,7 @@ import {
   oauthRefreshTokens,
   users,
 } from '../../db/schema.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { createClient  } from './clients.ts';
 import { createGrant, narrowGrant } from './grants.ts';
 import { registerOAuthTokenRoute } from './token.ts';
@@ -26,7 +27,7 @@ const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 
 function makeApp(): Hono {
   const app = new Hono();
-  registerOAuthTokenRoute(app, { issuer: 'http://localhost:5173' });
+  registerOAuthTokenRoute(app, { issuer: 'http://localhost:5173', db: getTestDatabase() });
   return app;
 }
 
@@ -38,6 +39,7 @@ async function seedUser(): Promise<string> {
 
 async function seedClient(): Promise<OAuthClientRow> {
   return createClient({
+    clients: getTestDatabase().oauth.clients,
     clientName: 'Claude',
     redirectUris: [REDIRECT_URI],
     grantTypes: ['authorization_code', 'refresh_token'],
@@ -57,7 +59,7 @@ async function seedAuthCode(
 ): Promise<{ code: string }> {
   const code = randomBytes(32).toString('base64url');
   const scopes = expandConsent('primer')!;
-  const grant = await createGrant({ userId, clientId, label: 'Claude', scopes, resourcePath: '/mcp' });
+  const grant = await createGrant({ grants: getTestDatabase().oauth.grants, userId, clientId, label: 'Claude', scopes, resourcePath: '/mcp' });
   await db.insert(oauthAuthorizationCodes).values({
     id: uuidv7(),
     codeHash: hashHex(code),
@@ -251,7 +253,7 @@ describe('POST /oauth/token — grant_type=refresh_token', () => {
     const [{ id }] = (await db.execute(
       sql`SELECT id FROM oauth_consents WHERE user_id = ${userId} AND client_id = ${client.clientId}`,
     )) as unknown as { id: string }[];
-    expect(await narrowGrant(userId, id, ['documents:read'])).toBe('ok');
+    expect(await narrowGrant({ grants: getTestDatabase().oauth.grants, userId, grantId: id, scopes: ['documents:read'] })).toBe('ok');
     const res = await makeApp().request('/oauth/token', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },

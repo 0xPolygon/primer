@@ -1,8 +1,7 @@
-import { sql } from 'drizzle-orm';
+import type { Database, OAuthClient } from '@primer/db';
+
 import { v7 as uuidv7 } from 'uuid';
 
-import { db } from '../../db/client.ts';
-import { oauthClients } from '../../db/schema.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
 import { generateClientId } from './tokens.ts';
 
@@ -110,46 +109,22 @@ export function verifiedName(client: Pick<OAuthClientRow, 'redirectUris'>, redir
   return VERIFIED_CALLBACKS[redirectUri] ?? (platform && isPlatformCallback(redirectUri, platform) ? platform.name : null);
 }
 
-export interface OAuthClientRow {
-  id: string;
-  clientId: string;
-  clientName: string;
-  redirectUris: string[];
-  grantTypes: string[];
-  tokenEndpointAuthMethod: string;
-  createdAt: Date | string;
-}
-
-export async function getClient(clientId: string): Promise<OAuthClientRow | null> {
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const rows = (await db.execute(sql`
-    SELECT id, client_id AS "clientId", client_name AS "clientName",
-           redirect_uris AS "redirectUris", grant_types AS "grantTypes",
-           token_endpoint_auth_method AS "tokenEndpointAuthMethod",
-           created_at AS "createdAt"
-    FROM oauth_clients WHERE client_id = ${clientId} LIMIT 1
-  `)) as unknown as OAuthClientRow[];
-  return rows[0] ?? null;
-}
+export type OAuthClientRow = OAuthClient;
 
 export interface CreateClientInput {
+  clients: Database['oauth']['clients'];
   clientName: string;
   redirectUris: string[];
   grantTypes: string[];
 }
 
 export async function createClient(input: CreateClientInput): Promise<OAuthClientRow> {
-  const id = uuidv7();
-  const clientId = generateClientId();
-  await db.insert(oauthClients).values({
-    id,
-    clientId,
+  return input.clients.createClient({
+    id: uuidv7(),
+    clientId: generateClientId(),
     clientName: input.clientName,
     redirectUris: input.redirectUris,
     grantTypes: input.grantTypes,
     tokenEndpointAuthMethod: 'none',
   });
-  const row = await getClient(clientId);
-  if (!row) throw new Error('createClient failed to read back inserted row');
-  return row;
 }

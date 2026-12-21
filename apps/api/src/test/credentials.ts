@@ -33,7 +33,7 @@ export async function withCredentialApp<T>(fn: (app: App) => Promise<T>, deps: P
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), makeOAuthBearerResolver(), mockMultiResolver),
+      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), makeOAuthBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
       authBaseUrl: 'http://localhost:5173',
       ...deps,
     }));
@@ -89,7 +89,7 @@ async function seedAccessToken(
 /** An OAuth grant for `userId` consenting to `bundles`, and an access token on it. */
 export async function seedGrant(userId: string, label: string, bundles: ConsentScope[]): Promise<string> {
   const clientId = await seedClient(label);
-  const grant = await createGrant({ userId, clientId, label, scopes: expandBundles(bundles), resourcePath: '/mcp' });
+  const grant = await createGrant({ grants: getTestDatabase().oauth.grants, userId, clientId, label, scopes: expandBundles(bundles), resourcePath: '/mcp' });
   return seedAccessToken(userId, clientId, grant.id, grant.scopes);
 }
 

@@ -1,3 +1,4 @@
+import type { Database } from '@primer/db';
 import type { Env, Hono } from 'hono';
 
 import { OAuthClientRegistrationRequest } from '@polygonlabs/primer-api-types';
@@ -26,7 +27,7 @@ const METADATA_REQUIRED: Refusal<OAuthErrorBody> = {
 
 /** Client registration (RFC 7591) for allow-listed callbacks: public clients, auth code + PKCE only. */
 
-export function registerOAuthRegistrationRoute<E extends Env>(app: Hono<E>): void {
+export function registerOAuthRegistrationRoute<E extends Env>(app: Hono<E>, opts: { db: Database }): void {
   app.post('/oauth/register', async (c) => {
     const parsed = await validateJsonBody(c, {
       schema: OAuthClientRegistrationRequest,
@@ -51,7 +52,7 @@ export function registerOAuthRegistrationRoute<E extends Env>(app: Hono<E>): voi
       }
     }
 
-    const client = await createClient({ clientName, redirectUris, grantTypes });
+    const client = await createClient({ clients: opts.db.oauth.clients, clientName, redirectUris, grantTypes });
 
     const createdAtTime = typeof client.createdAt === 'string'
       ? new Date(client.createdAt).getTime()

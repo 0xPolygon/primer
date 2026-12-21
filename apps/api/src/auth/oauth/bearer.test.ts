@@ -6,6 +6,7 @@ import type { AppVariables } from '../../app.ts';
 
 import { db } from '../../db/client.ts';
 import { oauthAccessTokens, oauthClients, users } from '../../db/schema.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { makeOAuthBearerResolver } from './bearer.ts';
 import { createClient } from './clients.ts';
 import { createGrant } from './grants.ts';
@@ -17,7 +18,7 @@ async function seedUser(id: string): Promise<void> {
 
 async function withApp<T>(fn: (app: Hono<{ Variables: AppVariables }>) => Promise<T>): Promise<T> {
   const app = new Hono<{ Variables: AppVariables }>();
-  const resolver = makeOAuthBearerResolver();
+  const resolver = makeOAuthBearerResolver({ db: getTestDatabase() });
   app.use('*', async (c, next) => {
     const user = await resolver(c);
     if (user) c.set('user', { ...user, via: user.via! });
@@ -39,11 +40,13 @@ describe('makeOAuthBearerResolver', () => {
   it('resolves a valid primer_oat_ token to its user', async () => {
     await seedUser('user-1');
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'test',
       redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
       grantTypes: ['authorization_code'],
     });
     const grant = await createGrant({
+      grants: getTestDatabase().oauth.grants,
       userId: 'user-1',
       clientId: client.clientId,
       label: 'test',
@@ -98,6 +101,7 @@ describe('makeOAuthBearerResolver', () => {
   it('returns null when the token is expired', async () => {
     await seedUser('user-2');
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'test',
       redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
       grantTypes: ['authorization_code'],
@@ -123,11 +127,13 @@ describe('makeOAuthBearerResolver Authorization parsing', () => {
   it('needs the scheme exactly as "Bearer " and reads the token after extra spaces', async () => {
     await seedUser('user-parse');
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'test',
       redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
       grantTypes: ['authorization_code'],
     });
     const grant = await createGrant({
+      grants: getTestDatabase().oauth.grants,
       userId: 'user-parse',
       clientId: client.clientId,
       label: 'test',
