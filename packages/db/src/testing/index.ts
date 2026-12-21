@@ -89,6 +89,8 @@ export {
   setUserServiceAccount,
   setViewerSessionExpiresAt,
 } from './set.ts';
+export { seedUpgradedCredentials } from './upgrade.ts';
+export type { LegacyCredentials, LegacyUploader, UpgradedCredentials } from './upgrade.ts';
 
 /** Empties every table a test writes, keeping the seeded mock user. */
 export async function truncateAll(database: Database): Promise<void> {
