@@ -262,7 +262,7 @@ describe('response schemas refuse malformed bodies', () => {
     ['users: displayName missing', MeResponse, { id: 'u-1', email: 'a@x.test', isAdmin: false, isServiceAccount: false }],
     ['documents: PATCH body with neither shape', DocumentPatchResponse, { id: 'doc-1' }],
     ['versions: sizeBytes as a string', VersionsListResponse, { versions: [{ ...version, sizeBytes: '1024' }] }],
-    ['threads: anchor of an unknown type', ThreadsListResponse, { threads: [{ ...thread, anchor: { type: 'point', x: 1 } }], asOf: T }],
+    ['threads: a text-range anchor without its selected text', ThreadsListResponse, { threads: [{ ...thread, anchor: { type: 'text-range', start: 0, end: 3 } }], asOf: T }],
     ['external share: recipients missing', ExternalShareResponse, { share: null, emailEnabled: true }],
     ['share session: verified without a title', ShareSessionResponse, { authenticated: true, published: true }],
     ['ok: ok false', OkResponse, { ok: false }],
@@ -321,6 +321,13 @@ describe('response schemas and values the client does not list', () => {
         body: { ...thread, resolvedVia: { ...via, kind: 'device_code' } },
         sent: 'device_code',
         read: (p) => p.resolvedVia?.kind
+      }),
+      probe({
+        name: 'ThreadDTO.anchor of an unknown kind',
+        schema: ThreadDTO,
+        body: { ...thread, anchor: { type: 'point', x: 1 } },
+        sent: { type: 'point', x: 1 },
+        read: (p) => p.anchor
       }),
       probe({
         name: 'DocumentDetailResponse visibility',

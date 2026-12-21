@@ -17,8 +17,9 @@ import { z } from 'zod';
 // keeps working when the server adds a value. The exported lists
 // (`ViewerRole`, `CollaboratorRole`, `API_TOKEN_SCOPES` and the rest) say
 // what the values are today, and are what a client compares against before it
-// branches. The anchor shapes are the exception: `AnchorData` is closed,
-// and a new anchor kind is a breaking change of the contract.
+// branches. An anchor of a kind the client does not list parses too
+// (`ThreadAnchor`'s catch-all member, `UnknownAnchor`), with its type and
+// keys kept; narrow it with `knownAnchor` before reading shape fields.
 
 // ───────────────────────────── Shared pieces ─────────────────────────────
 
@@ -96,6 +97,29 @@ export type ElementPathAnchor = z.infer<typeof ElementPathAnchor>;
 export const AnchorData = z.discriminatedUnion('type', [TextRangeAnchor, ElementPathAnchor]);
 
 export type AnchorData = z.infer<typeof AnchorData>;
+
+/** An anchor of a kind this client does not list, as a newer server may
+ *  return it: its type and every key are kept. The two known kinds are
+ *  excluded, so a malformed known anchor is still refused rather than read
+ *  as unknown. */
+export const UnknownAnchor = z.looseObject({
+  type: z.string().refine((type) => type !== 'text-range' && type !== 'element-path')
+});
+
+export type UnknownAnchor = z.infer<typeof UnknownAnchor>;
+
+/** A thread's anchor as a response carries it: a known kind, or one this
+ *  client does not list. Writes, storage and the artifact protocol use the
+ *  closed `AnchorData`. */
+export const ThreadAnchor = z.union([TextRangeAnchor, ElementPathAnchor, UnknownAnchor]);
+
+export type ThreadAnchor = z.infer<typeof ThreadAnchor>;
+
+/** The anchor as a known kind, or null for a kind this client does not list. */
+export function knownAnchor(anchor: ThreadAnchor): AnchorData | null {
+  const known = AnchorData.safeParse(anchor);
+  return known.success ? known.data : null;
+}
 
 // ───────────────────────────── Users ─────────────────────────────
 
@@ -339,7 +363,7 @@ export type CommentDTO = z.infer<typeof CommentDTO>;
 export const ThreadDTO = z.object({
   id: z.string(),
   versionId: z.string(),
-  anchor: AnchorData,
+  anchor: ThreadAnchor,
   resolvedAt: z.string().nullable(),
   resolvedBy: z.string().nullable(),
   resolvedByDisplayName: z.string().nullable(),

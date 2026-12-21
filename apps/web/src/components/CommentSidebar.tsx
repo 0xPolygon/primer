@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { AnchorData, ThreadDTO } from '@polygonlabs/primer-api-types';
 
+import { knownAnchor } from '@polygonlabs/primer-api-types';
+
 import { describeApiError, isNonLatestVersionError } from '../lib/apiError.ts';
 import { hasAnyComments, hasLiveComments } from '../lib/liveComments.ts';
 import { useThreadsQuery } from '../queries/threads.ts';
@@ -41,6 +43,13 @@ interface Props {
 }
 
 const COLLAPSED_KEY = 'primer.sidebar.collapsed';
+
+function anchorTitle(t: ThreadDTO): string {
+  const anchor = knownAnchor(t.anchor);
+  if (anchor === null) return `Anchored on something this version cannot show (${t.anchor.type})`;
+  if (anchor.type === 'text-range') return anchor.selectorText;
+  return typeof anchor.innerText === 'string' && anchor.innerText.length > 0 ? anchor.innerText : anchor.path;
+}
 
 export function CommentSidebar({
   versionId,
@@ -142,13 +151,7 @@ export function CommentSidebar({
             <button
               key={t.id}
               type="button"
-              title={
-                t.anchor.type === 'text-range'
-                  ? t.anchor.selectorText
-                  : (typeof t.anchor.innerText === 'string' && t.anchor.innerText.length > 0
-                      ? t.anchor.innerText
-                      : t.anchor.path)
-              }
+              title={anchorTitle(t)}
               onClick={() => {
                 setCollapsed(false);
                 onHighlight(t.id);

@@ -17,6 +17,8 @@ import type {
   ElementPathAnchor,
 } from '@polygonlabs/primer-api-types';
 
+import { knownAnchor } from '@polygonlabs/primer-api-types';
+
 import type {
   InboundProtocolMessage,
   OutboundProtocolMessage,
@@ -219,9 +221,15 @@ function DocumentPageInner() {
   const composerDirtyRef = useRef(false);
 
   // Tombstoned threads keep their anchor registered so the "Comment deleted"
-  // card in the sidebar can still highlight the passage it referred to.
+  // card in the sidebar can still highlight the passage it referred to. An
+  // anchor of a kind this version does not list is not sent: the artifact
+  // could not place it, and the thread still lists in the sidebar.
   const anchorsForCompanion = useMemo(
-    () => threads.filter(hasAnyComments).map((t) => ({ id: t.id, data: t.anchor })),
+    () =>
+      threads.filter(hasAnyComments).flatMap((t) => {
+        const data = knownAnchor(t.anchor);
+        return data === null ? [] : [{ id: t.id, data }];
+      }),
     [threads]
   );
 

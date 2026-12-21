@@ -106,6 +106,14 @@ describe('formatThreadsAsMarkdown', () => {
     expect(md).toContain('**Anchored on element:** `body > div > h2:nth-of-type(1)`');
   });
 
+  it('names an anchor of a kind this version does not list instead of exporting it as an element', () => {
+    const t = thread({ anchor: { type: 'point', x: 1, y: 2 } });
+    const md = formatThreadsAsMarkdown(doc, version, [t], NOW);
+    expect(md).toContain('**Anchored on:** an anchor of kind `point` this version cannot describe');
+    expect(md).not.toContain('**Anchored on element:**');
+    expect(md).not.toContain('undefined');
+  });
+
   it('marks resolved threads in the header', () => {
     const t = thread({ resolvedAt: '2026-05-20T11:00:00.000Z', resolvedBy: 'u2' });
     const md = formatThreadsAsMarkdown(doc, version, [t], NOW);

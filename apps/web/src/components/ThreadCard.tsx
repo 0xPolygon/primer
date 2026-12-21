@@ -2,6 +2,8 @@ import { useState } from 'react';
 
 import type { CommentDTO, ThreadDTO } from '@polygonlabs/primer-api-types';
 
+import { knownAnchor } from '@polygonlabs/primer-api-types';
+
 import { describeApiError } from '../lib/apiError.ts';
 import { commentRowModels } from '../lib/commentRows.ts';
 import {
@@ -45,17 +47,19 @@ function relativeTime(iso: string): string {
 }
 
 function anchorPreview(t: ThreadDTO): string {
-  if (t.anchor.type === 'text-range') {
-    const text = t.anchor.selectorText;
+  const anchor = knownAnchor(t.anchor);
+  if (anchor === null) return `Anchored on something this version cannot show (${t.anchor.type})`;
+  if (anchor.type === 'text-range') {
+    const text = anchor.selectorText;
     return `"${text.slice(0, 60)}${text.length > 60 ? '…' : ''}"`;
   }
   // element-path: prefer the captured innerText; fall back to the CSS path
   // for legacy rows that pre-date innerText capture.
-  const inner = t.anchor.innerText;
+  const inner = anchor.innerText;
   if (typeof inner === 'string' && inner.length > 0) {
     return `"${inner.slice(0, 60)}${inner.length > 60 ? '…' : ''}"`;
   }
-  return t.anchor.path;
+  return anchor.path;
 }
 
 // Inline icons (Lucide-style outline marks). Stroke uses currentColor.
