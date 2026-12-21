@@ -1,3 +1,4 @@
+import type { Database } from '@primer/db';
 import type {ZodTypeAny} from 'zod';
 
 import { and, desc, eq, sql } from 'drizzle-orm';
@@ -18,12 +19,9 @@ import {
   DEFAULT_EVENTS_PAGE_SIZE,
   MAX_EVENTS_PAGE_SIZE,
   decodePageToken,
-  findForeignVersionIds,
   gateEventAccess,
-  insertEventBatch,
   listEvents,
   parseSince,
-  publishDocEvents,
   transactionWithRecord,
   validateEventBatch,
   validateEventFilters,
@@ -62,6 +60,7 @@ export type ToolHandler = (
 ) => Promise<ToolResult>;
 
 export interface ToolDeps {
+  db: Database;
   storage: Storage;
   notifier: Notifier;
   apiBaseUrl: string;   // used to render doc URLs in tool responses
@@ -1028,7 +1027,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
     primer_get_events: async (args, user) => {
       const documentId = typeof args.documentId === 'string' ? args.documentId : '';
       if (!documentId) return err('bad_request', '`documentId` is required.');
-      const g = await gateEventAccess(documentId, user.id);
+      const g = await gateEventAccess({ documents: deps.db.documents, documentId, userId: user.id });
       if (g.status === 'not_found') return err('not_found', 'document not found');
 
       const sinceParsed = parseSince(
@@ -1040,10 +1039,11 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         type: typeof args.type === 'string' ? args.type : undefined,
       });
       if (!filterParsed.ok) return err('bad_request', filterParsed.message);
-      const versionFilter = await validateVersionFilter(
+      const versionFilter = await validateVersionFilter({
+        versions: deps.db.versions,
         documentId,
-        typeof args.versionId === 'string' ? args.versionId : undefined,
-      );
+        raw: typeof args.versionId === 'string' ? args.versionId : undefined,
+      });
       if (!versionFilter.ok) return err('bad_request', 'versionId must be a version of this document');
 
       let afterId = sinceParsed.since;
@@ -1055,6 +1055,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const limit = Math.min(parseLimit(args.limit ?? DEFAULT_EVENTS_PAGE_SIZE), MAX_EVENTS_PAGE_SIZE);
 
       const page = await listEvents({
+        events: deps.db.events,
         documentId,
         identity: g.identity,
         filters: filterParsed.filters,
@@ -1068,7 +1069,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
     primer_send_events: async (args, user) => {
       const documentId = typeof args.documentId === 'string' ? args.documentId : '';
       if (!documentId) return err('bad_request', '`documentId` is required.');
-      const g = await gateEventAccess(documentId, user.id);
+      const g = await gateEventAccess({ documents: deps.db.documents, documentId, userId: user.id });
       if (g.status === 'not_found') return err('not_found', 'document not found');
       if (!g.mayWrite) {
         return err('forbidden', 'only the document owner, editors and responders may write events');
@@ -1077,13 +1078,12 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const validated = validateEventBatch({ events: args.events });
       if (!validated.ok) return err('bad_request', validated.message);
       const versionIds = validated.events.flatMap((e) => (e.versionId === null ? [] : [e.versionId]));
-      const foreign = await findForeignVersionIds(documentId, versionIds);
+      const foreign = await deps.db.versions.findForeignIds({ documentId, versionIds });
       if (foreign.length > 0) {
         return err('bad_request', `versionId does not belong to this document: ${foreign[0]}`);
       }
 
-      const rows = await insertEventBatch(documentId, user, validated.events);
-      publishDocEvents(documentId, rows);
+      const rows = await deps.db.events.insertBatch({ documentId, author: user, events: validated.events });
       return ok({ events: rows });
     },
 

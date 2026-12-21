@@ -135,7 +135,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerMermaidAssetRoute(app, deps);
   registerThreadRoutes(app, deps);
   registerCommentRoutes(app, deps);
-  registerEventRoutes(app, { resolver });
+  registerEventRoutes(app, { db: deps.db, resolver });
   registerFolderRoutes(app, deps);
   registerDocumentFolderRoutes(app, deps);
   registerLibraryRoute(app, deps);
@@ -155,6 +155,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
       sessionCookieName: deps.authCookieName ?? 'primer_sid',
     });
     registerMcpRoute(app, {
+      db: deps.db,
       storage: deps.storage,
       notifier: deps.notifier,
       apiBaseUrl: issuer,

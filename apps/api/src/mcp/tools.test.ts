@@ -16,6 +16,7 @@ import { keyProvenance } from '../lib/provenance.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { sessionUser } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { buildMcpToolHandlers  } from './tools.ts';
 
 async function seedUser(id: string): Promise<void> {
@@ -50,7 +51,7 @@ async function withDeps<T>(fn: (deps: ToolDeps) => Promise<T>): Promise<T> {
   try {
     const storage = new FilesystemStorage(root);
     const notifier = new NoopNotifier();
-    return await fn({ storage, notifier, apiBaseUrl: 'https://primer.example.com' });
+    return await fn({ db: getTestDatabase(), storage, notifier, apiBaseUrl: 'https://primer.example.com' });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

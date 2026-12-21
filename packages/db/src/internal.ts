@@ -1,9 +1,8 @@
 import type { drizzle } from 'drizzle-orm/postgres-js';
 import type postgres from 'postgres';
 
-import type { EventAudience, EventRowDTO } from '@polygonlabs/primer-api-types';
-
 import type { Database } from './create.ts';
+import type { EventWireRow } from './events.ts';
 import type * as schema from './schema.ts';
 
 /** What a Database holds behind its public surface. The testing entry reads
@@ -11,7 +10,7 @@ import type * as schema from './schema.ts';
 export interface DatabaseInternals {
   sql: postgres.Sql;
   db: ReturnType<typeof drizzle<typeof schema>>;
-  onCommittedEvents: (documentId: string, rows: Array<Omit<EventRowDTO, 'audience'> & { audience: EventAudience }>) => void;
+  onCommittedEvents: (documentId: string, rows: EventWireRow[]) => void;
 }
 
 const internals = new WeakMap<Database, DatabaseInternals>();

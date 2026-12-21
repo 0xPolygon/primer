@@ -41,11 +41,12 @@ vi.mock('../lib/events.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof EventsModule>();
   return {
     ...actual,
-    gateEventAccess: async (documentId: string, userId: string) => {
+    gateEventAccess: async (params: Parameters<typeof actual.gateEventAccess>[0]) => {
+      const { userId } = params;
       const n = (gateControl.calls.get(userId) ?? 0) + 1;
       gateControl.calls.set(userId, n);
       if (gateControl.failFor.has(userId)) throw new Error('simulated database failure');
-      const result = await actual.gateEventAccess(documentId, userId);
+      const result = await actual.gateEventAccess(params);
       const hold = gateControl.holds.get(userId)?.get(n) ?? 0;
       if (hold > 0) await new Promise((resolve) => setTimeout(resolve, hold));
       return result;
