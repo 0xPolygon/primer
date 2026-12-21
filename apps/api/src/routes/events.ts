@@ -132,7 +132,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
   }), async (c) => {
     const documentId = c.req.param('documentId');
     const user = c.get('user');
-    const g = await gate({ documents: deps.db.documents, documentId, userId: user.id });
+    const g = await gate({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
     if (g.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     // Tighter write principal (issue #78 security requirement 2): reading is
     // not enough — only the owner, editors and responders may write. A
@@ -186,7 +186,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
   app.get('/api/documents/:documentId/events', async (c) => {
     const documentId = c.req.param('documentId');
     const user = c.get('user');
-    const g = await gate({ documents: deps.db.documents, documentId, userId: user.id });
+    const g = await gate({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
     if (g.status === 'not_found') return c.json({ error: 'not_found' }, 404);
 
     const since = await validate(c, { schema: EventIdCursor.optional(), value: c.req.query('since'), refusal: BAD_SINCE });
@@ -252,7 +252,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
   app.get('/api/documents/:documentId/events/stream', async (c) => {
     const documentId = c.req.param('documentId');
     const user = c.get('user');
-    const g = await gate({ documents: deps.db.documents, documentId, userId: user.id });
+    const g = await gate({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
     if (g.status === 'not_found') return c.json({ error: 'not_found' }, 404);
 
     const since = await validate(c, { schema: EventIdCursor.optional(), value: c.req.query('since'), refusal: BAD_SINCE });
@@ -355,7 +355,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
             await shutdown();
             return null;
           }
-          fresh = await gate({ documents: deps.db.documents, documentId, userId: user.id });
+          fresh = await gate({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
         } catch {
           await shutdown();
           return null;

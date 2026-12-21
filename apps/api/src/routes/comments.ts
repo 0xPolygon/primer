@@ -205,7 +205,7 @@ export function registerCommentRoutes(
     const ctx = await loadDocContextForThread(threadId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canComment(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -311,7 +311,7 @@ export function registerCommentRoutes(
     const ctx = await loadDocContextForComment(commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -395,7 +395,7 @@ export function registerCommentRoutes(
     const ctx = await loadDocContextForComment(commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
     const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
@@ -433,7 +433,7 @@ export function registerCommentRoutes(
     const ctx = await loadDocContextForComment(commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 

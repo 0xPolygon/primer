@@ -102,6 +102,7 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { db } from '../db/client.ts';
 import { documents, users, documentCollaborators } from '../db/schema.ts';
+import { getTestDatabase } from '../testing/database.ts';
 
 async function seedUser(id: string): Promise<void> {
   await db
@@ -126,7 +127,7 @@ describe('loadCollaboratorRole', () => {
     await seedUser('perm-owner');
     await seedUser('perm-other');
     const docId = await seedDoc('perm-owner');
-    const role = await loadCollaboratorRole(docId, 'perm-other');
+    const role = await loadCollaboratorRole(getTestDatabase().collaborators, docId, 'perm-other');
     expect(role).toBeNull();
   });
 
@@ -141,7 +142,7 @@ describe('loadCollaboratorRole', () => {
       role: 'editor',
       grantedBy: 'perm-owner',
     });
-    const role = await loadCollaboratorRole(docId, 'perm-editor');
+    const role = await loadCollaboratorRole(getTestDatabase().collaborators, docId, 'perm-editor');
     expect(role).toBe('editor');
   });
 
@@ -156,7 +157,7 @@ describe('loadCollaboratorRole', () => {
       role: 'responder',
       grantedBy: 'perm-owner',
     });
-    const role = await loadCollaboratorRole(docId, 'perm-responder');
+    const role = await loadCollaboratorRole(getTestDatabase().collaborators, docId, 'perm-responder');
     expect(role).toBe('responder');
   });
 });
@@ -172,14 +173,14 @@ describe('loadCollaboratorRoles (bulk)', () => {
       { id: uuidv7(), documentId: docA, userId: 'perm-both', role: 'editor', grantedBy: 'perm-owner' },
       { id: uuidv7(), documentId: docB, userId: 'perm-both', role: 'commenter', grantedBy: 'perm-owner' },
     ]);
-    const roles = await loadCollaboratorRoles([docA, docB, docC], 'perm-both');
+    const roles = await loadCollaboratorRoles(getTestDatabase().collaborators, [docA, docB, docC], 'perm-both');
     expect(roles.get(docA)).toBe('editor');
     expect(roles.get(docB)).toBe('commenter');
     expect(roles.has(docC)).toBe(false);
   });
 
   it('returns an empty map when the id list is empty', async () => {
-    const roles = await loadCollaboratorRoles([], 'perm-owner');
+    const roles = await loadCollaboratorRoles(getTestDatabase().collaborators, [], 'perm-owner');
     expect(roles.size).toBe(0);
   });
 });

@@ -1,11 +1,7 @@
 import type { Hono } from 'hono';
 
-import { sql } from 'drizzle-orm';
-
 import type { AppVariables, AppDeps } from '../app.ts';
-import type {Visibility} from '../lib/permissions.ts';
 
-import { db } from '../db/client.ts';
 import {
   canRead, effectiveRole, loadCollaboratorRole
 
@@ -52,30 +48,13 @@ export function registerVersionContentRoute(
 
     // Enforce soft-delete and permissions: a deleted doc's content must not be
     // served, and private docs are only accessible to the owner and collabs.
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const [versionWithDoc] = (await db.execute(sql`
-      SELECT v.storage_key AS "storageKey",
-             d.uploader_id  AS "uploaderId",
-             d.visibility   AS "visibility",
-             d.deleted_at   AS "deletedAt",
-             d.id           AS "documentId"
-      FROM versions v
-      INNER JOIN documents d ON d.id = v.document_id
-      WHERE v.id = ${versionId}
-      LIMIT 1
-    `)) as unknown as {
-      storageKey: string;
-      uploaderId: string;
-      visibility: Visibility;
-      deletedAt: Date | null;
-      documentId: string;
-    }[];
-    if (!versionWithDoc || versionWithDoc.deletedAt !== null) {
+    const versionWithDoc = await deps.db.versions.findWithDocument({ versionId });
+    if (!versionWithDoc || versionWithDoc.documentDeletedAt !== null) {
       return c.json({ error: 'not_found' }, 404);
     }
 
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(versionWithDoc.documentId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, versionWithDoc.documentId, user.id);
     const eff = effectiveRole(versionWithDoc, user.id, collabRole);
     if (!canRead(versionWithDoc.visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);

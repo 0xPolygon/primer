@@ -1,7 +1,5 @@
 import type { Hono } from 'hono';
 
-import { eq } from 'drizzle-orm';
-
 import type {
   MentionableUsersResponse,
   UserLookupResponse,
@@ -12,8 +10,6 @@ import { UserLookupEmail } from '@polygonlabs/primer-api-types';
 
 import type { AppDeps, AppVariables } from '../app.ts';
 
-import { db } from '../db/client.ts';
-import { documents, documentCollaborators } from '../db/schema.ts';
 import { validate } from '../lib/validate.ts';
 
 const TYPEAHEAD_LIMIT = 20;
@@ -61,17 +57,10 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>, deps:
     // existing collaborators.
     const excluded = new Set<string>([c.get('user').id]);
     if (docId) {
-      const [doc] = await db
-        .select({ uploaderId: documents.uploaderId })
-        .from(documents)
-        .where(eq(documents.id, docId));
+      const doc = await deps.db.documents.findUploaderAndCollaboratorIds({ documentId: docId });
       if (doc) {
         excluded.add(doc.uploaderId);
-        const collabRows = await db
-          .select({ userId: documentCollaborators.userId })
-          .from(documentCollaborators)
-          .where(eq(documentCollaborators.documentId, docId));
-        for (const r of collabRows) excluded.add(r.userId);
+        for (const userId of doc.collaboratorIds) excluded.add(userId);
       }
     }
 

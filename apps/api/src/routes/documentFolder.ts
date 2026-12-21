@@ -1,6 +1,5 @@
+import type { Database } from '@primer/db';
 import type { Hono } from 'hono';
-
-import { and, eq } from 'drizzle-orm';
 
 import { SetDocumentFolderRequest } from '@polygonlabs/primer-api-types';
 
@@ -8,8 +7,6 @@ import type { AppDeps, AppVariables } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import { db } from '../db/client.ts';
-import { documents, folders, documentFolders } from '../db/schema.ts';
 import {
   canRead,
   effectiveRole,
@@ -22,31 +19,16 @@ import { validateJsonBody } from '../lib/validate.ts';
 // folderId all get the same answer, as they did when it was checked by hand.
 const INVALID_BODY: Refusal = { status: 400, body: { error: 'invalid_body' } };
 
-async function canReadDoc(docId: string, userId: string): Promise<boolean> {
-  const [doc] = await db
-    .select({
-      uploaderId: documents.uploaderId,
-      visibility: documents.visibility,
-      deletedAt: documents.deletedAt,
-    })
-    .from(documents)
-    .where(eq(documents.id, docId));
+async function canReadDoc(db: Database, docId: string, userId: string): Promise<boolean> {
+  const doc = await db.documents.findAccessFields({ documentId: docId });
   if (!doc || doc.deletedAt !== null) return false;
-  const visibility = doc.visibility as Visibility;
-  const collabRole = await loadCollaboratorRole(docId, userId);
+  const visibility: Visibility = doc.visibility;
+  const collabRole = await loadCollaboratorRole(db.collaborators, docId, userId);
   const eff = effectiveRole({ uploaderId: doc.uploaderId, visibility }, userId, collabRole);
   return canRead(visibility, eff);
 }
 
-async function folderBelongsTo(folderId: string, userId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ id: folders.id })
-    .from(folders)
-    .where(and(eq(folders.id, folderId), eq(folders.userId, userId)));
-  return !!row;
-}
-
-export function registerDocumentFolderRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
+export function registerDocumentFolderRoutes(app: Hono<{ Variables: AppVariables }>, deps: AppDeps): void {
   app.put('/api/documents/:docId/folder', async (c) => {
     const userId = c.get('user').id;
     const docId = c.req.param('docId');
@@ -57,25 +39,17 @@ export function registerDocumentFolderRoutes(app: Hono<{ Variables: AppVariables
     });
     if (!parsed.ok) return parsed.response;
     const { folderId } = parsed.data;
-    if (!(await canReadDoc(docId, userId))) {
+    if (!(await canReadDoc(deps.db, docId, userId))) {
       return c.json({ error: 'not_found' }, 404);
     }
     if (folderId === null) {
-      await db
-        .delete(documentFolders)
-        .where(and(eq(documentFolders.userId, userId), eq(documentFolders.documentId, docId)));
+      await deps.db.folders.clearDocumentFolder({ userId, documentId: docId });
       return c.body(null, 204);
     }
-    if (!(await folderBelongsTo(folderId, userId))) {
+    if (!(await deps.db.folders.isOwnedBy({ folderId, userId }))) {
       return c.json({ error: 'folder_forbidden' }, 403);
     }
-    await db
-      .insert(documentFolders)
-      .values({ userId, documentId: docId, folderId })
-      .onConflictDoUpdate({
-        target: [documentFolders.userId, documentFolders.documentId],
-        set: { folderId },
-      });
+    await deps.db.folders.setDocumentFolder({ userId, documentId: docId, folderId });
     return c.body(null, 204);
   });
 }

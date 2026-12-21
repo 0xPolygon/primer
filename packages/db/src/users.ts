@@ -52,6 +52,10 @@ export interface UsersModule {
   /** Name, email and flag of each user in `userIds` that exists, in no
    *  particular order. */
   findContacts(params: { userIds: string[] }): Promise<(UserListing & { isServiceAccount: boolean })[]>;
+  /** The user's display name; null when no user has the id. */
+  findDisplayName(params: { userId: string }): Promise<string | null>;
+  /** The user's id, email and display name; null when no user has the id. */
+  findPerson(params: { userId: string }): Promise<{ id: string; email: string; displayName: string } | null>;
 }
 
 const serviceAccountColumns = {
@@ -177,6 +181,19 @@ export function createUsersModule({ db }: DatabaseInternals): UsersModule {
         .select({ ...listingColumns, isServiceAccount: users.isServiceAccount })
         .from(users)
         .where(inArray(users.id, userIds));
+    },
+
+    async findDisplayName({ userId }) {
+      const [row] = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, userId));
+      return row?.displayName ?? null;
+    },
+
+    async findPerson({ userId }) {
+      const [row] = await db
+        .select({ id: users.id, email: users.email, displayName: users.displayName })
+        .from(users)
+        .where(eq(users.id, userId));
+      return row ?? null;
     },
   };
 }

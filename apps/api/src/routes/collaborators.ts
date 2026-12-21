@@ -1,6 +1,6 @@
+import type { Database } from '@primer/db';
 import type { Hono } from 'hono';
 
-import { and, eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type { Collaborator, CollaboratorsListResponse } from '@polygonlabs/primer-api-types';
@@ -8,12 +8,9 @@ import type { Collaborator, CollaboratorsListResponse } from '@polygonlabs/prime
 import { AddCollaboratorRequest, UpdateCollaboratorRequest } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AppDeps } from '../app.ts';
-import type {CollaboratorRole, Visibility} from '../lib/permissions.ts';
+import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import { db } from '../db/client.ts';
-import { documents, documentCollaborators, users } from '../db/schema.ts';
-import { recordPerson, transactionWithRecord } from '../lib/events.ts';
 import {
   canManage,
   canRead,
@@ -28,6 +25,7 @@ import { logger } from '../logger.ts';
 const PARSE_FAILED: Refusal = { status: 400, body: { error: 'invalid_body', message: 'JSON parse failed' } };
 
 async function loadDocForManage(
+  db: Database,
   docId: string,
   userId: string,
 ): Promise<
@@ -35,20 +33,11 @@ async function loadDocForManage(
   | { status: 'forbidden' }
   | { status: 'ok'; doc: { id: string; title: string; uploaderId: string; visibility: Visibility } }
 > {
-  const [row] = await db
-    .select({
-      id: documents.id,
-      title: documents.title,
-      uploaderId: documents.uploaderId,
-      visibility: documents.visibility,
-      deletedAt: documents.deletedAt,
-    })
-    .from(documents)
-    .where(eq(documents.id, docId));
+  const row = await db.documents.findById({ documentId: docId });
   if (!row) return { status: 'not_found' };
   if (row.deletedAt !== null) return { status: 'not_found' };
 
-  const collabRole = await loadCollaboratorRole(docId, userId);
+  const collabRole = await loadCollaboratorRole(db.collaborators, docId, userId);
   const eff = effectiveRole(
     { uploaderId: row.uploaderId, visibility: row.visibility as Visibility },
     userId,
@@ -69,28 +58,17 @@ export function registerCollaboratorRoutes(
   app.get('/api/documents/:docId/collaborators', async (c) => {
     const docId = c.req.param('docId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    const rows = await db
-      .select({
-        userId: documentCollaborators.userId,
-        role: documentCollaborators.role,
-        grantedBy: documentCollaborators.grantedBy,
-        createdAt: documentCollaborators.createdAt,
-        displayName: users.displayName,
-      })
-      .from(documentCollaborators)
-      .innerJoin(users, eq(users.id, documentCollaborators.userId))
-      .where(eq(documentCollaborators.documentId, docId))
-      .orderBy(documentCollaborators.createdAt);
+    const rows = await deps.db.collaborators.list({ documentId: docId });
 
     const body: CollaboratorsListResponse = {
       collaborators: rows.map((r) => ({
         userId: r.userId,
         displayName: r.displayName,
-        role: r.role as CollaboratorRole,
+        role: r.role,
         grantedBy: r.grantedBy,
         createdAt: r.createdAt.toISOString(),
       })),
@@ -101,7 +79,7 @@ export function registerCollaboratorRoutes(
   app.post('/api/documents/:docId/collaborators', async (c) => {
     const docId = c.req.param('docId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
@@ -126,33 +104,23 @@ export function registerCollaboratorRoutes(
         400,
       );
     }
-    const [target] = await db
-      .select({ id: users.id, email: users.email, displayName: users.displayName })
-      .from(users)
-      .where(eq(users.id, targetUserId));
+    const target = await deps.db.users.findPerson({ userId: targetUserId });
     if (!target) return c.json({ error: 'user_not_found', message: 'target user does not exist' }, 400);
 
     const id = uuidv7();
     const createdAt = new Date();
-    try {
-      await transactionWithRecord(user, async (tx, record) => {
-        await tx.insert(documentCollaborators).values({
-          id,
-          documentId: docId,
-          userId: targetUserId,
-          role,
-          grantedBy: user.id,
-          createdAt,
-        });
-        record({ documentId: docId, type: 'collaborator-added', payload: { person: recordPerson(target), role } });
-      });
-    } catch (err) {
-      const pgErr = err as { code?: string; cause?: { code?: string } };
-      const pgCode = pgErr.code ?? pgErr.cause?.code;
-      if (pgCode === '23505') {
-        return c.json({ error: 'collaborator_exists', message: 'that user is already a collaborator' }, 409);
-      }
-      throw err;
+    const added = await deps.db.collaborators.add({
+      id,
+      documentId: docId,
+      userId: targetUserId,
+      role,
+      grantedBy: user.id,
+      createdAt,
+      person: target,
+      author: user,
+    });
+    if (added === 'collaborator_exists') {
+      return c.json({ error: 'collaborator_exists', message: 'that user is already a collaborator' }, 409);
     }
 
     void deps.notifier
@@ -179,7 +147,7 @@ export function registerCollaboratorRoutes(
     const docId = c.req.param('docId');
     const targetUserId = c.req.param('userId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
@@ -197,46 +165,17 @@ export function registerCollaboratorRoutes(
       );
     }
 
-    const found = await transactionWithRecord(user, async (tx, record) => {
-      // The role before, read under the row lock, so the record says what changed.
-      const [existing] = await tx
-        .select({ role: documentCollaborators.role, email: users.email, displayName: users.displayName })
-        .from(documentCollaborators)
-        .innerJoin(users, eq(users.id, documentCollaborators.userId))
-        .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)))
-        .for('update', { of: documentCollaborators });
-      if (!existing) return false;
-      await tx
-        .update(documentCollaborators)
-        .set({ role })
-        .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
-      if (existing.role !== role) {
-        record({
-          documentId: docId,
-          type: 'collaborator-role-changed',
-          payload: { person: recordPerson({ id: targetUserId, ...existing }), from: existing.role as CollaboratorRole, to: role },
-        });
-      }
-      return true;
-    });
-    if (!found) return c.json({ error: 'not_found' }, 404);
+    const changed = await deps.db.collaborators.changeRole({ documentId: docId, userId: targetUserId, role, author: user });
+    if (changed === 'not_found') return c.json({ error: 'not_found' }, 404);
 
-    const [row] = await db
-      .select({
-        userId: documentCollaborators.userId,
-        role: documentCollaborators.role,
-        grantedBy: documentCollaborators.grantedBy,
-        createdAt: documentCollaborators.createdAt,
-        displayName: users.displayName,
-      })
-      .from(documentCollaborators)
-      .innerJoin(users, eq(users.id, documentCollaborators.userId))
-      .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)));
+    const row = await deps.db.collaborators.find({ documentId: docId, userId: targetUserId });
+    // Found under the lock a moment ago; a row gone since is a server error, as it always was.
+    if (!row) throw new Error(`collaborator ${targetUserId} on ${docId} vanished after its update`);
 
     const body: Collaborator = {
       userId: row.userId,
       displayName: row.displayName,
-      role: row.role as CollaboratorRole,
+      role: row.role,
       grantedBy: row.grantedBy,
       createdAt: row.createdAt.toISOString(),
     };
@@ -247,27 +186,11 @@ export function registerCollaboratorRoutes(
     const docId = c.req.param('docId');
     const targetUserId = c.req.param('userId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
-    await transactionWithRecord(user, async (tx, record) => {
-      const removed = await tx
-        .delete(documentCollaborators)
-        .where(and(eq(documentCollaborators.documentId, docId), eq(documentCollaborators.userId, targetUserId)))
-        .returning({ role: documentCollaborators.role });
-      if (removed.length > 0) {
-        const [person] = await tx
-          .select({ id: users.id, email: users.email, displayName: users.displayName })
-          .from(users)
-          .where(eq(users.id, targetUserId));
-        record({
-          documentId: docId,
-          type: 'collaborator-removed',
-          payload: { person: recordPerson(person), role: removed[0].role as CollaboratorRole },
-        });
-      }
-    });
+    await deps.db.collaborators.remove({ documentId: docId, userId: targetUserId, author: user });
     return new Response(null, { status: 204 });
   });
 }

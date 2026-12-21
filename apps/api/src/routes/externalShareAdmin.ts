@@ -1,3 +1,4 @@
+import type { Database } from '@primer/db';
 import type { Hono } from 'hono';
 
 import { and, eq, isNull, sql } from 'drizzle-orm';
@@ -38,6 +39,7 @@ const INVALID_VERSION: Refusal = { status: 400, body: { error: 'invalid_version'
 // Same manage-gate as collaborators.ts: non-readers get 404 (don't reveal the
 // doc exists), readers without manage rights get 403.
 async function loadDocForManage(
+  collaborators: Database['collaborators'],
   docId: string,
   userId: string,
 ): Promise<{ status: 'not_found' } | { status: 'forbidden' } | { status: 'ok' }> {
@@ -50,7 +52,7 @@ async function loadDocForManage(
     .from(documents)
     .where(eq(documents.id, docId));
   if (!row || row.deletedAt !== null) return { status: 'not_found' };
-  const collabRole = await loadCollaboratorRole(docId, userId);
+  const collabRole = await loadCollaboratorRole(collaborators, docId, userId);
   const eff = effectiveRole(
     { uploaderId: row.uploaderId, visibility: row.visibility as Visibility },
     userId,
@@ -80,7 +82,7 @@ export function registerExternalShareAdminRoutes(
 ): void {
   app.get('/api/documents/:docId/external-share', async (c) => {
     const docId = c.req.param('docId');
-    const gate = await loadDocForManage(docId, c.get('user').id);
+    const gate = await loadDocForManage(deps.db.collaborators, docId, c.get('user').id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
 
@@ -148,7 +150,7 @@ export function registerExternalShareAdminRoutes(
   app.post('/api/documents/:docId/external-share', async (c) => {
     const docId = c.req.param('docId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db.collaborators, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     if (await activeShare(docId)) return c.json({ error: 'share_exists' }, 409);
@@ -170,7 +172,7 @@ export function registerExternalShareAdminRoutes(
   app.delete('/api/documents/:docId/external-share', async (c) => {
     const docId = c.req.param('docId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db.collaborators, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);
@@ -192,7 +194,7 @@ export function registerExternalShareAdminRoutes(
   app.post('/api/documents/:docId/external-share/recipients', async (c) => {
     const docId = c.req.param('docId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db.collaborators, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);
@@ -236,7 +238,7 @@ export function registerExternalShareAdminRoutes(
     const docId = c.req.param('docId');
     const recipientId = c.req.param('recipientId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db.collaborators, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);
@@ -268,7 +270,7 @@ export function registerExternalShareAdminRoutes(
   app.post('/api/documents/:docId/external-share/publish', async (c) => {
     const docId = c.req.param('docId');
     const user = c.get('user');
-    const gate = await loadDocForManage(docId, user.id);
+    const gate = await loadDocForManage(deps.db.collaborators, docId, user.id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);
@@ -304,7 +306,7 @@ export function registerExternalShareAdminRoutes(
 
   app.get('/api/documents/:docId/external-share/views', async (c) => {
     const docId = c.req.param('docId');
-    const gate = await loadDocForManage(docId, c.get('user').id);
+    const gate = await loadDocForManage(deps.db.collaborators, docId, c.get('user').id);
     if (gate.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     if (gate.status === 'forbidden') return c.json({ error: 'forbidden' }, 403);
     const share = await activeShare(docId);

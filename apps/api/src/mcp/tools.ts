@@ -266,7 +266,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       if (docRows.length === 0) return err('not_found', 'document not found');
       if (docRows[0].deletedAt !== null) return err('not_found', 'document not found');
 
-      const collabRole = await loadCollaboratorRole(documentId, user.id);
+      const collabRole = await loadCollaboratorRole(deps.db.collaborators, documentId, user.id);
       const eff = effectiveRole(docRows[0], user.id, collabRole);
       if (!canRead(docRows[0].visibility as Visibility, eff)) {
         return err('not_found', 'document not found');
@@ -392,7 +392,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         .from(documents)
         .where(eq(documents.id, row.documentId));
       if (!docRow) return err('not_found', 'document not found');
-      const collabRole = await loadCollaboratorRole(row.documentId, user.id);
+      const collabRole = await loadCollaboratorRole(deps.db.collaborators, row.documentId, user.id);
       const eff = effectiveRole(docRow, user.id, collabRole);
       if (!canRead(docRow.visibility as Visibility, eff)) {
         return err('not_found', 'version not found');
@@ -426,7 +426,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       if (!existingDoc) return err('not_found', 'document not found');
       if (existingDoc.deletedAt !== null) return err('not_found', 'document not found');
 
-      const collabRole = await loadCollaboratorRole(documentId, user.id);
+      const collabRole = await loadCollaboratorRole(deps.db.collaborators, documentId, user.id);
       const eff = effectiveRole(existingDoc, user.id, collabRole);
       if (!canRead(existingDoc.visibility as Visibility, eff)) {
         return err('not_found', 'document not found');
@@ -502,7 +502,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       }[];
       if (!docRow) return err('not_found', 'version not found');
 
-      const collabRole = await loadCollaboratorRole(docRow.documentId, user.id);
+      const collabRole = await loadCollaboratorRole(deps.db.collaborators, docRow.documentId, user.id);
       const eff = effectiveRole(docRow, user.id, collabRole);
       if (!canRead(docRow.visibility, eff)) {
         return err('not_found', 'version not found');
@@ -620,7 +620,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       if (!existingDoc) return err('not_found', 'document not found');
       if (existingDoc.deletedAt !== null) return err('not_found', 'document not found');
 
-      const collabRole = await loadCollaboratorRole(documentId, user.id);
+      const collabRole = await loadCollaboratorRole(deps.db.collaborators, documentId, user.id);
       const eff = effectiveRole(existingDoc, user.id, collabRole);
       if (!canRead(existingDoc.visibility as Visibility, eff)) {
         return err('not_found', 'document not found');
@@ -854,7 +854,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       if (!doc) return err('not_found', 'document not found');
       if (doc.deletedAt !== null) return err('not_found', 'document not found');
 
-      const collabRole = await loadCollaboratorRole(documentId, user.id);
+      const collabRole = await loadCollaboratorRole(deps.db.collaborators, documentId, user.id);
       const eff = effectiveRole(
         { uploaderId: doc.uploaderId, visibility: doc.visibility as Visibility },
         user.id,
@@ -1028,7 +1028,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
     primer_get_events: async (args, user) => {
       const documentId = typeof args.documentId === 'string' ? args.documentId : '';
       if (!documentId) return err('bad_request', '`documentId` is required.');
-      const g = await gateEventAccess({ documents: deps.db.documents, documentId, userId: user.id });
+      const g = await gateEventAccess({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
       if (g.status === 'not_found') return err('not_found', 'document not found');
 
       const sinceParsed = parseSince(
@@ -1070,7 +1070,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
     primer_send_events: async (args, user) => {
       const documentId = typeof args.documentId === 'string' ? args.documentId : '';
       if (!documentId) return err('bad_request', '`documentId` is required.');
-      const g = await gateEventAccess({ documents: deps.db.documents, documentId, userId: user.id });
+      const g = await gateEventAccess({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
       if (g.status === 'not_found') return err('not_found', 'document not found');
       if (!g.mayWrite) {
         return err('forbidden', 'only the document owner, editors and responders may write events');
@@ -1111,7 +1111,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         .where(eq(documents.id, documentId));
       if (!doc || doc.deletedAt !== null) return err('not_found', 'document not found');
 
-      const collabRole = await loadCollaboratorRole(documentId, user.id);
+      const collabRole = await loadCollaboratorRole(deps.db.collaborators, documentId, user.id);
       const eff = effectiveRole(doc, user.id, collabRole);
       if (!canComment(doc.visibility, eff)) return err('not_found', 'document not found');
 

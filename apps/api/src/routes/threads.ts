@@ -202,7 +202,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForVersion(versionId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -284,7 +284,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForVersion(versionId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canComment(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -392,7 +392,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForThread(threadId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -419,7 +419,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForThread(threadId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(ctx.docId, user.id);
+    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 

@@ -138,16 +138,18 @@ export type EventAccessGate =
  *  caller's read identity for per-row audience scoping. */
 export async function gateEventAccess({
   documents,
+  collaborators,
   documentId,
   userId,
 }: {
   documents: Database['documents'];
+  collaborators: Database['collaborators'];
   documentId: string;
   userId: string;
 }): Promise<EventAccessGate> {
   const doc = await loadEventDocContext({ documents, documentId });
   if (!doc) return { status: 'not_found' };
-  const collabRole = await loadCollaboratorRole(documentId, userId);
+  const collabRole = await loadCollaboratorRole(collaborators, documentId, userId);
   const eff = effectiveRole(
     { uploaderId: doc.uploaderId, visibility: doc.visibility },
     userId,

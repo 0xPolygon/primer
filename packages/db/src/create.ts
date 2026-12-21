@@ -2,23 +2,36 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 
 import type { ApiTokensModule } from './apiTokens.ts';
-import type { DocumentsModule, EventRow, EventsModule, VersionsModule } from './events.ts';
+import type { CollaboratorsModule } from './collaborators.ts';
+import type { DocumentsModule } from './documents.ts';
+import type { EventRow, EventsModule } from './events.ts';
+import type { ExternalSharesModule } from './externalShares.ts';
+import type { FoldersModule } from './folders.ts';
 import type { DatabaseInternals } from './internal.ts';
 import type { OAuthModule } from './oauth/index.ts';
 import type { SessionsModule } from './sessions.ts';
 import type { UsersModule } from './users.ts';
+import type { VersionsModule } from './versions.ts';
 
 import { createApiTokensModule } from './apiTokens.ts';
-import { createDocumentsModule, createEventsModule, createVersionsModule } from './events.ts';
+import { createCollaboratorsModule } from './collaborators.ts';
+import { createDocumentsModule } from './documents.ts';
+import { createEventsModule } from './events.ts';
+import { createExternalSharesModule } from './externalShares.ts';
+import { createFoldersModule } from './folders.ts';
 import { registerInternals } from './internal.ts';
 import { createOAuthModule } from './oauth/index.ts';
 import * as schema from './schema.ts';
 import { createSessionsModule } from './sessions.ts';
 import { createUsersModule } from './users.ts';
+import { createVersionsModule } from './versions.ts';
 
 export interface Database {
   documents: DocumentsModule;
   versions: VersionsModule;
+  collaborators: CollaboratorsModule;
+  folders: FoldersModule;
+  externalShares: ExternalSharesModule;
   events: EventsModule;
   users: UsersModule;
   sessions: SessionsModule;
@@ -42,6 +55,9 @@ export function createDatabase({ url, onCommittedEvents }: CreateDatabaseParams)
   const database: Database = {
     documents: createDocumentsModule(internals),
     versions: createVersionsModule(internals),
+    collaborators: createCollaboratorsModule(internals),
+    folders: createFoldersModule(internals),
+    externalShares: createExternalSharesModule(internals),
     events: createEventsModule(internals),
     users: createUsersModule(internals),
     sessions: createSessionsModule(internals),

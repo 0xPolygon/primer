@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, sql } from 'drizzle-orm';
 
 import type { EventAudience, Provenance } from '@polygonlabs/primer-api-types';
 
@@ -6,7 +6,7 @@ import { PRIMER_EVENT_NAMESPACE } from '@polygonlabs/primer-api-types';
 
 import type { DatabaseInternals } from './internal.ts';
 
-import { documents, events, versions } from './schema.ts';
+import { events } from './schema.ts';
 
 /** A transaction opened on the package's client. Package-private. */
 export type Tx = Parameters<Parameters<DatabaseInternals['db']['transaction']>[0]>[0];
@@ -69,20 +69,6 @@ export interface EventsModule {
     versionId?: string;
     limit: number;
   }): Promise<{ rows: EventRow[]; hasMore: boolean }>;
-}
-
-export interface VersionsModule {
-  /** Every distinct versionId declared by the batch must belong to the
-   *  document (issue #78 security requirement 5). Returns the ids that do
-   *  NOT — a non-empty result rejects the whole batch as bad_request. */
-  findForeignIds(params: { documentId: string; versionIds: string[] }): Promise<string[]>;
-}
-
-export type DocumentRow = typeof documents.$inferSelect;
-
-export interface DocumentsModule {
-  /** The document row, deleted or not; null when no row has the id. */
-  findById(params: { documentId: string }): Promise<DocumentRow | null>;
 }
 
 // The row an event read or write returns. `payload` is selected as plain SQL
@@ -179,30 +165,6 @@ export function createEventsModule({ db, onCommittedEvents }: DatabaseInternals)
         .limit(limit + 1);
 
       return { rows: rows.slice(0, limit), hasMore: rows.length > limit };
-    },
-  };
-}
-
-export function createVersionsModule({ db }: DatabaseInternals): VersionsModule {
-  return {
-    async findForeignIds({ documentId, versionIds }) {
-      const distinct = [...new Set(versionIds)];
-      if (distinct.length === 0) return [];
-      const rows = await db
-        .select({ id: versions.id })
-        .from(versions)
-        .where(and(eq(versions.documentId, documentId), inArray(versions.id, distinct)));
-      const found = new Set(rows.map((r) => r.id));
-      return distinct.filter((id) => !found.has(id));
-    },
-  };
-}
-
-export function createDocumentsModule({ db }: DatabaseInternals): DocumentsModule {
-  return {
-    async findById({ documentId }) {
-      const [row] = await db.select().from(documents).where(eq(documents.id, documentId)).limit(1);
-      return row ?? null;
     },
   };
 }
