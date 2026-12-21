@@ -1,3 +1,4 @@
+import type { Database } from '@primer/db';
 import type { Context } from 'hono';
 
 import { randomBytes } from 'node:crypto';
@@ -21,7 +22,6 @@ import { db } from '../../db/client.ts';
 import { sanitizeLabel } from '../../lib/actors.ts';
 import { hasPrimerBearer } from '../bearer.ts';
 import { parseCookie } from '../cookies.ts';
-import { lookupSession } from '../session.ts';
 import { isLoopback } from './clients.ts';
 import { hashHex } from './tokens.ts';
 
@@ -74,10 +74,13 @@ export function requestedBundles(wire: string | null | undefined): ConsentScope[
 }
 
 /** The signed-in browser session, never a bearer: consent is the person's own act. */
-export async function consentSession(c: Context, cookieName: string) {
+export async function consentSession(
+  c: Context,
+  { cookieName, sessions }: { cookieName: string; sessions: Database['sessions'] },
+) {
   if (hasPrimerBearer(c.req.header('authorization'))) return null;
   const sid = parseCookie(c.req.header('cookie') ?? null, cookieName);
-  const session = sid ? await lookupSession(sid) : null;
+  const session = sid ? await sessions.lookupSession({ sessionId: sid }) : null;
   return session && sid ? { sid, user: session.user } : null;
 }
 

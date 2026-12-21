@@ -20,6 +20,7 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-tokens-test-'));
@@ -27,7 +28,7 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
+      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
     }));
     return await fn(app);
   } finally {
@@ -48,7 +49,7 @@ async function withBearerOnlyApp<T>(
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: makeBearerResolver(),
+      userResolver: makeBearerResolver({ db: getTestDatabase() }),
     }));
     return await fn(app);
   } finally {

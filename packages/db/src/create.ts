@@ -1,17 +1,26 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 
+import type { ApiTokensModule } from './apiTokens.ts';
 import type { DocumentsModule, EventWireRow, EventsModule, VersionsModule } from './events.ts';
 import type { DatabaseInternals } from './internal.ts';
+import type { SessionsModule } from './sessions.ts';
+import type { UsersModule } from './users.ts';
 
+import { createApiTokensModule } from './apiTokens.ts';
 import { createDocumentsModule, createEventsModule, createVersionsModule } from './events.ts';
 import { registerInternals } from './internal.ts';
 import * as schema from './schema.ts';
+import { createSessionsModule } from './sessions.ts';
+import { createUsersModule } from './users.ts';
 
 export interface Database {
   documents: DocumentsModule;
   versions: VersionsModule;
   events: EventsModule;
+  users: UsersModule;
+  sessions: SessionsModule;
+  apiTokens: ApiTokensModule;
   ping(): Promise<void>;
   close(): Promise<void>;
 }
@@ -31,6 +40,9 @@ export function createDatabase({ url, onCommittedEvents }: CreateDatabaseParams)
     documents: createDocumentsModule(internals),
     versions: createVersionsModule(internals),
     events: createEventsModule(internals),
+    users: createUsersModule(internals),
+    sessions: createSessionsModule(internals),
+    apiTokens: createApiTokensModule(internals),
     async ping() {
       await sql`select 1`;
     },

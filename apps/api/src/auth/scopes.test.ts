@@ -25,6 +25,7 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { bearer as bearerHeaders, seedKey } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { composeResolvers, makeBearerResolver } from './bearer.ts';
 import { mockMultiResolver } from './resolver.ts';
 import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseStoredScopes } from './scopes.ts';
@@ -42,7 +43,7 @@ async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
+      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
       // authBaseUrl doubles as the OAuth issuer, which gates /mcp registration.
       authBaseUrl: 'http://localhost:5173',
       adminEmails: [ADMIN_EMAIL],

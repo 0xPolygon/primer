@@ -1,3 +1,4 @@
+import type { Database } from '@primer/db';
 import type { Env, Hono } from 'hono';
 
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
@@ -10,6 +11,7 @@ import { registerOAuthTokenRoute } from './token.ts';
 export interface OAuthRoutesDeps {
   issuer: string;
   sessionCookieName: string;
+  db: Database;
 }
 
 export function registerOAuthRoutes<E extends Env>(app: Hono<E>, deps: OAuthRoutesDeps): void {
@@ -23,7 +25,7 @@ export function registerOAuthRoutes<E extends Env>(app: Hono<E>, deps: OAuthRout
 
   registerOAuthMetadataRoutes(app, { issuer: deps.issuer });
   registerOAuthRegistrationRoute(app);
-  registerOAuthAuthorizationRoutes(app, { issuer: deps.issuer, sessionCookieName: deps.sessionCookieName });
+  registerOAuthAuthorizationRoutes(app, { issuer: deps.issuer, sessionCookieName: deps.sessionCookieName, db: deps.db });
   registerOAuthTokenRoute(app, { issuer: deps.issuer });
   registerOAuthRevocationRoute(app);
 }

@@ -14,6 +14,7 @@ import { comments, documents, threads, users, versions } from '../db/schema.ts';
 import { MailgunNotifier } from '../notifications/mailgun.ts';
 import { bearer, seedKey, withCredentialApp  } from '../test/credentials.ts';
 import { asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 
 const OWNER = 'mock-user-1'; // "Mock User"
 const READER = 'agent-header-reader';
@@ -127,6 +128,7 @@ describe('Primer-Agent header', () => {
     const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const notifier = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'k',
       domain: 'mg.example',
       fromAddress: 'primer@mg.example',

@@ -37,6 +37,7 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { asUser, asUserJson } from './harness.ts';
 
 type App = ReturnType<typeof createApp>;
@@ -274,7 +275,7 @@ describe('responder role — acceptance', () => {
       const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
-        userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
+        userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
       }));
       await db
         .insert(users)

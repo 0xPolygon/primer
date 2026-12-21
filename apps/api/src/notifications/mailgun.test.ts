@@ -5,6 +5,7 @@ import type { NotifyCommentArgs, NotifyCollaboratorAddedArgs } from './notifier.
 
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { MailgunNotifier } from './mailgun.ts';
 
 const NOW = new Date('2026-05-20T12:00:00Z');
@@ -70,6 +71,7 @@ describe('MailgunNotifier.notifyComment', () => {
 
   it('POSTs to api.mailgun.net with Basic auth and a form-encoded body', async () => {
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'sk-test',
       domain: 'dashboard.polygon.technology',
       fromAddress: 'primer@dashboard.polygon.technology',
@@ -94,6 +96,7 @@ describe('MailgunNotifier.notifyComment', () => {
 
   it('honors apiBaseUrl override and url-encodes the domain segment', async () => {
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'k',
       domain: 'mg.dashboard.polygon.technology',
       fromAddress: 'p@d.x',
@@ -107,6 +110,7 @@ describe('MailgunNotifier.notifyComment', () => {
 
   it('renders mention-only signal copy', async () => {
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'k',
       domain: 'd.x',
       fromAddress: 'p@d.x',
@@ -119,7 +123,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('renders reply-only signal copy', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(args({ mentionedUserIds: [], participantUserIds: ['mock-user-2'] }));
     const body = parseForm((fetchMock.mock.calls[0][1] as RequestInit).body as string);
     expect(body.text).toContain("replied to a thread you're in");
@@ -127,14 +131,14 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('renders combined signal copy', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(args({ mentionedUserIds: ['mock-user-2'], participantUserIds: ['mock-user-2'] }));
     const body = parseForm((fetchMock.mock.calls[0][1] as RequestInit).body as string);
     expect(body.text).toContain("mentioned you and replied to a thread you're in");
   });
 
   it('sends one email per unique recipient (union, dedup)', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
         mentionedUserIds: ['mock-user-2', 'mock-user-3'],
@@ -149,7 +153,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('excludes the actor even if accidentally in either list', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
         mentionedUserIds: ['mock-user-1', 'mock-user-2'], // actor accidentally included
@@ -171,7 +175,7 @@ describe('MailgunNotifier.notifyComment', () => {
         isServiceAccount: true,
       })
       .onConflictDoNothing();
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
         mentionedUserIds: ['service-glean'],
@@ -193,7 +197,7 @@ describe('MailgunNotifier.notifyComment', () => {
         isServiceAccount: true,
       })
       .onConflictDoNothing();
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(args({ actorUserId: 'service-glean', mentionedUserIds: ['mock-user-2'] }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(parseForm((fetchMock.mock.calls[0][1] as RequestInit).body as string).subject).toContain('Glean');
@@ -202,7 +206,7 @@ describe('MailgunNotifier.notifyComment', () => {
   it('does not throw when Mailgun returns 5xx; logs and continues to the next recipient', async () => {
     fetchMock.mockResolvedValueOnce(new Response('boom', { status: 503 }));
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ id: 'ok' }), { status: 200 }));
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await expect(
       n.notifyComment(args({ mentionedUserIds: ['mock-user-2', 'mock-user-3'] })),
     ).resolves.toBeUndefined();
@@ -210,7 +214,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('truncates doc title in subject at 50 chars', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     const longTitle = 'A'.repeat(80);
     await n.notifyComment(args({ doc: { id: 'd', title: longTitle } }));
     const body = parseForm((fetchMock.mock.calls[0][1] as RequestInit).body as string);
@@ -219,7 +223,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('emails the uploader even when they are not @-mentioned or a participant', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
         mentionedUserIds: [],
@@ -233,7 +237,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('dedups the uploader against mentions and participants (one email)', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
         mentionedUserIds: ['mock-user-2'],
@@ -247,7 +251,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('does not email the uploader when they are the actor (self-skip)', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
         mentionedUserIds: [],
@@ -259,7 +263,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('renders uploader-only lead copy (no mention, no participation)', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
         mentionedUserIds: [],
@@ -274,7 +278,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('renders uploader+mention combined lead copy', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
         mentionedUserIds: ['mock-user-2'],
@@ -287,7 +291,7 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('renders the updated footer copy in both text and HTML', async () => {
-    const n = new MailgunNotifier({ apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
+    const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(args());
     const body = parseForm((fetchMock.mock.calls[0][1] as RequestInit).body as string);
     const expected = 'You received this because you were mentioned, are a participant in this thread, or uploaded this document.';
@@ -341,6 +345,7 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
 
   it('POSTs a single email to the added user with subject and body', async () => {
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'sk-test',
       domain: 'dashboard.polygon.technology',
       fromAddress: 'primer@dashboard.polygon.technology',
@@ -362,6 +367,7 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
 
   it('renders commenter role text', async () => {
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'sk-test',
       domain: 'dashboard.polygon.technology',
       fromAddress: 'primer@dashboard.polygon.technology',
@@ -376,6 +382,7 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
 
   it('renders responder role text', async () => {
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'sk-test',
       domain: 'dashboard.polygon.technology',
       fromAddress: 'primer@dashboard.polygon.technology',
@@ -390,6 +397,7 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
 
   it('suppresses self-add (no HTTP request)', async () => {
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'sk-test',
       domain: 'dashboard.polygon.technology',
       fromAddress: 'primer@dashboard.polygon.technology',
@@ -410,6 +418,7 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
       })
       .onConflictDoNothing();
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'sk-test',
       domain: 'dashboard.polygon.technology',
       fromAddress: 'primer@dashboard.polygon.technology',
@@ -421,6 +430,7 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
 
   it('skips send if added user has no email row (logs and returns)', async () => {
     const n = new MailgunNotifier({
+      db: getTestDatabase(),
       apiKey: 'sk-test',
       domain: 'dashboard.polygon.technology',
       fromAddress: 'primer@dashboard.polygon.technology',
@@ -440,12 +450,12 @@ describe('MailgunNotifier external emails', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('emailEnabled is true', () => {
-    expect(new MailgunNotifier(cfg).emailEnabled).toBe(true);
+    expect(new MailgunNotifier({ ...cfg, db: getTestDatabase() }).emailEnabled).toBe(true);
   });
 
   it('notifyExternalOtp sends the code in the body, not the subject, with no links', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
-    await new MailgunNotifier(cfg).notifyExternalOtp({ toEmail: 'client@example.com', code: '123456' });
+    await new MailgunNotifier({ ...cfg, db: getTestDatabase() }).notifyExternalOtp({ toEmail: 'client@example.com', code: '123456' });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const body = new URLSearchParams(fetchSpy.mock.calls[0][1]!.body as string);
     expect(body.get('to')).toBe('client@example.com');
@@ -461,7 +471,7 @@ describe('MailgunNotifier external emails', () => {
       id: 'sharer-1', email: 'sharer@polygon.technology', displayName: 'Sharer',
     }).onConflictDoNothing();
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
-    await new MailgunNotifier(cfg).notifyExternalFirstView({
+    await new MailgunNotifier({ ...cfg, db: getTestDatabase() }).notifyExternalFirstView({
       sharerUserId: 'sharer-1', viewerEmail: 'client@example.com',
       docId: '0198c5a0-0000-7000-8000-000000000000', docTitle: 'Q3 Deck',
     });
@@ -477,7 +487,7 @@ describe('MailgunNotifier external emails', () => {
       isServiceAccount: true,
     }).onConflictDoNothing();
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
-    await new MailgunNotifier(cfg).notifyExternalFirstView({
+    await new MailgunNotifier({ ...cfg, db: getTestDatabase() }).notifyExternalFirstView({
       sharerUserId: 'service-glean', viewerEmail: 'client@example.com',
       docId: '0198c5a0-0000-7000-8000-000000000000', docTitle: 'Q3 Deck',
     });

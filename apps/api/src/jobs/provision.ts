@@ -4,9 +4,8 @@ import { z } from 'zod';
 
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 
-import { CONSENT_SCOPES, expandBundles, FULL_ACCESS } from '@polygonlabs/primer-api-types';
+import { CONSENT_SCOPES, expandBundles, FULL_ACCESS, isFullAccess } from '@polygonlabs/primer-api-types';
 
-import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
 import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
@@ -99,6 +98,26 @@ function resolveKey(k: NonNullable<ProvisionSpec['key']>) {
   return { tokenHash: k.sha256, prefix: k.prefix, label, scopes, expiresAt };
 }
 
+/** The no-full-access rule (auth/serviceAccountRule.ts) with the flag read
+ *  through provision's own transaction. */
+async function refusesFullAccessInTransaction({
+  exec,
+  userId,
+  scopes,
+}: {
+  exec: Pick<typeof db, 'select'>;
+  userId: string;
+  scopes: readonly string[];
+}): Promise<boolean> {
+  if (!isFullAccess(scopes)) return false;
+  const [row] = await exec
+    .select({ isServiceAccount: users.isServiceAccount })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.isServiceAccount === true;
+}
+
 export async function provision(input: unknown): Promise<ProvisionResult> {
   const spec = parseSpec(input);
   const principal = resolvePrincipal(spec.principal);
@@ -137,7 +156,7 @@ export async function provision(input: unknown): Promise<ProvisionResult> {
     // Read from the row, not the spec: a principal made as a person that was
     // flagged afterwards is a service account too (D11). Throwing rolls back
     // the principal this call just made.
-    if (await refusesFullAccess(principal.id, key.scopes, tx)) {
+    if (await refusesFullAccessInTransaction({ exec: tx, userId: principal.id, scopes: key.scopes })) {
       throw new Error('a service account cannot hold full access; list fewer scopes');
     }
 

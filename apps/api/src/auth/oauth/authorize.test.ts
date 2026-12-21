@@ -13,6 +13,7 @@ import {
   sessions,
   users,
 } from '../../db/schema.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { csrfMiddleware } from '../csrf.ts';
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
 import { createClient } from './clients.ts';
@@ -35,7 +36,7 @@ async function seedUserAndSession(): Promise<{ userId: string; sid: string }> {
 function makeApp(): Hono {
   const app = new Hono();
   app.use('*', csrfMiddleware);
-  registerOAuthAuthorizationRoutes(app, { issuer: 'http://localhost:5173', sessionCookieName: 'primer_sid' });
+  registerOAuthAuthorizationRoutes(app, { issuer: 'http://localhost:5173', sessionCookieName: 'primer_sid', db: getTestDatabase() });
   return app;
 }
 

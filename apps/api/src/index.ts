@@ -1,4 +1,6 @@
 import './env.ts';
+import type { Database } from '@primer/db';
+
 import { serve } from '@hono/node-server';
 import { createDatabase } from '@primer/db';
 
@@ -28,7 +30,7 @@ function deriveDomain(fromAddress: string): string | undefined {
   return match?.[1];
 }
 
-function buildNotifier(): Notifier {
+function buildNotifier(database: Database): Notifier {
   const apiKey = process.env.MAILGUN_API_KEY;
   const fromAddress = process.env.EMAIL_FROM;
   const appBaseUrl = process.env.AUTH_BASE_URL;
@@ -36,7 +38,7 @@ function buildNotifier(): Notifier {
   const apiBaseUrl = process.env.MAILGUN_API_BASE_URL;
   if (apiKey && fromAddress && appBaseUrl && domain) {
     logger.info({ fromAddress, domain, apiBaseUrl }, 'notifier: Mailgun enabled');
-    return new MailgunNotifier({ apiKey, domain, fromAddress, appBaseUrl, apiBaseUrl });
+    return new MailgunNotifier({ apiKey, domain, fromAddress, appBaseUrl, apiBaseUrl, db: database });
   }
   logger.warn(
     {
@@ -49,8 +51,6 @@ function buildNotifier(): Notifier {
   );
   return new NoopNotifier();
 }
-const notifier = buildNotifier();
-
 const rawAuthMode = process.env.AUTH_MODE;
 if (!rawAuthMode || !['mock', 'okta'].includes(rawAuthMode.toLowerCase())) {
   throw new Error(
@@ -73,6 +73,13 @@ if (authMode === 'mock') {
   );
 }
 
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  throw new Error('DATABASE_URL is required');
+}
+const db = createDatabase({ url: databaseUrl, onCommittedEvents: publishDocEvents });
+const notifier = buildNotifier(db);
+
 const sessionCookieName = process.env.SESSION_COOKIE_NAME ?? 'primer_sid';
 
 // Parsed in every auth mode, so a typo fails on a developer's machine before it reaches
@@ -93,7 +100,7 @@ if (authMode === 'okta') {
       'AUTH_MODE=okta but one of OKTA_ISSUER, OKTA_CLIENT_ID, OKTA_CLIENT_SECRET, AUTH_BASE_URL is missing.'
     );
   }
-  userResolver = makeOktaResolver({ cookieName: sessionCookieName });
+  userResolver = makeOktaResolver({ cookieName: sessionCookieName, db });
   oktaAdapter = new OpenIdClientAdapter({
     issuer,
     clientId,
@@ -109,18 +116,12 @@ if (authMode === 'okta') {
 
 // OAuth bearer runs first (primer_oat_ tokens), then PAT bearer (primer_pat_),
 // then the session/mock resolver as fallback.
-userResolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver(), userResolver);
+userResolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver({ db }), userResolver);
 
 // Count only — never log the emails themselves. Zero admins means the
 // service-token endpoints are unreachable (fail closed).
 const adminEmails = parseAdminEmails(process.env.ADMIN_EMAILS);
 logger.info({ adminCount: adminEmails.length }, 'admin allowlist loaded');
-
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
-  throw new Error('DATABASE_URL is required');
-}
-const db = createDatabase({ url: databaseUrl, onCommittedEvents: publishDocEvents });
 
 const app = createApp({
   db,

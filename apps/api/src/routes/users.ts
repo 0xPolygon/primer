@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 
-import { and, eq, ilike, ne, notInArray, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
 import type {
   MentionableUsersResponse,
@@ -13,19 +13,16 @@ import { UserLookupEmail } from '@polygonlabs/primer-api-types';
 import type { AppDeps, AppVariables } from '../app.ts';
 
 import { db } from '../db/client.ts';
-import { documents, documentCollaborators, users } from '../db/schema.ts';
+import { documents, documentCollaborators } from '../db/schema.ts';
 import { validate } from '../lib/validate.ts';
 
 const TYPEAHEAD_LIMIT = 20;
 
-export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
+export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>, deps: AppDeps): void {
   app.get('/api/users/mentionable', async (c) => {
     const me = c.get('user');
-    const rows = await db
-      .select({ id: users.id, displayName: users.displayName, email: users.email })
-      .from(users)
-      // Service accounts (Claude, Glean, …) can't be mentioned — they only act via API tokens.
-      .where(and(ne(users.id, me.id), eq(users.isServiceAccount, false)));
+    // Service accounts (Claude, Glean, …) can't be mentioned — they only act via API tokens.
+    const rows = await deps.db.users.listMentionable({ excludeUserId: me.id });
     const body: MentionableUsersResponse = { users: rows };
     return c.json(body, 200);
   });
@@ -45,13 +42,9 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>, _deps
     });
     if (!parsed.ok) return parsed.response;
     const email = parsed.data;
-    const [row] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
-      .limit(1);
-    if (!row) return c.json({ error: 'not_found' }, 404);
-    const body: UserLookupResponse = { id: row.id };
+    const id = await deps.db.users.findIdByEmail({ email });
+    if (id === null) return c.json({ error: 'not_found' }, 404);
+    const body: UserLookupResponse = { id };
     return c.json(body, 200);
   });
 
@@ -82,18 +75,11 @@ export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>, _deps
       }
     }
 
-    const rows = await db
-      .select({ id: users.id, displayName: users.displayName, email: users.email })
-      .from(users)
-      .where(
-        and(
-          ilike(users.displayName, `${q}%`),
-          eq(users.isServiceAccount, false),
-          notInArray(users.id, Array.from(excluded)),
-        ),
-      )
-      .orderBy(sql`lower(${users.displayName})`)
-      .limit(TYPEAHEAD_LIMIT);
+    const rows = await deps.db.users.searchByDisplayNamePrefix({
+      prefix: q,
+      excludeIds: Array.from(excluded),
+      limit: TYPEAHEAD_LIMIT,
+    });
 
     const body: UserSearchResponse = { users: rows };
     return c.json(body, 200);

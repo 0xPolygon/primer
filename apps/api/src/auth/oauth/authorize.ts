@@ -1,3 +1,4 @@
+import type { Database } from '@primer/db';
 import type { Context, Env, Hono } from 'hono';
 
 import { v7 as uuidv7 } from 'uuid';
@@ -74,6 +75,7 @@ async function mintCodeAndRedirect(
 export interface AuthorizeOptions {
   issuer: string;
   sessionCookieName: string;
+  db: Database;
 }
 
 export function registerOAuthAuthorizationRoutes<E extends Env>(app: Hono<E>, opts: AuthorizeOptions): void {
@@ -105,7 +107,7 @@ export function registerOAuthAuthorizationRoutes<E extends Env>(app: Hono<E>, op
     const requested = requestedBundles(q.get('scope'));
     if (!requested) return errorPage(c, 'invalid_scope', 'unknown scope');
 
-    const session = await consentSession(c, opts.sessionCookieName);
+    const session = await consentSession(c, { cookieName: opts.sessionCookieName, sessions: opts.db.sessions });
     if (!session) {
       const returnTo = encodeURIComponent(`${url.pathname}${url.search}`);
       return c.redirect(`/auth/login?return_to=${returnTo}`, 302);
@@ -120,7 +122,7 @@ export function registerOAuthAuthorizationRoutes<E extends Env>(app: Hono<E>, op
     const covering = verified
       ? await findCoveringGrant(session.user.id, clientId, path, expandBundles(requested))
       : null;
-    const existing = covering && !(await refusesFullAccess(session.user.id, covering.scopes)) ? covering : null;
+    const existing = covering && !(await refusesFullAccess({ users: opts.db.users, userId: session.user.id, scopes: covering.scopes })) ? covering : null;
     if (existing) {
       return mintCodeAndRedirect(c, {
         userId: session.user.id,
@@ -159,7 +161,7 @@ export function registerOAuthAuthorizationRoutes<E extends Env>(app: Hono<E>, op
   // single-use consent request, which step 2 then requires.
   app.post('/oauth/consent/confirm', async (c) => {
     const form = new URLSearchParams(await c.req.text());
-    const session = await consentSession(c, opts.sessionCookieName);
+    const session = await consentSession(c, { cookieName: opts.sessionCookieName, sessions: opts.db.sessions });
     if (!session) return errorPage(c, 'not_authenticated', 'sign in to Primer in this browser first');
     if (form.get('started_here') !== 'on') {
       return errorPage(c, 'invalid_request', 'confirm that you started this sign-in yourself');
@@ -184,7 +186,7 @@ export function registerOAuthAuthorizationRoutes<E extends Env>(app: Hono<E>, op
   // the consumed request row, never from the form.
   app.post('/oauth/consent', async (c) => {
     const form = new URLSearchParams(await c.req.text());
-    const session = await consentSession(c, opts.sessionCookieName);
+    const session = await consentSession(c, { cookieName: opts.sessionCookieName, sessions: opts.db.sessions });
     if (!session) return errorPage(c, 'not_authenticated', 'sign in to Primer in this browser first');
 
     const req = await consumeConsentRequest(form.get('csrf') ?? '', session.sid);
@@ -211,7 +213,7 @@ export function registerOAuthAuthorizationRoutes<E extends Env>(app: Hono<E>, op
     if (bundles.length === 0) return errorRedirect(c, req.redirectUri, 'access_denied', 'no access approved', state);
 
     const scopes = expandBundles(bundles);
-    if (await refusesFullAccess(session.user.id, scopes)) {
+    if (await refusesFullAccess({ users: opts.db.users, userId: session.user.id, scopes })) {
       return errorPage(c, 'invalid_scope', 'a service account cannot approve full access; untick a permission');
     }
     const path: ResourcePath = req.resourcePath === '/' ? '/' : '/mcp';

@@ -25,6 +25,7 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { createServiceAccount, mintServiceAccountToken } from './serviceAccounts.testlib.ts';
 import {
   MAX_SERVICE_ACCOUNT_NAME_LENGTH,
@@ -45,7 +46,7 @@ async function withApp<T>(fn: (app: App) => Promise<T>, adminEmails: string[] = 
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
+      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
       adminEmails,
     }));
     return await fn(app);
@@ -61,7 +62,7 @@ async function withBearerOnlyApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: makeBearerResolver(),
+      userResolver: makeBearerResolver({ db: getTestDatabase() }),
     }));
     return await fn(app);
   } finally {

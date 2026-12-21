@@ -143,16 +143,17 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerVersionRoutes(app, deps);
   registerAuthRoutes(app, deps);
   const adminEmails = deps.adminEmails ?? parseAdminEmails(process.env.ADMIN_EMAILS);
-  registerMeRoute(app, { adminEmails });
+  registerMeRoute(app, { adminEmails, db: deps.db });
   registerUserRoutes(app, deps);
   registerTokenRoutes(app, deps);
-  registerServiceAccountRoutes(app, { adminEmails });
+  registerServiceAccountRoutes(app, { adminEmails, db: deps.db });
   registerAuthorizationRoutes(app, deps);
 
   if (issuer.length > 0) {
     registerOAuthRoutes(app, {
       issuer,
       sessionCookieName: deps.authCookieName ?? 'primer_sid',
+      db: deps.db,
     });
     registerMcpRoute(app, {
       db: deps.db,

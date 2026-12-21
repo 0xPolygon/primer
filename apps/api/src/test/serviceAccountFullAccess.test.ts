@@ -23,6 +23,7 @@ import { NoopNotifier } from '../notifications/notifier.ts';
 import { createServiceAccount } from '../routes/serviceAccounts.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { asUserJson } from './harness.ts';
 
 /**
@@ -66,7 +67,7 @@ async function withMockApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise
       createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
-        userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
+        userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
         adminEmails: [ADMIN_EMAIL],
       })),
     );
@@ -138,7 +139,7 @@ const provisionJob: MintPath = {
 function oauthApp(): Hono {
   const app = new Hono();
   app.use('*', csrfMiddleware);
-  registerOAuthAuthorizationRoutes(app, { issuer: 'http://localhost:5173', sessionCookieName: 'primer_sid' });
+  registerOAuthAuthorizationRoutes(app, { issuer: 'http://localhost:5173', sessionCookieName: 'primer_sid', db: getTestDatabase() });
   return app;
 }
 

@@ -1,10 +1,12 @@
+import type { Database } from '@primer/db';
+
 import type { Provenance } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables, AuthUser } from '../app.ts';
 
 import { sessionProvenance } from '../lib/provenance.ts';
 import { parseCookie, serializeCookie, sessionCookieOpts } from './cookies.ts';
-import { lookupSession, refreshSessionIfStale, sessionDueToSlide } from './session.ts';
+import { refreshSessionIfStale, sessionDueToSlide } from './session.ts';
 
 /** What a resolver returns. Bearer resolvers always set `via`; for any other
  *  method authMiddleware fills in session provenance. */
@@ -75,13 +77,14 @@ export const mockMultiResolver: UserResolver = async (c) => {
 
 export interface OktaResolverOptions {
   cookieName: string;
+  db: Database;
 }
 
 export function makeOktaResolver(opts: OktaResolverOptions): UserResolver {
   return async (c) => {
     const sid = parseCookie(c.req.header('cookie') ?? null, opts.cookieName);
     if (!sid) return null;
-    const found = await lookupSession(sid);
+    const found = await opts.db.sessions.lookupSession({ sessionId: sid });
     if (!found) return null;
     // Sliding refresh; refresh failures don't break the request. Not for a
     // recheck of an open connection (auth/revocation.ts): that only validates.
@@ -89,13 +92,13 @@ export function makeOktaResolver(opts: OktaResolverOptions): UserResolver {
     // Max-Age, or it would drop the cookie at login + 14 days.
     if (!c.get('validateOnly')) {
       if (sessionDueToSlide(found.session.expiresAt)) {
-        const expiresAt = await refreshSessionIfStale(sid).catch(() => null);
+        const expiresAt = await refreshSessionIfStale({ sessions: opts.db.sessions, sessionId: sid }).catch(() => null);
         if (expiresAt && expiresAt > found.session.expiresAt) {
           const maxAge = (expiresAt.getTime() - Date.now()) / 1000;
           c.set('setCookie', serializeCookie(opts.cookieName, sid, sessionCookieOpts(maxAge)));
         }
       } else {
-        void refreshSessionIfStale(sid).catch(() => undefined);
+        void refreshSessionIfStale({ sessions: opts.db.sessions, sessionId: sid }).catch(() => undefined);
       }
     }
     c.set('authMethod', 'cookie');

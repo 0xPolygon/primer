@@ -25,6 +25,7 @@ import { generateToken } from '../auth/tokens.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { sql as testSql } from './client.ts';
 
 const MASTER_LAST_MIGRATION = '0015_service_accounts';
@@ -123,7 +124,7 @@ function app() {
   return createApp(testAppDeps({
     storage: new FilesystemStorage(tmp),
     notifier: new NoopNotifier(),
-    userResolver: composeResolvers(makeOAuthBearerResolver(), makeBearerResolver()),
+    userResolver: composeResolvers(makeOAuthBearerResolver(), makeBearerResolver({ db: getTestDatabase() })),
     authBaseUrl: ISSUER,
   }));
 }
@@ -131,7 +132,7 @@ function app() {
 /** The scopes a bearer resolves with. */
 async function resolvedScopes(token: string): Promise<string[]> {
   const probe = new Hono<{ Variables: AppVariables }>();
-  const resolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver());
+  const resolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver({ db: getTestDatabase() }));
   probe.get('/', async (c) => {
     const user = await resolver(c);
     return c.json(user ? [...(c.get('tokenScopes') ?? [])] : null);

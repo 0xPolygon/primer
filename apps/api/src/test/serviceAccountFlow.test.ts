@@ -19,6 +19,7 @@ import { createServiceAccount, mintServiceAccountToken } from '../routes/service
 import { uploadFixture } from '../routes/upload.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { asUserJson } from './harness.ts';
 
 // A service token holds fewer than all the scopes.
@@ -46,7 +47,7 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
+      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
       authBaseUrl: BASE_URL,
       adminEmails: [ADMIN_EMAIL],
     }));
@@ -65,7 +66,7 @@ async function withBearerOnlyApp<T>(
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: makeBearerResolver(),
+      userResolver: makeBearerResolver({ db: getTestDatabase() }),
       authBaseUrl: BASE_URL,
     }));
     return await fn(app);

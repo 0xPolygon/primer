@@ -18,6 +18,7 @@ import { apiTokens, documents, users, versions } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { listKeys, provision, revokeKey } from './provision.ts';
 
 const ISSUER = 'https://idp.example.test';
@@ -37,7 +38,7 @@ async function withApp<T>(
       createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
-        userResolver: composeResolvers(makeBearerResolver(), makeOktaResolver({ cookieName: 'primer_sid' })),
+        userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() })),
         oktaAdapter: makeMockOktaAdapter({ claims }),
         authCookieName: 'primer_sid',
         authStateCookieName: 'primer_auth_state',

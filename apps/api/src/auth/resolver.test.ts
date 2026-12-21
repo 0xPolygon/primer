@@ -14,6 +14,7 @@ import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { mockMultiResolver, makeOktaResolver, MOCK_USER } from './resolver.ts';
 import { createSession, SESSION_TTL_MS } from './session.ts';
 
@@ -39,13 +40,13 @@ function makeReq(cookieHeader?: string) {
 
 describe('oktaResolver (real path via lookupSession)', () => {
   it('returns null when no cookie is present', async () => {
-    const resolver = makeOktaResolver({ cookieName: 'primer_sid' });
+    const resolver = makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() });
     const got = await makeReq().run(resolver);
     expect(got).toBeNull();
   });
 
   it('returns null when the cookie does not match a session', async () => {
-    const resolver = makeOktaResolver({ cookieName: 'primer_sid' });
+    const resolver = makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() });
     const got = await makeReq('primer_sid=does-not-exist').run(resolver);
     expect(got).toBeNull();
   });
@@ -57,9 +58,9 @@ describe('oktaResolver (real path via lookupSession)', () => {
       email: `${userId}@p.t`,
       displayName: userId,
     });
-    const { id } = await createSession({ userId, userAgent: null });
+    const { id } = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
 
-    const resolver = makeOktaResolver({ cookieName: 'primer_sid' });
+    const resolver = makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() });
     const got = await makeReq(`primer_sid=${id}`).run(resolver);
     expect(got).toBe(userId);
   });
@@ -74,16 +75,16 @@ describe('a sliding session keeps its cookie', () => {
       const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
-        userResolver: makeOktaResolver({ cookieName: 'primer_sid' }),
+        userResolver: makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() }),
       }));
-      const { id: freshId } = await createSession({ userId, userAgent: null });
+      const { id: freshId } = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
       const fresh = await app.request('/api/me', { headers: { cookie: `primer_sid=${freshId}` } });
       expect(fresh.status).toBe(200);
       expect(fresh.headers.get('set-cookie')).toBeNull();
 
       // A separate session, so the fresh request's background touch can't race this one.
       // Logged in 12 days ago: 2 days left, inside the slide threshold.
-      const { id } = await createSession({ userId, userAgent: null });
+      const { id } = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
       await db.update(sessions).set({ expiresAt: new Date(Date.now() + 2 * 24 * 3600_000) }).where(eq(sessions.id, id));
       const slid = await app.request('/api/me', { headers: { cookie: `primer_sid=${id}` } });
       expect(slid.status).toBe(200);

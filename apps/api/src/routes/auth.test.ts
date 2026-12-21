@@ -14,6 +14,7 @@ import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { decodeState } from './auth.ts';
 
 async function withAppForAuth<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
@@ -169,12 +170,12 @@ async function withAuthenticatedApp<T>(
       email: `${userId}@p.t`,
       displayName: userId,
     });
-    const { id: sid } = await createSession({ userId, userAgent: null });
+    const { id: sid } = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
 
     const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: makeOktaResolver({ cookieName: 'primer_sid' }),
+      userResolver: makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() }),
       oktaAdapter: makeMockOktaAdapter(),
       authCookieName: 'primer_sid',
       authStateCookieName: 'primer_auth_state',

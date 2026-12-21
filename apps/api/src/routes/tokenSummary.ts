@@ -1,6 +1,6 @@
+import type { Database } from '@primer/db';
 import type { z } from 'zod';
 
-import { desc, inArray, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type {
@@ -25,8 +25,6 @@ import { recheckAccess } from '../auth/revocation.ts';
 import { parseStoredScopes } from '../auth/scopes.ts';
 import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
 import { generateToken } from '../auth/tokens.ts';
-import { db } from '../db/client.ts';
-import { apiTokens } from '../db/schema.ts';
 
 export const MAX_ACTIVE_TOKENS_PER_USER = 25;
 /** A new key's expiry when the request names none (D5). */
@@ -68,21 +66,14 @@ export function toSummary(row: TokenRow): ApiTokenSummary {
   };
 }
 
-export async function listTokensForUser(userId: string): Promise<ApiTokenSummary[]> {
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const rows = (await db.execute(sql`
-    SELECT id,
-           name,
-           token_prefix AS "tokenPrefix",
-           scopes,
-           created_at AS "createdAt",
-           last_used_at AS "lastUsedAt",
-           expires_at AS "expiresAt",
-           revoked_at AS "revokedAt"
-    FROM api_tokens
-    WHERE user_id = ${userId}
-    ORDER BY created_at DESC
-  `)) as unknown as TokenRow[];
+export async function listTokensForUser({
+  apiTokens,
+  userId,
+}: {
+  apiTokens: Database['apiTokens'];
+  userId: string;
+}): Promise<ApiTokenSummary[]> {
+  const rows = await apiTokens.listTokensForUser({ userId });
   return rows.map(toSummary);
 }
 
@@ -90,24 +81,16 @@ export async function listTokensForUser(userId: string): Promise<ApiTokenSummary
  * The tokens of several users in one query, grouped by user id, newest first.
  * Every id in `userIds` gets an entry, empty when the user has no tokens.
  */
-export async function listTokensForUsers(userIds: string[]): Promise<Map<string, ApiTokenSummary[]>> {
+export async function listTokensForUsers({
+  apiTokens,
+  userIds,
+}: {
+  apiTokens: Database['apiTokens'];
+  userIds: string[];
+}): Promise<Map<string, ApiTokenSummary[]>> {
   const byUser = new Map<string, ApiTokenSummary[]>(userIds.map((id) => [id, []]));
   if (userIds.length === 0) return byUser;
-  const rows = await db
-    .select({
-      userId: apiTokens.userId,
-      id: apiTokens.id,
-      name: apiTokens.name,
-      tokenPrefix: apiTokens.tokenPrefix,
-      scopes: apiTokens.scopes,
-      createdAt: apiTokens.createdAt,
-      lastUsedAt: apiTokens.lastUsedAt,
-      expiresAt: apiTokens.expiresAt,
-      revokedAt: apiTokens.revokedAt,
-    })
-    .from(apiTokens)
-    .where(inArray(apiTokens.userId, userIds))
-    .orderBy(desc(apiTokens.createdAt));
+  const rows = await apiTokens.listTokensForUsers({ userIds });
   for (const row of rows) byUser.get(row.userId)?.push(toSummary(row));
   return byUser;
 }
@@ -167,27 +150,27 @@ export function resolveCreateToken(
  * is a service account and `scopes` add up to full access (D11). The plaintext
  * token in the result is shown to the caller exactly once and never stored.
  */
-export async function mintTokenForUser(
-  userId: string,
-  name: string,
-  scopes: ApiTokenScope[],
-  expiresAt: Date | null,
-): Promise<CreateTokenResponse | 'token_limit' | 'full_access_refused'> {
-  if (await refusesFullAccess(userId, scopes)) return 'full_access_refused';
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const countRows = (await db.execute(sql`
-    SELECT count(*)::int AS count
-    FROM api_tokens
-    WHERE user_id = ${userId} AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
-  `)) as unknown as { count: number }[];
-  if ((countRows[0]?.count ?? 0) >= MAX_ACTIVE_TOKENS_PER_USER) {
-    return 'token_limit';
-  }
+export async function mintTokenForUser({
+  users,
+  apiTokens,
+  userId,
+  name,
+  scopes,
+  expiresAt,
+}: {
+  users: Database['users'];
+  apiTokens: Database['apiTokens'];
+  userId: string;
+  name: string;
+  scopes: ApiTokenScope[];
+  expiresAt: Date | null;
+}): Promise<CreateTokenResponse | 'token_limit' | 'full_access_refused'> {
+  if (await refusesFullAccess({ users, userId, scopes })) return 'full_access_refused';
 
   const minted = generateToken();
   const id = uuidv7();
   const createdAt = new Date();
-  await db.insert(apiTokens).values({
+  const outcome = await apiTokens.mintForUser({
     id,
     userId,
     name,
@@ -196,7 +179,11 @@ export async function mintTokenForUser(
     scopes,
     createdAt,
     expiresAt,
+    maxActive: MAX_ACTIVE_TOKENS_PER_USER,
   });
+  if (outcome === 'token_limit') {
+    return 'token_limit';
+  }
 
   // CRITICAL: do NOT log the token plaintext, token hash, or response body.
   return {
@@ -219,20 +206,17 @@ export async function mintTokenForUser(
  * for that user (callers respond 404 — don't distinguish "not yours" from
  * "doesn't exist"). Idempotent: revoking an already-revoked token succeeds.
  */
-export async function revokeTokenForUser(userId: string, id: string): Promise<boolean> {
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const rows = (await db.execute(sql`
-    SELECT id, token_hash AS "tokenHash" FROM api_tokens
-    WHERE id = ${id} AND user_id = ${userId}
-    LIMIT 1
-  `)) as unknown as { id: string; tokenHash: string }[];
-  if (rows.length === 0) return false;
-
-  await db.execute(sql`
-    UPDATE api_tokens
-    SET revoked_at = now()
-    WHERE id = ${id} AND user_id = ${userId} AND revoked_at IS NULL
-  `);
-  await recheckAccess({ credentialHash: rows[0].tokenHash });
+export async function revokeTokenForUser({
+  apiTokens,
+  userId,
+  tokenId,
+}: {
+  apiTokens: Database['apiTokens'];
+  userId: string;
+  tokenId: string;
+}): Promise<boolean> {
+  const revoked = await apiTokens.revokeTokenForUser({ userId, tokenId });
+  if (revoked === null) return false;
+  await recheckAccess({ credentialHash: revoked.tokenHash });
   return true;
 }

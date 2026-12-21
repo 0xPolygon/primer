@@ -1,7 +1,5 @@
 import type { Hono } from 'hono';
 
-import { sql } from 'drizzle-orm';
-
 import { AuthCallbackQuery, AuthStateCookie, ReturnTo } from '@polygonlabs/primer-api-types';
 
 import type { AppDeps, AppVariables } from '../app.ts';
@@ -11,8 +9,7 @@ import type { Refusal } from '../lib/validate.ts';
 import { serializeCookie, parseCookie, sessionCookieOpts } from '../auth/cookies.ts';
 import { makeDisabledOktaAdapter  } from '../auth/okta.ts';
 import { claimMarksServiceAccount } from '../auth/serviceAccountClaim.ts';
-import { createSession, deleteSession } from '../auth/session.ts';
-import { db } from '../db/client.ts';
+import { createSession } from '../auth/session.ts';
 import { validate } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 import { SERVICE_ACCOUNT_ID_PREFIX } from './serviceAccounts.ts';
@@ -106,37 +103,25 @@ export function registerAuthRoutes(
     }
 
     // Upsert user. The claim only ever sets is_service_account: a sign-in without it, or
-    // after the setting is removed, leaves an existing flag alone. `prior` reads the row as
-    // it was before this statement, so the false-to-true change is known without a second query.
+    // after the setting is removed, leaves an existing flag alone. The flag before the
+    // statement is read in the same statement, so the false-to-true change is known
+    // without a second query.
     const markAsServiceAccount = claimMarksServiceAccount(
       claims.serviceAccountClaim,
       deps.serviceAccountClaim,
     );
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const upserted = (await db.execute(sql`
-      WITH prior AS (
-        SELECT is_service_account FROM users WHERE id = ${claims.sub}
-      ),
-      upserted AS (
-        INSERT INTO users (id, email, display_name, is_service_account)
-        VALUES (${claims.sub}, ${claims.email}, ${claims.name}, ${markAsServiceAccount})
-        ON CONFLICT (id)
-        DO UPDATE SET
-          email = EXCLUDED.email,
-          display_name = EXCLUDED.display_name,
-          is_service_account = users.is_service_account OR EXCLUDED.is_service_account
-        RETURNING is_service_account
-      )
-      SELECT upserted.is_service_account AS is_service_account,
-             COALESCE((SELECT is_service_account FROM prior), false) AS was_service_account
-      FROM upserted
-    `)) as unknown as Array<{ is_service_account: boolean; was_service_account: boolean }>;
-    if (upserted[0]?.is_service_account && !upserted[0].was_service_account) {
+    const flags = await deps.db.users.upsertFromSignIn({
+      id: claims.sub,
+      email: claims.email,
+      displayName: claims.name,
+      markAsServiceAccount,
+    });
+    if (flags?.isServiceAccount && !flags.wasServiceAccount) {
       logger.info({ userId: claims.sub }, 'sign-in flagged the user as a service account');
     }
 
     const userAgent = c.req.header('user-agent') ?? null;
-    const { id: sid, expiresAt } = await createSession({ userId: claims.sub, userAgent });
+    const { id: sid, expiresAt } = await createSession({ sessions: deps.db.sessions, userId: claims.sub, userAgent });
 
     const maxAgeSec = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
     const sessionCookie = serializeCookie(sessionCookieName, sid, sessionCookieOpts(maxAgeSec));
@@ -151,7 +136,7 @@ export function registerAuthRoutes(
     const cookieHeader = c.req.header('cookie') ?? null;
     const sid = parseCookie(cookieHeader, sessionCookieName);
     if (sid) {
-      await deleteSession(sid);
+      await deps.db.sessions.deleteSession({ sessionId: sid });
     }
     // Resolving this request may have slid the session; the sign-out must not
     // send its cookie back after clearing it.

@@ -11,6 +11,7 @@ import { sessions, users } from '../../db/schema.ts';
 import { NoopNotifier } from '../../notifications/notifier.ts';
 import { FilesystemStorage } from '../../storage/filesystem.ts';
 import { testAppDeps } from '../../test/appDeps.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { composeResolvers, makeBearerResolver } from '../bearer.ts';
 import { makeOktaResolver } from '../resolver.ts';
 import { makeOAuthBearerResolver } from './bearer.ts';
@@ -30,8 +31,8 @@ export async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(
         makeOAuthBearerResolver(),
-        makeBearerResolver(),
-        makeOktaResolver({ cookieName: 'primer_sid' }),
+        makeBearerResolver({ db: getTestDatabase() }),
+        makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() }),
       ),
       authBaseUrl: ISSUER,
     }));
