@@ -3,16 +3,7 @@ import { describe, it, expect } from 'vitest';
 import type {Visibility, EffectiveRole} from './permissions.ts';
 
 import { canWriteEvents } from './events.ts';
-import {
-  effectiveRole,
-  canRead,
-  canComment,
-  canEdit,
-  canManage, loadCollaboratorRole, loadCollaboratorRoles
-
-
-
-} from './permissions.ts';
+import { effectiveRole, canRead, canComment, canEdit, canManage } from './permissions.ts';
 
 describe('effectiveRole', () => {
   const doc = { uploaderId: 'owner-1', visibility: 'org' as Visibility };
@@ -125,7 +116,7 @@ describe('loadCollaboratorRole', () => {
     await seedUser('perm-owner');
     await seedUser('perm-other');
     const docId = await seedDoc('perm-owner');
-    const role = await loadCollaboratorRole(getTestDatabase().collaborators, docId, 'perm-other');
+    const role = await getTestDatabase().collaborators.loadCollaboratorRole({ documentId: docId, userId: 'perm-other' });
     expect(role).toBeNull();
   });
 
@@ -140,7 +131,7 @@ describe('loadCollaboratorRole', () => {
       role: 'editor',
       grantedBy: 'perm-owner',
     });
-    const role = await loadCollaboratorRole(getTestDatabase().collaborators, docId, 'perm-editor');
+    const role = await getTestDatabase().collaborators.loadCollaboratorRole({ documentId: docId, userId: 'perm-editor' });
     expect(role).toBe('editor');
   });
 
@@ -155,7 +146,7 @@ describe('loadCollaboratorRole', () => {
       role: 'responder',
       grantedBy: 'perm-owner',
     });
-    const role = await loadCollaboratorRole(getTestDatabase().collaborators, docId, 'perm-responder');
+    const role = await getTestDatabase().collaborators.loadCollaboratorRole({ documentId: docId, userId: 'perm-responder' });
     expect(role).toBe('responder');
   });
 });
@@ -171,14 +162,14 @@ describe('loadCollaboratorRoles (bulk)', () => {
       { id: uuidv7(), documentId: docA, userId: 'perm-both', role: 'editor', grantedBy: 'perm-owner' },
       { id: uuidv7(), documentId: docB, userId: 'perm-both', role: 'commenter', grantedBy: 'perm-owner' },
     ] });
-    const roles = await loadCollaboratorRoles(getTestDatabase().collaborators, [docA, docB, docC], 'perm-both');
+    const roles = await getTestDatabase().collaborators.loadCollaboratorRoles({ documentIds: [docA, docB, docC], userId: 'perm-both' });
     expect(roles.get(docA)).toBe('editor');
     expect(roles.get(docB)).toBe('commenter');
     expect(roles.has(docC)).toBe(false);
   });
 
   it('returns an empty map when the id list is empty', async () => {
-    const roles = await loadCollaboratorRoles(getTestDatabase().collaborators, [], 'perm-owner');
+    const roles = await getTestDatabase().collaborators.loadCollaboratorRoles({ documentIds: [], userId: 'perm-owner' });
     expect(roles.size).toBe(0);
   });
 });

@@ -12,10 +12,7 @@ import type { Refusal } from '../lib/validate.ts';
 
 import { parseCookie, serializeCookie } from '../auth/cookies.ts';
 import { issueOtp, verifyOtp } from '../external/otp.ts';
-import {
-  createViewerSession, lookupViewerSession,
-  VIEWER_COOKIE_NAME, VIEWER_SESSION_TTL_MS,
-} from '../external/session.ts';
+import { createViewerSession, VIEWER_COOKIE_NAME, VIEWER_SESSION_TTL_MS } from '../external/session.ts';
 import { checkRateLimit } from '../lib/rateLimiter.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
@@ -60,7 +57,7 @@ export function registerExternalShareRoutes(
 
   app.get('/api/share/:shareToken/session', async (c) => {
     const sid = viewerSessionId(c);
-    const ctx = sid ? await lookupViewerSession(deps.db.externalShares, sid, c.req.param('shareToken')) : null;
+    const ctx = sid ? await deps.db.externalShares.lookupViewerSession({ sessionId: sid, shareToken: c.req.param('shareToken') }) : null;
     // Identical response for invalid token and valid-but-unauthenticated:
     // no token-validity oracle, no title before verification.
     if (!ctx) return c.json({ authenticated: false });
@@ -157,7 +154,7 @@ export function registerExternalShareRoutes(
   app.get('/api/share/:shareToken/content', async (c) => {
     const shareToken = c.req.param('shareToken');
     const sid = viewerSessionId(c);
-    const ctx = sid ? await lookupViewerSession(deps.db.externalShares, sid, shareToken) : null;
+    const ctx = sid ? await deps.db.externalShares.lookupViewerSession({ sessionId: sid, shareToken }) : null;
     if (!ctx || ctx.share.publishedVersionId === null) {
       // Not authenticated / expired / revoked / nothing published: back to
       // the branded landing page, which shows the right state.

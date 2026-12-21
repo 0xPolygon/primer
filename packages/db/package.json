@@ -5,9 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing/index.ts",
-    "./legacy": "./src/legacy.ts"
-  },
+    "./testing": "./src/testing/index.ts"  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

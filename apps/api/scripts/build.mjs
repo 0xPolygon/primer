@@ -50,7 +50,7 @@ await build({
 
 await build({
   ...common,
-  entryPoints: [resolve(apiRoot, 'src/db/migrate.ts')],
+  entryPoints: [resolve(apiRoot, 'src/migrate.ts')],
   outfile: resolve(apiRoot, 'dist/db/migrate.js'),
 });
 

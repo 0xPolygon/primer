@@ -12,14 +12,7 @@ import type { AppVariables, AppDeps } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import {
-
-  effectiveRole,
-  canRead,
-  canComment,
-  loadCollaboratorRole,
-  mayEditComment
-} from '../lib/permissions.ts';
+import { effectiveRole, canRead, canComment, mayEditComment } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
@@ -125,7 +118,7 @@ export function registerCommentRoutes(
     const ctx = await loadDocContextForThread(deps.db.threads, threadId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: ctx.docId, userId: user.id });
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canComment(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -197,7 +190,7 @@ export function registerCommentRoutes(
     const ctx = await loadDocContextForComment(deps.db.comments, commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: ctx.docId, userId: user.id });
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -268,7 +261,7 @@ export function registerCommentRoutes(
     const ctx = await loadDocContextForComment(deps.db.comments, commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: ctx.docId, userId: user.id });
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
     const existing = await deps.db.comments.findById({ commentId });
@@ -303,7 +296,7 @@ export function registerCommentRoutes(
     const ctx = await loadDocContextForComment(deps.db.comments, commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: ctx.docId, userId: user.id });
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 

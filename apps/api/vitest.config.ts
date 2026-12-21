@@ -55,9 +55,9 @@ export default defineConfig(
           setupFiles: ['src/testing/setup.ts'],
           coverage: { enabled: false },
           // Force every test against the separate test database (see design spec).
-          // The db client module reads DATABASE_URL at import time; vitest sets these
-          // before any test file is loaded, so this guarantees no test ever talks to
-          // the dev database.
+          // The test database is built from DATABASE_URL; vitest sets it before any
+          // test file is loaded, so this guarantees no test ever talks to the dev
+          // database.
           env: {
             DATABASE_URL: testDatabaseUrl(),
           },

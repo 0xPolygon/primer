@@ -54,18 +54,14 @@ export function registerOAuthRegistrationRoute<E extends Env>(app: Hono<E>, opts
 
     const client = await createClient({ clients: opts.db.oauth.clients, clientName, redirectUris, grantTypes });
 
-    const createdAtTime = typeof client.createdAt === 'string'
-      ? new Date(client.createdAt).getTime()
-      : client.createdAt.getTime();
-
-    return c.json(
+        return c.json(
       {
         client_id: client.clientId,
         client_name: client.clientName,
         redirect_uris: client.redirectUris,
         grant_types: client.grantTypes,
         token_endpoint_auth_method: client.tokenEndpointAuthMethod,
-        client_id_issued_at: Math.floor(createdAtTime / 1000),
+        client_id_issued_at: Math.floor(client.createdAt.getTime() / 1000),
       },
       201,
     );

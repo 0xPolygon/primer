@@ -27,7 +27,7 @@ import { asUser, asUserJson } from '../test/harness.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { composeResolvers, makeBearerResolver } from './bearer.ts';
 import { mockMultiResolver } from './resolver.ts';
-import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseStoredScopes } from './scopes.ts';
+import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute } from './scopes.ts';
 
 const db = getTestDatabase();
 
@@ -204,19 +204,6 @@ describe('scope bundles', () => {
 
   it('give every MCP tool a scope decision', () => {
     for (const name of TOOL_NAMES) expect(TOOL_SCOPES[name]).not.toBeUndefined();
-  });
-});
-
-describe('parseStoredScopes', () => {
-  it('keeps recognised scopes in canonical order and drops the rest', () => {
-    expect(parseStoredScopes(['users:read', 'documents:read', 'users:read', 'decide'])).toEqual([
-      'documents:read',
-      'users:read',
-    ]);
-  });
-
-  it.each([[null], [[]], [['bogus']], ['documents:read']])('reads %j as nothing, which the resolvers refuse', (raw) => {
-    expect(parseStoredScopes(raw)).toEqual([]);
   });
 });
 

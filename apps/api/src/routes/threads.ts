@@ -11,7 +11,7 @@ import type { AppVariables, AppDeps } from '../app.ts';
 import type { Visibility } from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import { effectiveRole, canRead, canComment, loadCollaboratorRole } from '../lib/permissions.ts';
+import { effectiveRole, canRead, canComment } from '../lib/permissions.ts';
 import { viaDTO } from '../lib/provenance.ts';
 import { createThread } from '../lib/threads.ts';
 import { validateJsonBody } from '../lib/validate.ts';
@@ -124,7 +124,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForVersion(deps.db.threads, versionId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: ctx.docId, userId: user.id });
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -166,7 +166,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForVersion(deps.db.threads, versionId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: ctx.docId, userId: user.id });
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canComment(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -253,7 +253,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForThread(deps.db.threads, threadId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: ctx.docId, userId: user.id });
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
@@ -273,7 +273,7 @@ export function registerThreadRoutes(
     const ctx = await loadDocContextForThread(deps.db.threads, threadId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: ctx.docId, userId: user.id });
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 

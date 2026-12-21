@@ -1,5 +1,3 @@
-import type { Database } from '@primer/db';
-
 import type { ApiTokenScope, CollaboratorRole, Provenance } from '@polygonlabs/primer-api-types';
 
 // Re-exported so existing importers (notifier, collaborators routes) keep
@@ -70,20 +68,4 @@ export function resolveCreateVisibility(
   if (requested !== 'org') return 'private';
   const allowed = scopes?.includes('documents:publish') || scopes?.includes('documents:create_org');
   return allowed ? 'org' : { missing: 'documents:publish' };
-}
-
-export async function loadCollaboratorRole(
-  collaborators: Database['collaborators'],
-  docId: string,
-  userId: string,
-): Promise<CollaboratorRole | null> {
-  return collaborators.loadCollaboratorRole({ documentId: docId, userId });
-}
-
-export async function loadCollaboratorRoles(
-  collaborators: Database['collaborators'],
-  docIds: string[],
-  userId: string,
-): Promise<Map<string, CollaboratorRole>> {
-  return collaborators.loadCollaboratorRoles({ documentIds: docIds, userId });
 }

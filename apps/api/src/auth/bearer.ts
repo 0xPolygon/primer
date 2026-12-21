@@ -1,11 +1,12 @@
 import type { Database } from '@primer/db';
 
+import { decodeScopes } from '@primer/db';
+
 import { BearerAuthorization } from '@polygonlabs/primer-api-types';
 
 import type { UserResolver } from './resolver.ts';
 
 import { keyProvenance } from '../lib/provenance.ts';
-import { parseStoredScopes } from './scopes.ts';
 import { hashToken, TOKEN_PREFIX } from './tokens.ts';
 
 /**
@@ -39,7 +40,7 @@ export function makeBearerResolver(opts: { db: Database }): UserResolver {
     const tokenHash = hashToken(token);
     const row = await opts.db.apiTokens.findLiveByHash({ tokenHash });
     if (!row) return null;
-    const scopes = parseStoredScopes(row.scopes);
+    const scopes = decodeScopes(row.scopes);
     if (scopes.length === 0) return null;
 
     touchTokenLastUsed({ apiTokens: opts.db.apiTokens, tokenId: row.tokenId });

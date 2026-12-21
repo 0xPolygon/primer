@@ -2,10 +2,7 @@ import type { Hono } from 'hono';
 
 import type { AppVariables, AppDeps } from '../app.ts';
 
-import {
-  canRead, effectiveRole, loadCollaboratorRole
-
-} from '../lib/permissions.ts';
+import { canRead, effectiveRole } from '../lib/permissions.ts';
 
 export const ARTIFACT_CSP = [
   "default-src 'none'",
@@ -54,7 +51,7 @@ export function registerVersionContentRoute(
     }
 
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, versionWithDoc.documentId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: versionWithDoc.documentId, userId: user.id });
     const eff = effectiveRole(versionWithDoc, user.id, collabRole);
     if (!canRead(versionWithDoc.visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);

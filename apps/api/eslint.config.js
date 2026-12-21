@@ -80,16 +80,6 @@ export default defineConfig([
     }
   },
   {
-    // TEMPORARY: these four files are the legacy database scaffolding and
-    // still import the driver directly. Removing them removes this block.
-    files: [
-      'src/db/{client,schema}.ts',
-      'src/db/{client,schema}.test.ts',
-      'src/lib/events.ts'
-    ],
-    rules: { 'no-restricted-imports': 'off' }
-  },
-  {
     // Config files outside the package tsconfig that the project service
     // cannot otherwise parse.
     files: ['**/*.ts'],

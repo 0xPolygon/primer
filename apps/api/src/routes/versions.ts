@@ -9,10 +9,7 @@ import type { AppDeps, AppVariables } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import {
-  canRead, canEdit, effectiveRole, loadCollaboratorRole
-
-} from '../lib/permissions.ts';
+import { canRead, canEdit, effectiveRole } from '../lib/permissions.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 
 // What a refused note edit receives: the literals the route has always sent.
@@ -43,7 +40,7 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>, de
     if (!row) return c.json({ error: 'not_found' }, 404);
     if (row.documentDeletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, row.documentId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: row.documentId, userId: user.id });
     const eff = effectiveRole(
       { uploaderId: row.uploaderId, visibility: row.visibility as Visibility },
       user.id,

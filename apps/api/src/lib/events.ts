@@ -18,14 +18,9 @@ import type { z } from 'zod';
 // the owner sets through the collaborators API (`routes/collaborators.ts`);
 // Primer never reads a role, grant or permission out of a payload, so no page
 // can widen its own or anyone's access by submitting one.
-import { sql } from 'drizzle-orm';
-
 import type { EventAudience,
   EventInput,
-  EventRowDTO,
-  PrimerEventPayloads,
-  PrimerEventType,
-  RecordPerson } from '@polygonlabs/primer-api-types';
+  EventRowDTO } from '@polygonlabs/primer-api-types';
 
 import {
   EventIdCursor,
@@ -37,18 +32,9 @@ import {
   SendEventsRequest,
 } from '@polygonlabs/primer-api-types';
 
-import type { AuthUser } from '../app.ts';
 import type {EffectiveRole, Visibility} from './permissions.ts';
 
-import { db } from '../db/client.ts';
-import { events } from '../db/schema.ts';
-import {
-  canRead,
-  effectiveRole,
-  loadCollaboratorRole
-
-
-} from './permissions.ts';
+import { canRead, effectiveRole } from './permissions.ts';
 import { viaDTO } from './provenance.ts';
 
 export const DEFAULT_EVENTS_PAGE_SIZE = 100;
@@ -149,7 +135,7 @@ export async function gateEventAccess({
 }): Promise<EventAccessGate> {
   const doc = await loadEventDocContext({ documents, documentId });
   if (!doc) return { status: 'not_found' };
-  const collabRole = await loadCollaboratorRole(collaborators, documentId, userId);
+  const collabRole = await collaborators.loadCollaboratorRole({ documentId, userId });
   const eff = effectiveRole(
     { uploaderId: doc.uploaderId, visibility: doc.visibility },
     userId,
@@ -288,7 +274,7 @@ export function validateEventBatch(raw: unknown): BatchValidation {
   return { ok: true, events: toValidatedEvents(parsed.data.events) };
 }
 
-// ───────────────────────── Insert (atomic batch) ─────────────────────────
+// ───────────────────────── Stored event rows ─────────────────────────
 
 /** An event row the way the server holds it. The audience column is validated
  *  on write, so the server's own rows carry the closed `EventAudience`; the
@@ -317,103 +303,6 @@ export function rowToDTO(r: StoredEventRow): EventRow {
   // optional field — consumers key on id, never on this).
   if (r.versionId !== null) dto.versionId = r.versionId;
   return dto;
-}
-
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-async function insertRows(
-  tx: Tx,
-  documentId: string,
-  author: AuthUser,
-  batch: Pick<ValidatedEvent, 'namespace' | 'type' | 'audience' | 'payloadJson' | 'versionId'>[],
-): Promise<EventRow[]> {
-  const viaJson = JSON.stringify(author.via);
-  const rows: EventRow[] = [];
-  for (const ev of batch) {
-    const [row] = await tx
-      .insert(events)
-      .values({
-        documentId,
-        versionId: ev.versionId,
-        authorId: author.id,
-        audience: ev.audience,
-        namespace: ev.namespace,
-        type: ev.type,
-        payload: sql`${ev.payloadJson}::jsonb`,
-        via: sql`${viaJson}::jsonb`,
-      })
-      .returning({
-        id: events.id,
-        documentId: events.documentId,
-        versionId: events.versionId,
-        authorId: events.authorId,
-        audience: events.audience,
-        namespace: events.namespace,
-        type: events.type,
-        // Plain SQL keeps the value the driver parsed; the jsonb column's
-        // decoder would parse a JSON-string payload a second time.
-        payload: sql`${events.payload}`,
-        createdAt: events.createdAt,
-        via: events.via,
-      });
-    rows.push(rowToDTO(row));
-  }
-  return rows;
-}
-
-// ───────────────────────── The write record (D7) ─────────────────────────
-// A change to who can see or do something, and every other write whose
-// record no returned column carries, is recorded as one event in the
-// server-only `primer` namespace, carrying `via`. Audience `author`: the
-// acting principal and the document owner read it.
-
-export interface ChangeRecord<T extends PrimerEventType = PrimerEventType> {
-  documentId: string;
-  /** The version the change concerns, when there is one. */
-  versionId?: string;
-  type: T;
-  payload: PrimerEventPayloads[T];
-}
-
-/** A person as a record names them. */
-export function recordPerson(u: { id: string; email: string; displayName: string }): RecordPerson {
-  return { id: u.id, email: u.email, name: u.displayName };
-}
-
-export type RecordChange = <T extends PrimerEventType>(record: ChangeRecord<T>) => void;
-
-/** Runs `fn` in a transaction and writes the records it adds in that same
- *  transaction, so a change never commits without its record. Open streams
- *  get the rows after commit. */
-export async function transactionWithRecord<T>(
-  author: AuthUser,
-  fn: (tx: Tx, record: RecordChange) => Promise<T>,
-): Promise<T> {
-  let records: ChangeRecord[] = [];
-  let written: EventRow[] = [];
-  const value = await db.transaction(async (tx) => {
-    records = [];
-    written = [];
-    const result = await fn(tx, (r) => {
-      records.push(r as ChangeRecord);
-    });
-    for (const r of records) {
-      written.push(
-        ...(await insertRows(tx, r.documentId, author, [
-          {
-            namespace: PRIMER_EVENT_NAMESPACE,
-            type: r.type,
-            audience: 'author',
-            payloadJson: JSON.stringify(r.payload),
-            versionId: r.versionId ?? null,
-          },
-        ])),
-      );
-    }
-    return result;
-  });
-  for (const row of written) publishDocEvents(row.documentId, [row]);
-  return value;
 }
 
 // ───────────────────────── Filters ─────────────────────────

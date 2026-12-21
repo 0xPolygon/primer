@@ -7,12 +7,7 @@ import type { AppDeps, AppVariables } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import {
-  canRead,
-  effectiveRole,
-  loadCollaboratorRole
-
-} from '../lib/permissions.ts';
+import { canRead, effectiveRole } from '../lib/permissions.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 
 // A body that is not JSON, is not an object, or lacks a string-or-null
@@ -23,7 +18,7 @@ async function canReadDoc(db: Database, docId: string, userId: string): Promise<
   const doc = await db.documents.findAccessFields({ documentId: docId });
   if (!doc || doc.deletedAt !== null) return false;
   const visibility: Visibility = doc.visibility;
-  const collabRole = await loadCollaboratorRole(db.collaborators, docId, userId);
+  const collabRole = await db.collaborators.loadCollaboratorRole({ documentId: docId, userId });
   const eff = effectiveRole({ uploaderId: doc.uploaderId, visibility }, userId, collabRole);
   return canRead(visibility, eff);
 }

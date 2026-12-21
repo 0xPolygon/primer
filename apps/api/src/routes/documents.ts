@@ -17,10 +17,7 @@ import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
 import { hasScope, insufficientScope } from '../auth/scopes.ts';
-import {
-  canRead, canEdit, canManage, effectiveRole, loadCollaboratorRole
-
-} from '../lib/permissions.ts';
+import { canRead, canEdit, canManage, effectiveRole } from '../lib/permissions.ts';
 import { validate, validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
@@ -70,7 +67,7 @@ export function registerDocumentRoutes(
     }
 
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(doc, user.id, collabRole);
     if (!canRead(doc.visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -140,7 +137,7 @@ export function registerDocumentRoutes(
     if (!existing) return c.json({ error: 'not_found' }, 404);
     if (existing.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existing, user.id, collabRole);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -189,7 +186,7 @@ export function registerDocumentRoutes(
     const existing = await deps.db.documents.findAccessFields({ documentId: docId });
     if (!existing) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existing, user.id, collabRole);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -211,7 +208,7 @@ export function registerDocumentRoutes(
     const existing = await deps.db.documents.findById({ documentId: docId });
     if (!existing) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existing, user.id, collabRole);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -257,7 +254,7 @@ export function registerDocumentRoutes(
     if (!existingDoc) return c.json({ error: 'not_found' }, 404);
     if (existingDoc.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existingDoc, user.id, collabRole);
     if (!canRead(existingDoc.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -287,7 +284,7 @@ export function registerDocumentRoutes(
     if (!existingDoc) return c.json({ error: 'not_found' }, 404);
     if (existingDoc.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(deps.db.collaborators, docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existingDoc, user.id, collabRole);
     if (!canRead(existingDoc.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);

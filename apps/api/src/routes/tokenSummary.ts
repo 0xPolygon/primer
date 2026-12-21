@@ -1,6 +1,7 @@
 import type { Database } from '@primer/db';
 import type { z } from 'zod';
 
+import { decodeScopes } from '@primer/db';
 import { v7 as uuidv7 } from 'uuid';
 
 import type {
@@ -22,7 +23,6 @@ import {
 import type { Refusal } from '../lib/validate.ts';
 
 import { recheckAccess } from '../auth/revocation.ts';
-import { parseStoredScopes } from '../auth/scopes.ts';
 import { refusesFullAccess } from '../auth/serviceAccountRule.ts';
 import { generateToken } from '../auth/tokens.ts';
 
@@ -58,7 +58,7 @@ export function toSummary(row: TokenRow): ApiTokenSummary {
     id: row.id,
     name: row.name,
     tokenPrefix: row.tokenPrefix,
-    scopes: parseStoredScopes(row.scopes),
+    scopes: decodeScopes(row.scopes),
     createdAt: toIso(row.createdAt),
     lastUsedAt: toIsoNullable(row.lastUsedAt),
     expiresAt: toIsoNullable(row.expiresAt),

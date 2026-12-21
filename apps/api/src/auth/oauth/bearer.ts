@@ -1,11 +1,12 @@
 import type { Database } from '@primer/db';
 
+import { decodeScopes } from '@primer/db';
+
 import { BearerAuthorization } from '@polygonlabs/primer-api-types';
 
 import type { UserResolver } from '../resolver.ts';
 
 import { grantProvenance } from '../../lib/provenance.ts';
-import { parseStoredScopes } from '../scopes.ts';
 import { grantLabel, touchGrant } from './grants.ts';
 import { ACCESS_TOKEN_PREFIX, hashHex } from './tokens.ts';
 
@@ -34,8 +35,8 @@ export function makeOAuthBearerResolver(opts: { db: Database }): UserResolver {
     // The lookup joins the grant, so a token it finds always names one.
     if (row.grantId === null) return null;
 
-    const tokenScopes = parseStoredScopes(row.tokenScopes);
-    const scopes = parseStoredScopes(row.grantScopes).filter((s) => tokenScopes.includes(s));
+    const tokenScopes = decodeScopes(row.tokenScopes);
+    const scopes = decodeScopes(row.grantScopes).filter((s) => tokenScopes.includes(s));
     if (scopes.length === 0) return null;
     const label = grantLabel({ label: row.grantLabel, clientName: row.clientName });
     const via = grantProvenance(row.userId, { id: row.grantId, label });

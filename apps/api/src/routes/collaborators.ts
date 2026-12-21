@@ -11,14 +11,7 @@ import type { AppVariables, AppDeps } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import {
-  canManage,
-  canRead,
-  effectiveRole,
-  loadCollaboratorRole
-
-
-} from '../lib/permissions.ts';
+import { canManage, canRead, effectiveRole } from '../lib/permissions.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 
@@ -37,7 +30,7 @@ async function loadDocForManage(
   if (!row) return { status: 'not_found' };
   if (row.deletedAt !== null) return { status: 'not_found' };
 
-  const collabRole = await loadCollaboratorRole(db.collaborators, docId, userId);
+  const collabRole = await db.collaborators.loadCollaboratorRole({ documentId: docId, userId });
   const eff = effectiveRole(
     { uploaderId: row.uploaderId, visibility: row.visibility as Visibility },
     userId,

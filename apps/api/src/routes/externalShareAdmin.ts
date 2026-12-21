@@ -15,11 +15,8 @@ import type { AppVariables, AppDeps } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import { deleteSessionsForRecipient, deleteSessionsForShare } from '../external/session.ts';
 import { generateShareToken } from '../external/tokens.ts';
-import {
-  canManage, canRead, effectiveRole, loadCollaboratorRole
-} from '../lib/permissions.ts';
+import { canManage, canRead, effectiveRole } from '../lib/permissions.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 
@@ -41,7 +38,7 @@ async function loadDocForManage(
 ): Promise<{ status: 'not_found' } | { status: 'forbidden' } | { status: 'ok' }> {
   const row = await db.documents.findAccessFields({ documentId: docId });
   if (!row || row.deletedAt !== null) return { status: 'not_found' };
-  const collabRole = await loadCollaboratorRole(db.collaborators, docId, userId);
+  const collabRole = await db.collaborators.loadCollaboratorRole({ documentId: docId, userId });
   const eff = effectiveRole(
     { uploaderId: row.uploaderId, visibility: row.visibility as Visibility },
     userId,
@@ -130,7 +127,7 @@ export function registerExternalShareAdminRoutes(
     if (!share) return c.json({ error: 'not_found' }, 404);
 
     await deps.db.externalShares.revokeShare({ shareId: share.id, documentId: docId, revokedAt: new Date(), author: user });
-    await deleteSessionsForShare(deps.db.externalShares, share.id);
+    await deps.db.externalShares.deleteSessionsForShare({ shareId: share.id });
     logger.info({ docId, shareId: share.id }, 'external share revoked');
     return c.json({ ok: true });
   });
@@ -192,7 +189,7 @@ export function registerExternalShareAdminRoutes(
       author: user,
     });
     if (!removed) return c.json({ error: 'not_found' }, 404);
-    await deleteSessionsForRecipient(deps.db.externalShares, recipientId);
+    await deps.db.externalShares.deleteSessionsForRecipient({ recipientId });
     return c.json({ ok: true });
   });
 

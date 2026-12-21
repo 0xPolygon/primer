@@ -1,4 +1,4 @@
-import '../env.ts';
+import './env.ts';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const builtFolder = resolve(here, '../drizzle');
 const migrationsFolder = existsSync(builtFolder)
   ? builtFolder
-  : resolve(here, '../../../../packages/db/drizzle');
+  : resolve(here, '../../../packages/db/drizzle');
 
 await migrateDatabase({ url, migrationsFolder });
 console.log('Migrations applied.');
