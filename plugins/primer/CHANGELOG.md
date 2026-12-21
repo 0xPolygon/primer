@@ -1,5 +1,11 @@
 # @polygonlabs/plugin-primer
 
+## 2.2.7
+
+### Patch Changes
+
+- [#200](https://github.com/0xPolygon/primer/pull/200) [`fd583ba`](https://github.com/0xPolygon/primer/commit/fd583ba0bbf518d56e3a13cf8edc9fdfaf640d7f) Thanks [@maxsam4](https://github.com/maxsam4)! - The Primer skill now documents scopes, `visibility` on create (private by default, `org` when the person asks or the document is clearly for the team) and the `Primer-Agent` header.
+
 ## 2.2.6
 
 ### Patch Changes
