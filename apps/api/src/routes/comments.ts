@@ -1,7 +1,7 @@
+import type { Database } from '@primer/db';
 import type { Hono } from 'hono';
 import type { z } from 'zod';
 
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type { CommentDTO, Provenance, ThreadDTO } from '@polygonlabs/primer-api-types';
@@ -12,9 +12,6 @@ import type { AppVariables, AppDeps } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import { db } from '../db/client.ts';
-import { threads, comments, users } from '../db/schema.ts';
-import { transactionWithRecord } from '../lib/events.ts';
 import {
 
   effectiveRole,
@@ -29,48 +26,27 @@ import { logger } from '../logger.ts';
 import { mentionsRefusal, validateAndCleanMentions } from '../notifications/mentions.ts';
 
 async function loadDocContextForThread(
+  threads: Database['threads'],
   threadId: string,
 ): Promise<
   | { ok: false }
   | { ok: true; docId: string; uploaderId: string; visibility: Visibility }
 > {
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const [r] = (await db.execute(sql`
-    SELECT d.id AS "docId", d.uploader_id AS "uploaderId",
-           d.visibility AS "visibility", d.deleted_at AS "deletedAt"
-    FROM threads t
-    INNER JOIN versions v ON v.id = t.version_id
-    INNER JOIN documents d ON d.id = v.document_id
-    WHERE t.id = ${threadId}
-    LIMIT 1
-  `)) as unknown as {
-    docId: string; uploaderId: string; visibility: Visibility; deletedAt: Date | null;
-  }[];
+  const r = await threads.findDocumentAccess({ threadId });
   if (!r || r.deletedAt !== null) return { ok: false };
-  return { ok: true, docId: r.docId, uploaderId: r.uploaderId, visibility: r.visibility };
+  return { ok: true, docId: r.documentId, uploaderId: r.uploaderId, visibility: r.visibility };
 }
 
 async function loadDocContextForComment(
+  comments: Database['comments'],
   commentId: string,
 ): Promise<
   | { ok: false }
   | { ok: true; docId: string; uploaderId: string; visibility: Visibility }
 > {
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const [r] = (await db.execute(sql`
-    SELECT d.id AS "docId", d.uploader_id AS "uploaderId",
-           d.visibility AS "visibility", d.deleted_at AS "deletedAt"
-    FROM comments c
-    INNER JOIN threads t ON t.id = c.thread_id
-    INNER JOIN versions v ON v.id = t.version_id
-    INNER JOIN documents d ON d.id = v.document_id
-    WHERE c.id = ${commentId}
-    LIMIT 1
-  `)) as unknown as {
-    docId: string; uploaderId: string; visibility: Visibility; deletedAt: Date | null;
-  }[];
+  const r = await comments.findDocumentAccess({ commentId });
   if (!r || r.deletedAt !== null) return { ok: false };
-  return { ok: true, docId: r.docId, uploaderId: r.uploaderId, visibility: r.visibility };
+  return { ok: true, docId: r.documentId, uploaderId: r.uploaderId, visibility: r.visibility };
 }
 
 // Both comment writes answer a body that is not JSON, and any body the schema
@@ -84,17 +60,6 @@ const INVALID_BODY: Refusal = {
 };
 const invalidCommentBody = (error: z.ZodError): Refusal =>
   error.issues.some((issue) => issue.path[0] !== 'mentions') ? INVALID_BODY : (mentionsRefusal(error) ?? INVALID_BODY);
-
-interface ThreadRow {
-  id: string;
-  versionId: string;
-  anchor: unknown;
-  resolvedAt: Date | null;
-  resolvedBy: string | null;
-  resolvedByDisplayName: string | null;
-  resolvedVia: Provenance | null;
-  createdAt: Date;
-}
 
 interface CommentRow {
   id: string;
@@ -127,60 +92,15 @@ function commentToDTO(row: CommentRow): CommentDTO {
 
 /** Re-read one comment as a DTO. Used by the routes that mutate a single
  *  comment (edit / delete / restore) to return the row's settled state. */
-async function loadCommentDTO(commentId: string): Promise<CommentDTO | null> {
-  const [row] = (await db
-    .select({
-      id: comments.id,
-      threadId: comments.threadId,
-      authorId: comments.authorId,
-      authorDisplayName: users.displayName,
-      body: comments.body,
-      mentions: comments.mentions,
-      createdAt: comments.createdAt,
-      updatedAt: comments.updatedAt,
-      deletedAt: comments.deletedAt,
-      via: comments.via,
-    })
-    .from(comments)
-    .innerJoin(users, eq(users.id, comments.authorId))
-    .where(eq(comments.id, commentId))) as CommentRow[];
+async function loadCommentDTO(comments: Database['comments'], commentId: string): Promise<CommentDTO | null> {
+  const row = await comments.findWithAuthorById({ commentId });
   return row ? commentToDTO(row) : null;
 }
 
-async function loadThreadDTO(threadId: string): Promise<ThreadDTO | null> {
-  const [row] = (await db
-    .select({
-      id: threads.id,
-      versionId: threads.versionId,
-      anchor: threads.anchor,
-      resolvedAt: threads.resolvedAt,
-      resolvedBy: threads.resolvedBy,
-      resolvedByDisplayName: users.displayName,
-      resolvedVia: threads.resolvedVia,
-      createdAt: threads.createdAt,
-    })
-    .from(threads)
-    .leftJoin(users, eq(users.id, threads.resolvedBy))
-    .where(eq(threads.id, threadId))) as ThreadRow[];
-  if (!row) return null;
-
-  const commentRows = (await db
-    .select({
-      id: comments.id,
-      threadId: comments.threadId,
-      authorId: comments.authorId,
-      authorDisplayName: users.displayName,
-      body: comments.body,
-      mentions: comments.mentions,
-      createdAt: comments.createdAt,
-      updatedAt: comments.updatedAt,
-      deletedAt: comments.deletedAt,
-      via: comments.via,
-    })
-    .from(comments)
-    .innerJoin(users, eq(users.id, comments.authorId))
-    .where(eq(comments.threadId, threadId))
-    .orderBy(comments.createdAt)) as CommentRow[];
+async function loadThreadDTO(threads: Database['threads'], threadId: string): Promise<ThreadDTO | null> {
+  const found = await threads.findWithComments({ threadId });
+  if (!found) return null;
+  const { thread: row, comments: commentRows } = found;
 
   return {
     id: row.id,
@@ -202,7 +122,7 @@ export function registerCommentRoutes(
   app.post('/api/threads/:threadId/comments', async (c) => {
     const threadId = c.req.param('threadId');
 
-    const ctx = await loadDocContextForThread(threadId);
+    const ctx = await loadDocContextForThread(deps.db.threads, threadId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
     const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
@@ -214,23 +134,7 @@ export function registerCommentRoutes(
     const { body, mentions: rawMentions } = parsed.data;
 
     // Load thread context (existence check + doc/version info for notifier).
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const [threadCtx] = (await db.execute(sql`
-      SELECT d.id AS doc_id, d.title AS doc_title,
-             d.uploader_id AS uploader_id,
-             v.id AS version_id, v.version_number::int AS version_number
-      FROM threads t
-      INNER JOIN versions v ON v.id = t.version_id
-      INNER JOIN documents d ON d.id = v.document_id
-      WHERE t.id = ${threadId}
-      LIMIT 1
-    `)) as unknown as Array<{
-      doc_id: string;
-      doc_title: string;
-      uploader_id: string;
-      version_id: string;
-      version_number: number;
-    }>;
+    const threadCtx = await deps.db.threads.findNotificationContext({ threadId });
     if (!threadCtx) {
       return c.json({ error: 'not_found', message: 'thread not found' }, 404);
     }
@@ -240,8 +144,7 @@ export function registerCommentRoutes(
     if (rawMentions === undefined || rawMentions.length === 0) {
       validated = { ok: true as const, mentions: [] };
     } else {
-      const userRows = await db.select({ id: users.id }).from(users);
-      const knownUserIds = new Set(userRows.map((r) => r.id));
+      const knownUserIds = new Set(await deps.db.users.listAllIds());
       validated = validateAndCleanMentions(rawMentions, user.id, knownUserIds);
     }
     if (!validated.ok) {
@@ -253,52 +156,35 @@ export function registerCommentRoutes(
     const insertedAt = new Date();
 
     // Prior thread participants (only non-deleted comments).
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const priorRows = (await db.execute(sql`
-      SELECT DISTINCT author_id AS author_id
-      FROM comments
-      WHERE thread_id = ${threadId}
-        AND deleted_at IS NULL
-    `)) as unknown as Array<{ author_id: string }>;
+    const priorAuthorIds = await deps.db.comments.listLiveAuthorIds({ threadId });
 
     const mentionSet = new Set(cleanedMentions);
-    const participantUserIds = priorRows
-      .map((r) => r.author_id)
-      .filter((id) => id !== user.id && !mentionSet.has(id));
+    const participantUserIds = priorAuthorIds.filter((id) => id !== user.id && !mentionSet.has(id));
 
-    await transactionWithRecord(user, async (tx, record) => {
-      await tx.insert(comments).values({
-        id: commentId,
-        threadId,
-        authorId: user.id,
-        body,
-        mentions: cleanedMentions,
-        via: user.via,
-      });
-      record({ documentId: threadCtx.doc_id, type: 'comment-created', payload: { threadId, commentId } });
-      // A reply reopens a resolved thread, and that is recorded like a reopen.
-      const reopened = await tx
-        .update(threads)
-        .set({ resolvedAt: null, resolvedBy: null, resolvedVia: null })
-        .where(and(eq(threads.id, threadId), isNotNull(threads.resolvedAt)))
-        .returning({ id: threads.id });
-      if (reopened.length > 0) record({ documentId: threadCtx.doc_id, type: 'thread-reopened', payload: { threadId } });
+    // A reply reopens a resolved thread, and that is recorded like a reopen.
+    await deps.db.comments.addReply({
+      commentId,
+      threadId,
+      documentId: threadCtx.documentId,
+      body,
+      mentions: cleanedMentions,
+      author: user,
     });
 
     void deps.notifier
       .notifyComment({
-        doc: { id: threadCtx.doc_id, title: threadCtx.doc_title },
-        version: { id: threadCtx.version_id, versionNumber: threadCtx.version_number },
+        doc: { id: threadCtx.documentId, title: threadCtx.documentTitle },
+        version: { id: threadCtx.versionId, versionNumber: threadCtx.versionNumber },
         thread: { id: threadId },
         comment: { id: commentId, body, createdAt: insertedAt },
         mentionedUserIds: cleanedMentions,
         participantUserIds,
-        uploaderUserId: threadCtx.uploader_id,
+        uploaderUserId: threadCtx.uploaderId,
         actorUserId: user.id,
       })
       .catch((err) => logger.error({ err, commentId }, 'notifier failed'));
 
-    const dto = await loadThreadDTO(threadId);
+    const dto = await loadThreadDTO(deps.db.threads, threadId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     const newComment = dto.comments.find((cm) => cm.id === commentId);
     if (!newComment) throw new Error(`comment ${commentId} was not found after it was inserted`);
@@ -308,7 +194,7 @@ export function registerCommentRoutes(
   app.patch('/api/comments/:commentId', async (c) => {
     const commentId = c.req.param('commentId');
 
-    const ctx = await loadDocContextForComment(commentId);
+    const ctx = await loadDocContextForComment(deps.db.comments, commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
     const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
@@ -324,8 +210,7 @@ export function registerCommentRoutes(
     if (rawMentions === undefined || rawMentions.length === 0) {
       validated = { ok: true as const, mentions: [] };
     } else {
-      const userRows = await db.select({ id: users.id }).from(users);
-      const knownUserIds = new Set(userRows.map((r) => r.id));
+      const knownUserIds = new Set(await deps.db.users.listAllIds());
       validated = validateAndCleanMentions(rawMentions, user.id, knownUserIds);
     }
     if (!validated.ok) {
@@ -333,7 +218,7 @@ export function registerCommentRoutes(
     }
     const cleanedMentions = validated.mentions;
 
-    const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
+    const existing = await deps.db.comments.findById({ commentId });
     if (!existing) return c.json({ error: 'not_found' }, 404);
     if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
     if (existing.deletedAt !== null) return c.json({ error: 'conflict' }, 409);
@@ -343,36 +228,24 @@ export function registerCommentRoutes(
     const newlyAdded = cleanedMentions.filter((id) => !previous.has(id));
 
     const updatedAt = new Date();
-    await transactionWithRecord(user, async (tx, record) => {
-      await tx
-        .update(comments)
-        .set({ body, mentions: cleanedMentions, updatedAt })
-        .where(eq(comments.id, commentId));
-      record({ documentId: ctx.docId, type: 'comment-edited', payload: { threadId: existing.threadId, commentId } });
+    await deps.db.comments.edit({
+      commentId,
+      threadId: existing.threadId,
+      documentId: ctx.docId,
+      body,
+      mentions: cleanedMentions,
+      updatedAt,
+      author: user,
     });
 
     if (newlyAdded.length > 0) {
-      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-      const [editCtx] = (await db.execute(sql`
-        SELECT d.id AS doc_id, d.title AS doc_title,
-               v.id AS version_id, v.version_number::int AS version_number
-        FROM threads t
-        INNER JOIN versions v ON v.id = t.version_id
-        INNER JOIN documents d ON d.id = v.document_id
-        WHERE t.id = ${existing.threadId}
-        LIMIT 1
-      `)) as unknown as Array<{
-        doc_id: string;
-        doc_title: string;
-        version_id: string;
-        version_number: number;
-      }>;
+      const editCtx = await deps.db.threads.findNotificationContext({ threadId: existing.threadId });
 
       if (editCtx) {
         void deps.notifier
           .notifyComment({
-            doc: { id: editCtx.doc_id, title: editCtx.doc_title },
-            version: { id: editCtx.version_id, versionNumber: editCtx.version_number },
+            doc: { id: editCtx.documentId, title: editCtx.documentTitle },
+            version: { id: editCtx.versionId, versionNumber: editCtx.versionNumber },
             thread: { id: existing.threadId },
             comment: { id: commentId, body, createdAt: existing.createdAt },
             mentionedUserIds: newlyAdded,
@@ -384,7 +257,7 @@ export function registerCommentRoutes(
       }
     }
 
-    const dto = await loadCommentDTO(commentId);
+    const dto = await loadCommentDTO(deps.db.comments, commentId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);
   });
@@ -392,28 +265,25 @@ export function registerCommentRoutes(
   app.delete('/api/comments/:commentId', async (c) => {
     const commentId = c.req.param('commentId');
 
-    const ctx = await loadDocContextForComment(commentId);
+    const ctx = await loadDocContextForComment(deps.db.comments, commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
     const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
-    const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
+    const existing = await deps.db.comments.findById({ commentId });
     if (!existing) return c.json({ error: 'not_found' }, 404);
     if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
     if (existing.deletedAt === null) {
-      await transactionWithRecord(user, async (tx, record) => {
-        const deleted = await tx
-          .update(comments)
-          .set({ deletedAt: new Date() })
-          .where(and(eq(comments.id, commentId), isNull(comments.deletedAt)))
-          .returning({ id: comments.id });
-        if (deleted.length > 0) {
-          record({ documentId: ctx.docId, type: 'comment-deleted', payload: { threadId: existing.threadId, commentId } });
-        }
+      await deps.db.comments.softDelete({
+        commentId,
+        threadId: existing.threadId,
+        documentId: ctx.docId,
+        at: new Date(),
+        author: user,
       });
     }
-    const dto = await loadCommentDTO(commentId);
+    const dto = await loadCommentDTO(deps.db.comments, commentId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);
   });
@@ -430,14 +300,14 @@ export function registerCommentRoutes(
   app.post('/api/comments/:commentId/restore', async (c) => {
     const commentId = c.req.param('commentId');
 
-    const ctx = await loadDocContextForComment(commentId);
+    const ctx = await loadDocContextForComment(deps.db.comments, commentId);
     if (!ctx.ok) return c.json({ error: 'not_found' }, 404);
     const user = c.get('user');
     const collabRole = await loadCollaboratorRole(deps.db.collaborators, ctx.docId, user.id);
     const eff = effectiveRole(ctx, user.id, collabRole);
     if (!canRead(ctx.visibility, eff)) return c.json({ error: 'not_found' }, 404);
 
-    const [existing] = await db.select().from(comments).where(eq(comments.id, commentId));
+    const existing = await deps.db.comments.findById({ commentId });
     if (!existing) return c.json({ error: 'not_found' }, 404);
     if (!mayEditComment(user, existing)) return c.json({ error: 'forbidden' }, 403);
 
@@ -454,20 +324,11 @@ export function registerCommentRoutes(
           409,
         );
       }
-      await transactionWithRecord(user, async (tx, record) => {
-        const restored = await tx
-          .update(comments)
-          .set({ deletedAt: null })
-          .where(and(eq(comments.id, commentId), isNotNull(comments.deletedAt)))
-          .returning({ id: comments.id });
-        if (restored.length > 0) {
-          record({ documentId: ctx.docId, type: 'comment-restored', payload: { threadId: existing.threadId, commentId } });
-        }
-      });
+      await deps.db.comments.restore({ commentId, threadId: existing.threadId, documentId: ctx.docId, author: user });
       logger.info({ commentId, userId: user.id }, 'comment delete undone');
     }
 
-    const dto = await loadCommentDTO(commentId);
+    const dto = await loadCommentDTO(deps.db.comments, commentId);
     if (!dto) return c.json({ error: 'not_found' }, 404);
     return c.json(dto, 200);
   });

@@ -56,6 +56,8 @@ export interface UsersModule {
   findDisplayName(params: { userId: string }): Promise<string | null>;
   /** The user's id, email and display name; null when no user has the id. */
   findPerson(params: { userId: string }): Promise<{ id: string; email: string; displayName: string } | null>;
+  /** The id of every user, in no particular order. */
+  listAllIds(): Promise<string[]>;
 }
 
 const serviceAccountColumns = {
@@ -194,6 +196,11 @@ export function createUsersModule({ db }: DatabaseInternals): UsersModule {
         .from(users)
         .where(eq(users.id, userId));
       return row ?? null;
+    },
+
+    async listAllIds() {
+      const rows = await db.select({ id: users.id }).from(users);
+      return rows.map((r) => r.id);
     },
   };
 }

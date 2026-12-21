@@ -3,6 +3,7 @@ import postgres from 'postgres';
 
 import type { ApiTokensModule } from './apiTokens.ts';
 import type { CollaboratorsModule } from './collaborators.ts';
+import type { CommentsModule } from './comments.ts';
 import type { DocumentsModule } from './documents.ts';
 import type { EventRow, EventsModule } from './events.ts';
 import type { ExternalSharesModule } from './externalShares.ts';
@@ -10,11 +11,13 @@ import type { FoldersModule } from './folders.ts';
 import type { DatabaseInternals } from './internal.ts';
 import type { OAuthModule } from './oauth/index.ts';
 import type { SessionsModule } from './sessions.ts';
+import type { ThreadsModule } from './threads.ts';
 import type { UsersModule } from './users.ts';
 import type { VersionsModule } from './versions.ts';
 
 import { createApiTokensModule } from './apiTokens.ts';
 import { createCollaboratorsModule } from './collaborators.ts';
+import { createCommentsModule } from './comments.ts';
 import { createDocumentsModule } from './documents.ts';
 import { createEventsModule } from './events.ts';
 import { createExternalSharesModule } from './externalShares.ts';
@@ -23,6 +26,7 @@ import { registerInternals } from './internal.ts';
 import { createOAuthModule } from './oauth/index.ts';
 import * as schema from './schema.ts';
 import { createSessionsModule } from './sessions.ts';
+import { createThreadsModule } from './threads.ts';
 import { createUsersModule } from './users.ts';
 import { createVersionsModule } from './versions.ts';
 
@@ -32,6 +36,8 @@ export interface Database {
   collaborators: CollaboratorsModule;
   folders: FoldersModule;
   externalShares: ExternalSharesModule;
+  threads: ThreadsModule;
+  comments: CommentsModule;
   events: EventsModule;
   users: UsersModule;
   sessions: SessionsModule;
@@ -58,6 +64,8 @@ export function createDatabase({ url, onCommittedEvents }: CreateDatabaseParams)
     collaborators: createCollaboratorsModule(internals),
     folders: createFoldersModule(internals),
     externalShares: createExternalSharesModule(internals),
+    threads: createThreadsModule(internals),
+    comments: createCommentsModule(internals),
     events: createEventsModule(internals),
     users: createUsersModule(internals),
     sessions: createSessionsModule(internals),

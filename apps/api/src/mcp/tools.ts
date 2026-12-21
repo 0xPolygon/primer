@@ -1135,7 +1135,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       }
 
       const createdAt = new Date();
-      const created = await createThread(user, {
+      const created = await createThread(deps.db.threads, user, {
         documentId,
         versionId: latest.id,
         anchor: placed.anchor,
