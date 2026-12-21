@@ -61,9 +61,12 @@ export function MentionTextarea({
   const [dropdownPlacement, setDropdownPlacement] = useState<'below' | 'above'>('below');
 
   // Recompute reconciled mentions whenever body or selection changes.
+  // Until the users load, the list is unknown, not empty: reconciling against
+  // it would drop every mention, so the parent keeps what it started with.
   useEffect(() => {
-    onMentionsChange(reconcileMentions(value, selected, users));
-  }, [value, selected, users, onMentionsChange]);
+    if (usersQ.data === undefined) return;
+    onMentionsChange(reconcileMentions(value, selected, usersQ.data));
+  }, [value, selected, usersQ.data, onMentionsChange]);
 
   useEffect(() => {
     if (!trigger) return;

@@ -47,4 +47,55 @@ describe('MentionTextarea', () => {
     host.remove();
     queryClient.clear();
   });
+
+  it('keeps the mentions it started with until the users load, then reconciles them', async () => {
+    // The mentionable-users request answers only when the test says so.
+    let answer: (res: Response) => void = () => undefined;
+    globalThis.fetch = () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    const reports: string[][] = [];
+
+    function Editor() {
+      const [, setMentions] = useState<string[]>(['u-1']);
+      const onMentionsChange = useCallback((ids: string[]) => {
+        reports.push(ids);
+        if (reports.length < CAP) setMentions(ids);
+      }, []);
+      return createElement(MentionTextarea, {
+        value: 'thanks @Ada Lovelace',
+        onChange: () => undefined,
+        onMentionsChange,
+        initialSelectedIds: ['u-1'],
+      });
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Editor)));
+    });
+
+    // While the list is unknown the parent keeps ['u-1']: nothing is reported.
+    expect(reports).deep.equal([]);
+
+    await act(async () => {
+      answer(
+        new Response(JSON.stringify({ users: [{ id: 'u-1', displayName: 'Ada Lovelace', email: 'ada@example.test' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(reports.at(-1)).deep.equal(['u-1']);
+
+    act(() => root.unmount());
+    host.remove();
+    queryClient.clear();
+  });
 });
