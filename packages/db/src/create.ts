@@ -9,6 +9,7 @@ import type { EventRow, EventsModule } from './events.ts';
 import type { ExternalSharesModule } from './externalShares.ts';
 import type { FoldersModule } from './folders.ts';
 import type { DatabaseInternals } from './internal.ts';
+import type { LibraryModule } from './library.ts';
 import type { OAuthModule } from './oauth/index.ts';
 import type { SessionsModule } from './sessions.ts';
 import type { ThreadsModule } from './threads.ts';
@@ -23,6 +24,7 @@ import { createEventsModule } from './events.ts';
 import { createExternalSharesModule } from './externalShares.ts';
 import { createFoldersModule } from './folders.ts';
 import { registerInternals } from './internal.ts';
+import { createLibraryModule } from './library.ts';
 import { createOAuthModule } from './oauth/index.ts';
 import * as schema from './schema.ts';
 import { createSessionsModule } from './sessions.ts';
@@ -36,6 +38,7 @@ export interface Database {
   collaborators: CollaboratorsModule;
   folders: FoldersModule;
   externalShares: ExternalSharesModule;
+  library: LibraryModule;
   threads: ThreadsModule;
   comments: CommentsModule;
   events: EventsModule;
@@ -64,6 +67,7 @@ export function createDatabase({ url, onCommittedEvents }: CreateDatabaseParams)
     collaborators: createCollaboratorsModule(internals),
     folders: createFoldersModule(internals),
     externalShares: createExternalSharesModule(internals),
+    library: createLibraryModule(internals),
     threads: createThreadsModule(internals),
     comments: createCommentsModule(internals),
     events: createEventsModule(internals),

@@ -51,6 +51,12 @@ export interface ThreadsModule {
   listWithComments(params: {
     versionId: string;
   }): Promise<{ threads: ThreadWithResolver[]; comments: CommentWithAuthor[] }>;
+  /** The threads of every listed version, oldest first, and all their
+   *  comments, oldest first. Two reads; the second is skipped when there is
+   *  no thread. */
+  listWithCommentsByVersionIds(params: {
+    versionIds: string[];
+  }): Promise<{ threads: ThreadWithResolver[]; comments: CommentWithAuthor[] }>;
   /** The version's number, its document's latest version number, and what a
    *  new-thread notification names; null when no version has the id. */
   findPostingContext(params: { versionId: string }): Promise<{
@@ -200,6 +206,28 @@ export function createThreadsModule(internals: DatabaseInternals): ThreadsModule
         .from(threads)
         .leftJoin(users, eq(users.id, threads.resolvedBy))
         .where(eq(threads.versionId, versionId))
+        .orderBy(threads.createdAt);
+      if (threadRows.length === 0) return { threads: threadRows, comments: [] };
+      const commentRows = await db
+        .select(commentWithAuthorColumns)
+        .from(comments)
+        .innerJoin(users, eq(users.id, comments.authorId))
+        .where(
+          inArray(
+            comments.threadId,
+            threadRows.map((t) => t.id),
+          ),
+        )
+        .orderBy(comments.createdAt);
+      return { threads: threadRows, comments: commentRows };
+    },
+
+    async listWithCommentsByVersionIds({ versionIds }) {
+      const threadRows = await db
+        .select(threadWithResolverColumns)
+        .from(threads)
+        .leftJoin(users, eq(users.id, threads.resolvedBy))
+        .where(inArray(threads.versionId, versionIds))
         .orderBy(threads.createdAt);
       if (threadRows.length === 0) return { threads: threadRows, comments: [] };
       const commentRows = await db

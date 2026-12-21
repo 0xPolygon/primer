@@ -23,6 +23,7 @@ export interface VersionWithDocument {
   versionNumber: number;
   documentId: string;
   storageKey: string;
+  sizeBytes: number;
   uploaderId: string;
   visibility: (typeof documents.$inferSelect)['visibility'];
   documentDeletedAt: Date | null;
@@ -37,6 +38,9 @@ export interface VersionsModule {
   findLatest(params: { documentId: string }): Promise<VersionRow | null>;
   /** The document's versions, highest number first. */
   listForDocument(params: { documentId: string }): Promise<VersionSummary[]>;
+  /** The id of the document's version with that number; null when it has
+   *  none. */
+  findIdByNumber(params: { documentId: string; versionNumber: number }): Promise<string | null>;
   /** The document's highest version number; 0 when it has none. */
   maxNumber(params: { documentId: string }): Promise<number>;
   /** Stores a version whose id and number the caller chose, and records it.
@@ -106,6 +110,15 @@ export function createVersionsModule(internals: DatabaseInternals): VersionsModu
         .orderBy(sql`${versions.versionNumber} DESC`);
     },
 
+    async findIdByNumber({ documentId, versionNumber }) {
+      const [row] = await db
+        .select({ id: versions.id })
+        .from(versions)
+        .where(and(eq(versions.documentId, documentId), eq(versions.versionNumber, versionNumber)))
+        .limit(1);
+      return row?.id ?? null;
+    },
+
     async maxNumber({ documentId }) {
       const [row] = await db
         .select({ maxNumber: max(versions.versionNumber) })
@@ -138,6 +151,7 @@ export function createVersionsModule(internals: DatabaseInternals): VersionsModu
           versionNumber: versions.versionNumber,
           documentId: versions.documentId,
           storageKey: versions.storageKey,
+          sizeBytes: versions.sizeBytes,
           uploaderId: documents.uploaderId,
           visibility: documents.visibility,
           documentDeletedAt: documents.deletedAt,

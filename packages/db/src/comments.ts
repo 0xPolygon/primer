@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import type { Provenance } from '@polygonlabs/primer-api-types';
 
@@ -49,6 +49,26 @@ export const commentWithAuthorColumns = {
   via: comments.via,
 };
 
+/** A comment with its thread, version and document context: what the
+ *  all-comments listing shows of it. */
+export interface CommentInContext {
+  id: string;
+  threadId: string;
+  versionId: string;
+  versionNumber: number;
+  documentId: string;
+  documentTitle: string;
+  authorId: string;
+  authorDisplayName: string;
+  body: string;
+  mentions: string[];
+  createdAt: Date;
+  updatedAt: Date | null;
+  deletedAt: Date | null;
+  threadResolvedAt: Date | null;
+  via: Provenance | null;
+}
+
 export interface CommentsModule {
   /** The access context of the comment's document, deleted or not; null when
    *  no comment has the id. */
@@ -86,6 +106,17 @@ export interface CommentsModule {
   softDelete(params: { commentId: string; threadId: string; documentId: string; at: Date; author: EventAuthor }): Promise<void>;
   /** Clears the comment's deletion and records it, unless it is not deleted. */
   restore(params: { commentId: string; threadId: string; documentId: string; author: EventAuthor }): Promise<void>;
+  /** One page of the comments, deleted ones included, on documents that are
+   *  not deleted and that the user can read, ordered by (createdAt, id),
+   *  newest first; 'mine' keeps only the user's own comments. The cursor is
+   *  the id of the last comment of the previous page; 'invalid_cursor' when
+   *  no comment has it. */
+  listAllPage(params: {
+    userId: string;
+    scope: 'all' | 'mine';
+    cursor?: string;
+    limit: number;
+  }): Promise<{ rows: CommentInContext[]; hasMore: boolean } | 'invalid_cursor'>;
 }
 
 export function createCommentsModule(internals: DatabaseInternals): CommentsModule {
@@ -189,6 +220,59 @@ export function createCommentsModule(internals: DatabaseInternals): CommentsModu
           if (restored.length > 0) record({ documentId, type: 'comment-restored', payload: { threadId, commentId } });
         },
       });
+    },
+
+    async listAllPage({ userId, scope, cursor, limit }) {
+      if (cursor !== undefined) {
+        const [cursorRow] = await db
+          .select({ id: comments.id })
+          .from(comments)
+          .where(eq(comments.id, cursor))
+          .limit(1);
+        if (!cursorRow) return 'invalid_cursor';
+      }
+
+      // The cursor's created_at is read inside Postgres, not round-tripped
+      // through a JS Date: a Date keeps milliseconds and the column keeps
+      // microseconds, so comments written in the same millisecond as the
+      // cursor would fall off the next page.
+      const keyset =
+        cursor !== undefined
+          ? sql`(${comments.createdAt}, ${comments.id}) < ((SELECT cc.created_at FROM comments cc WHERE cc.id = ${cursor}::uuid), ${cursor}::uuid)`
+          : undefined;
+      const scopeFilter = scope === 'mine' ? eq(comments.authorId, userId) : undefined;
+      // canRead filter: exclude comments on private docs the caller can't read.
+      const canReadFilter = sql`(${documents.visibility} = 'org' OR ${documents.uploaderId} = ${userId} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id = ${userId}))`;
+
+      const rows = await db
+        .select({
+          id: comments.id,
+          threadId: comments.threadId,
+          versionId: threads.versionId,
+          versionNumber: versions.versionNumber,
+          documentId: versions.documentId,
+          documentTitle: documents.title,
+          authorId: comments.authorId,
+          authorDisplayName: users.displayName,
+          body: comments.body,
+          mentions: comments.mentions,
+          createdAt: comments.createdAt,
+          updatedAt: comments.updatedAt,
+          deletedAt: comments.deletedAt,
+          threadResolvedAt: threads.resolvedAt,
+          via: comments.via,
+        })
+        .from(comments)
+        .innerJoin(threads, eq(threads.id, comments.threadId))
+        .innerJoin(versions, eq(versions.id, threads.versionId))
+        .innerJoin(documents, eq(documents.id, versions.documentId))
+        .innerJoin(users, eq(users.id, comments.authorId))
+        .where(and(isNull(documents.deletedAt), canReadFilter, scopeFilter, keyset))
+        .orderBy(desc(comments.createdAt), desc(comments.id))
+        .limit(limit + 1);
+
+      const hasMore = rows.length > limit;
+      return { rows: hasMore ? rows.slice(0, limit) : rows, hasMore };
     },
   };
 }

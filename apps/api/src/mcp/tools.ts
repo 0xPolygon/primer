@@ -1,11 +1,10 @@
 import type { Database } from '@primer/db';
 import type {ZodTypeAny} from 'zod';
 
-import { and, desc, eq, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { z  } from 'zod';
 
-import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, Provenance, ProvenanceDTO } from '@polygonlabs/primer-api-types';
+import type { ThreadsListResponse, ThreadDTO, CommentDTO, DocumentSummary, ApiTokenScope, ProvenanceDTO } from '@polygonlabs/primer-api-types';
 
 import { isTextRangeAnchor, isElementPathAnchor } from '@polygonlabs/primer-api-types';
 
@@ -13,8 +12,6 @@ import type {Visibility} from '../lib/permissions.ts';
 import type { Notifier } from '../notifications/notifier.ts';
 import type { Storage } from '../storage/types.ts';
 
-import { db } from '../db/client.ts';
-import { documents, versions, threads, comments, users } from '../db/schema.ts';
 import {
   DEFAULT_EVENTS_PAGE_SIZE,
   MAX_EVENTS_PAGE_SIZE,
@@ -23,7 +20,6 @@ import {
   listEvents,
   parseSince,
   rowToDTO,
-  transactionWithRecord,
   validateEventBatch,
   validateEventFilters,
   validateVersionFilter,
@@ -179,17 +175,6 @@ function parseScope(raw: unknown): ListScope {
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 /**
- * Keyset predicate for documents ordered by (createdAt DESC, id DESC), after
- * the document `cursor`. The cursor's created_at is read inside Postgres, not
- * round-tripped through a JS Date: a Date keeps milliseconds and the column
- * keeps microseconds, so documents created in the same millisecond as the
- * cursor would fall off the next page.
- */
-function documentKeyset(cursor: string) {
-  return sql`(${documents.createdAt}, ${documents.id}) < ((SELECT cursor_doc.created_at FROM documents cursor_doc WHERE cursor_doc.id = ${cursor}::uuid), ${cursor}::uuid)`;
-}
-
-/**
  * Scope a scoped API token needs for each tool (null = any token). Mirrors
  * ROUTE_SCOPES in auth/scopes.ts for the equivalent REST routes; tools a
  * token lacks the scope for are not registered for its request, so they
@@ -247,51 +232,25 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       }
 
       // Mirror GET /api/documents/:docId from routes/documents.ts.
-      const docRows = await db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          description: documents.description,
-          uploaderId: documents.uploaderId,
-          visibility: documents.visibility,
-          createdAt: documents.createdAt,
-          deletedAt: documents.deletedAt,
-          uploaderDisplayName: users.displayName,
-        })
-        .from(documents)
-        .innerJoin(users, eq(users.id, documents.uploaderId))
-        .where(eq(documents.id, documentId))
-        .limit(1);
+      const doc = await deps.db.documents.findDetailWithUploader({ documentId });
 
-      if (docRows.length === 0) return err('not_found', 'document not found');
-      if (docRows[0].deletedAt !== null) return err('not_found', 'document not found');
+      if (!doc) return err('not_found', 'document not found');
+      if (doc.deletedAt !== null) return err('not_found', 'document not found');
 
       const collabRole = await loadCollaboratorRole(deps.db.collaborators, documentId, user.id);
-      const eff = effectiveRole(docRows[0], user.id, collabRole);
-      if (!canRead(docRows[0].visibility as Visibility, eff)) {
+      const eff = effectiveRole(doc, user.id, collabRole);
+      if (!canRead(doc.visibility, eff)) {
         return err('not_found', 'document not found');
       }
 
-      const versionRows = await db
-        .select()
-        .from(versions)
-        .where(eq(versions.documentId, documentId))
-        .orderBy(desc(versions.versionNumber))
-        .limit(1);
+      const v = await deps.db.versions.findLatest({ documentId });
 
-      if (versionRows.length === 0) return err('not_found', 'document has no versions');
-
-      const doc = docRows[0];
-      const v = versionRows[0];
+      if (!v) return err('not_found', 'document has no versions');
 
       // Record the view so this doc enters the caller's accessed library,
       // mirroring GET /api/documents/:docId in routes/documents.ts.
       try {
-        await db.execute(sql`
-          INSERT INTO document_views (user_id, document_id)
-          VALUES (${user.id}, ${documentId})
-          ON CONFLICT (user_id, document_id) DO UPDATE SET viewed_at = excluded.viewed_at
-        `);
+        await deps.db.documents.recordView({ userId: user.id, documentId });
       } catch (viewErr) {
         logger.warn({ err: viewErr, docId: documentId, userId: user.id }, 'failed to upsert document_views (mcp)');
       }
@@ -339,28 +298,16 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       if (!versionId) {
         // Every branch above that leaves versionId unset sets documentId.
         if (documentId === undefined) return err('bad_request', 'versionId, documentId, or url is required');
-        const [existingDoc] = await db
-          .select({ deletedAt: documents.deletedAt })
-          .from(documents)
-          .where(eq(documents.id, documentId));
+        const existingDoc = await deps.db.documents.findAccessFields({ documentId });
         if (!existingDoc) return err('not_found', 'document not found');
         if (existingDoc.deletedAt !== null) return err('not_found', 'document not found');
 
         if (requestedVersionNumber !== undefined) {
-          const [v] = await db
-            .select({ id: versions.id })
-            .from(versions)
-            .where(and(eq(versions.documentId, documentId), eq(versions.versionNumber, requestedVersionNumber)))
-            .limit(1);
-          if (!v) return err('not_found', `version ${requestedVersionNumber} not found`);
-          versionId = v.id;
+          const id = await deps.db.versions.findIdByNumber({ documentId, versionNumber: requestedVersionNumber });
+          if (id === null) return err('not_found', `version ${requestedVersionNumber} not found`);
+          versionId = id;
         } else {
-          const [latest] = await db
-            .select({ id: versions.id })
-            .from(versions)
-            .where(eq(versions.documentId, documentId))
-            .orderBy(desc(versions.versionNumber))
-            .limit(1);
+          const latest = await deps.db.versions.findLatest({ documentId });
           if (!latest) return err('not_found', 'document has no versions');
           versionId = latest.id;
         }
@@ -368,29 +315,11 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
 
       // Load the version row + soft-delete check via JOIN, same shape as
       // apps/api/src/routes/versionContent.ts.
-      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-      const [row] = (await db.execute(sql`
-        SELECT v.storage_key AS "storageKey", v.document_id AS "documentId",
-               v.version_number AS "versionNumber", v.size_bytes AS "sizeBytes",
-               d.deleted_at AS "deletedAt"
-        FROM versions v
-        INNER JOIN documents d ON d.id = v.document_id
-        WHERE v.id = ${versionId}
-        LIMIT 1
-      `)) as unknown as {
-        storageKey: string;
-        documentId: string;
-        versionNumber: number;
-        sizeBytes: number | string;
-        deletedAt: Date | null;
-      }[];
+      const row = await deps.db.versions.findWithDocument({ versionId });
       if (!row) return err('not_found', 'version not found');
-      if (row.deletedAt !== null) return err('not_found', 'version not found');
+      if (row.documentDeletedAt !== null) return err('not_found', 'version not found');
 
-      const [docRow] = await db
-        .select({ uploaderId: documents.uploaderId, visibility: documents.visibility })
-        .from(documents)
-        .where(eq(documents.id, row.documentId));
+      const docRow = await deps.db.documents.findAccessFields({ documentId: row.documentId });
       if (!docRow) return err('not_found', 'document not found');
       const collabRole = await loadCollaboratorRole(deps.db.collaborators, row.documentId, user.id);
       const eff = effectiveRole(docRow, user.id, collabRole);
@@ -405,7 +334,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         documentId: row.documentId,
         versionId,
         versionNumber: row.versionNumber,
-        sizeBytes: typeof row.sizeBytes === 'string' ? Number(row.sizeBytes) : row.sizeBytes,
+        sizeBytes: row.sizeBytes,
         content: html,
       });
     },
@@ -415,14 +344,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const documentId = typeof args.documentId === 'string' ? args.documentId : '';
       if (!documentId) return err('bad_request', 'documentId is required');
 
-      const [existingDoc] = await db
-        .select({
-          uploaderId: documents.uploaderId,
-          visibility: documents.visibility,
-          deletedAt: documents.deletedAt,
-        })
-        .from(documents)
-        .where(eq(documents.id, documentId));
+      const existingDoc = await deps.db.documents.findAccessFields({ documentId });
       if (!existingDoc) return err('not_found', 'document not found');
       if (existingDoc.deletedAt !== null) return err('not_found', 'document not found');
 
@@ -432,17 +354,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         return err('not_found', 'document not found');
       }
 
-      const rows = await db
-        .select({
-          id: versions.id,
-          versionNumber: versions.versionNumber,
-          versionNote: versions.versionNote,
-          sizeBytes: versions.sizeBytes,
-          createdAt: versions.createdAt,
-        })
-        .from(versions)
-        .where(eq(versions.documentId, documentId))
-        .orderBy(sql`${versions.versionNumber} DESC`);
+      const rows = await deps.db.versions.listForDocument({ documentId });
 
       return ok({
         versions: rows.map((r) => ({
@@ -467,22 +379,13 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       } else if (typeof args.documentId === 'string' && args.documentId.length > 0) {
         const docId = args.documentId;
         // Resolve to latest version
-        const [latestVersion] = await db
-          .select({ id: versions.id, versionNumber: versions.versionNumber })
-          .from(versions)
-          .where(eq(versions.documentId, docId))
-          .orderBy(desc(versions.versionNumber))
-          .limit(1);
+        const latestVersion = await deps.db.versions.findLatest({ documentId: docId });
         if (!latestVersion) return err('not_found', 'document has no versions');
         versionId = latestVersion.id;
         versionNumber = latestVersion.versionNumber;
 
         // Also fetch the document title
-        const [doc] = await db
-          .select({ title: documents.title })
-          .from(documents)
-          .where(eq(documents.id, docId))
-          .limit(1);
+        const doc = await deps.db.documents.findById({ documentId: docId });
         if (doc) docTitle = doc.title;
       } else {
         return err('bad_request', 'versionId or documentId is required');
@@ -490,16 +393,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
 
       // Load the doc-of-record for the permission gate. Both branches (versionId
       // direct and documentId-resolved) converge here with `versionId` set.
-      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-      const [docRow] = (await db.execute(sql`
-        SELECT d.id AS "documentId", d.uploader_id AS "uploaderId", d.visibility AS "visibility"
-        FROM versions v
-        INNER JOIN documents d ON d.id = v.document_id
-        WHERE v.id = ${versionId}
-        LIMIT 1
-      `)) as unknown as {
-        documentId: string; uploaderId: string; visibility: Visibility;
-      }[];
+      const docRow = await deps.db.threads.findDocumentAccessByVersionId({ versionId });
       if (!docRow) return err('not_found', 'version not found');
 
       const collabRole = await loadCollaboratorRole(deps.db.collaborators, docRow.documentId, user.id);
@@ -509,7 +403,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       }
 
       // Load thread + comment rows via the shared helper.
-      const { threadDTOs } = await loadThreadsForVersions([versionId]);
+      const { threadDTOs } = await loadThreadsForVersions(deps.db.threads, [versionId]);
 
       const threadsResponse: ThreadsListResponse = {
         threads: threadDTOs,
@@ -567,23 +461,16 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       await deps.storage.put(storageKey, transformedBytes);
 
       try {
-        await transactionWithRecord(user, async (tx, record) => {
-          await tx.insert(documents).values({
-            id: documentId,
-            title,
-            description: description ?? null,
-            uploaderId: user.id,
-            visibility,
-          });
-          await tx.insert(versions).values({
-            id: versionId,
-            documentId,
-            versionNumber: 1,
-            storageKey,
-            sizeBytes: transformedBytes.byteLength,
-            versionNote: null,
-          });
-          record({ documentId, versionId, type: 'document-created', payload: { title, visibility } });
+        await deps.db.documents.createWithFirstVersion({
+          documentId,
+          versionId,
+          title,
+          description: description ?? null,
+          uploaderId: user.id,
+          visibility,
+          storageKey,
+          sizeBytes: transformedBytes.byteLength,
+          author: user,
         });
       } catch {
         try { await deps.storage.delete(storageKey); } catch {}
@@ -609,14 +496,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       if (!documentId) return err('bad_request', 'documentId is required');
       if (!content) return err('bad_request', 'content is required');
 
-      const [existingDoc] = await db
-        .select({
-          uploaderId: documents.uploaderId,
-          visibility: documents.visibility,
-          deletedAt: documents.deletedAt,
-        })
-        .from(documents)
-        .where(eq(documents.id, documentId));
+      const existingDoc = await deps.db.documents.findAccessFields({ documentId });
       if (!existingDoc) return err('not_found', 'document not found');
       if (existingDoc.deletedAt !== null) return err('not_found', 'document not found');
 
@@ -662,27 +542,19 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const storageKey = `v1/${versionId}.html`;
       const transformedBytes = new TextEncoder().encode(transformed.html);
 
-      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-      const [maxRow] = (await db.execute(sql`
-        SELECT COALESCE(MAX(version_number), 0)::int AS max_n
-        FROM versions
-        WHERE document_id = ${documentId}
-      `)) as unknown as { max_n: number }[];
-      const nextNumber = (maxRow?.max_n ?? 0) + 1;
+      const nextNumber = (await deps.db.versions.maxNumber({ documentId })) + 1;
 
       await deps.storage.put(storageKey, transformedBytes);
 
       try {
-        await transactionWithRecord(user, async (tx, record) => {
-          await tx.insert(versions).values({
-            id: versionId,
-            documentId,
-            versionNumber: nextNumber,
-            storageKey,
-            sizeBytes: transformedBytes.byteLength,
-            versionNote,
-          });
-          record({ documentId, versionId, type: 'version-added', payload: { versionNumber: nextNumber } });
+        await deps.db.versions.add({
+          versionId,
+          documentId,
+          versionNumber: nextNumber,
+          storageKey,
+          sizeBytes: transformedBytes.byteLength,
+          versionNote,
+          author: user,
         });
       } catch (e) {
         try { await deps.storage.delete(storageKey); } catch {}
@@ -713,41 +585,9 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const cursor = typeof args.cursor === 'string' && args.cursor.length > 0 ? args.cursor : undefined;
 
       // An unknown cursor is a bad request; a known one becomes the keyset predicate.
-      if (cursor) {
-        const [cursorRow] = await db
-          .select({ id: documents.id })
-          .from(documents)
-          .where(eq(documents.id, cursor))
-          .limit(1);
-        if (!cursorRow) return err('bad_request', 'invalid cursor');
-      }
-
-      const scopePredicate =
-        scope === 'mine' ? sql`${documents.uploaderId} = ${user.id}` : undefined;
-      const keysetPredicate = cursor ? documentKeyset(cursor) : undefined;
-      // Library scope: docs the caller has accessed — created, collaborates on,
-      // or an org doc they've opened (has a document_views row). Org docs the
-      // caller never opened are excluded, mirroring the dashboard library.
-      const accessedPredicate = sql`(${documents.uploaderId} = ${user.id} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id = ${user.id}) OR (${documents.visibility} = 'org' AND EXISTS (SELECT 1 FROM document_views dv WHERE dv.document_id = ${documents.id} AND dv.user_id = ${user.id})))`;
-
-      const rows = await db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          description: documents.description,
-          uploaderId: documents.uploaderId,
-          visibility: documents.visibility,
-          createdAt: documents.createdAt,
-          uploaderDisplayName: users.displayName,
-        })
-        .from(documents)
-        .innerJoin(users, eq(users.id, documents.uploaderId))
-        .where(and(sql`${documents.deletedAt} IS NULL`, accessedPredicate, scopePredicate, keysetPredicate))
-        .orderBy(desc(documents.createdAt), desc(documents.id))
-        .limit(limit + 1);
-
-      const hasMore = rows.length > limit;
-      const page = hasMore ? rows.slice(0, limit) : rows;
+      const result = await deps.db.library.listAccessedDocuments({ userId: user.id, scope, cursor, limit });
+      if (result === 'invalid_cursor') return err('bad_request', 'invalid cursor');
+      const { rows: page, hasMore } = result;
 
       const items: DocumentSummary[] = page.map((r) => ({
         id: r.id,
@@ -778,43 +618,9 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const scope = parseScope(args.scope);
       const cursor = typeof args.cursor === 'string' && args.cursor.length > 0 ? args.cursor : undefined;
 
-      if (cursor) {
-        const [cursorRow] = await db
-          .select({ id: documents.id })
-          .from(documents)
-          .where(eq(documents.id, cursor))
-          .limit(1);
-        if (!cursorRow) return err('bad_request', 'invalid cursor');
-      }
-
-      // Escape LIKE wildcards in the user query so they are matched literally.
-      const escaped = query.replace(/[\\%_]/g, (ch) => `\\${ch}`);
-      const pattern = `%${escaped}%`;
-      const matchPredicate = sql`(${documents.title} ILIKE ${pattern} ESCAPE '\\' OR ${documents.description} ILIKE ${pattern} ESCAPE '\\')`;
-      const scopePredicate =
-        scope === 'mine' ? sql`${documents.uploaderId} = ${user.id}` : undefined;
-      const keysetPredicate = cursor ? documentKeyset(cursor) : undefined;
-      // canRead filter: exclude private docs the caller cannot read.
-      const canReadPredicate = sql`(${documents.visibility} = 'org' OR ${documents.uploaderId} = ${user.id} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id = ${user.id}))`;
-
-      const rows = await db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          description: documents.description,
-          uploaderId: documents.uploaderId,
-          visibility: documents.visibility,
-          createdAt: documents.createdAt,
-          uploaderDisplayName: users.displayName,
-        })
-        .from(documents)
-        .innerJoin(users, eq(users.id, documents.uploaderId))
-        .where(and(sql`${documents.deletedAt} IS NULL`, canReadPredicate, matchPredicate, scopePredicate, keysetPredicate))
-        .orderBy(desc(documents.createdAt), desc(documents.id))
-        .limit(limit + 1);
-
-      const hasMore = rows.length > limit;
-      const page = hasMore ? rows.slice(0, limit) : rows;
+      const result = await deps.db.library.searchReadableDocuments({ userId: user.id, query, scope, cursor, limit });
+      if (result === 'invalid_cursor') return err('bad_request', 'invalid cursor');
+      const { rows: page, hasMore } = result;
 
       const items: DocumentSummary[] = page.map((r) => ({
         id: r.id,
@@ -841,16 +647,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const documentId = typeof args.documentId === 'string' ? args.documentId : '';
       if (!documentId) return err('bad_request', 'documentId is required');
 
-      const [doc] = await db
-        .select({
-          title: documents.title,
-          uploaderId: documents.uploaderId,
-          visibility: documents.visibility,
-          deletedAt: documents.deletedAt,
-        })
-        .from(documents)
-        .where(eq(documents.id, documentId))
-        .limit(1);
+      const doc = await deps.db.documents.findById({ documentId });
       if (!doc) return err('not_found', 'document not found');
       if (doc.deletedAt !== null) return err('not_found', 'document not found');
 
@@ -864,18 +661,14 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         return err('not_found', 'document not found');
       }
 
-      const versionRows = await db
-        .select({ id: versions.id, versionNumber: versions.versionNumber })
-        .from(versions)
-        .where(eq(versions.documentId, documentId))
-        .orderBy(desc(versions.versionNumber));
+      const versionRows = await deps.db.versions.listForDocument({ documentId });
 
       if (versionRows.length === 0) {
         return ok({ documentId, title: doc.title, versions: [], threadCount: 0 });
       }
 
       const versionIds = versionRows.map((v) => v.id);
-      const { threadDTOs } = await loadThreadsForVersions(versionIds);
+      const { threadDTOs } = await loadThreadsForVersions(deps.db.threads, versionIds);
 
       const threadsByVersion = new Map<string, ThreadDTO[]>();
       for (const t of threadDTOs) {
@@ -916,81 +709,9 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       const scope = parseScope(args.scope);
       const cursor = typeof args.cursor === 'string' && args.cursor.length > 0 ? args.cursor : undefined;
 
-      if (cursor) {
-        const [cursorRow] = await db
-          .select({ id: comments.id })
-          .from(comments)
-          .where(eq(comments.id, cursor))
-          .limit(1);
-        if (!cursorRow) return err('bad_request', 'invalid cursor');
-      }
-
-      // db.execute returns TIMESTAMPTZ as either a Date or an ISO string
-      // depending on the postgres-js parser context. Coerce below to keep
-      // the response shape stable.
-      interface AllCommentRow {
-        id: string;
-        threadId: string;
-        versionId: string;
-        versionNumber: number;
-        documentId: string;
-        documentTitle: string;
-        authorId: string;
-        authorDisplayName: string;
-        body: string;
-        mentions: string[];
-        createdAt: Date | string;
-        updatedAt: Date | string | null;
-        deletedAt: Date | string | null;
-        threadResolvedAt: Date | string | null;
-        via: Provenance | null;
-      }
-      const toIso = (v: Date | string): string =>
-        v instanceof Date ? v.toISOString() : new Date(v).toISOString();
-
-      // The cursor's created_at is read inside Postgres, not round-tripped
-      // through a JS Date: a Date keeps milliseconds and the column keeps
-      // microseconds, so comments written in the same millisecond as the
-      // cursor would fall off the next page.
-      const keyset = cursor
-        ? sql`AND (c.created_at, c.id) < ((SELECT cc.created_at FROM comments cc WHERE cc.id = ${cursor}::uuid), ${cursor}::uuid)`
-        : sql``;
-      const scopeFilter = scope === 'mine' ? sql`AND c.author_id = ${user.id}` : sql``;
-      // canRead filter: exclude comments on private docs the caller can't read.
-      const canReadFilter = sql`AND (d.visibility = 'org' OR d.uploader_id = ${user.id} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = d.id AND dc.user_id = ${user.id}))`;
-
-      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-      const rows = (await db.execute(sql`
-        SELECT c.id AS "id",
-               c.thread_id AS "threadId",
-               t.version_id AS "versionId",
-               v.version_number AS "versionNumber",
-               v.document_id AS "documentId",
-               d.title AS "documentTitle",
-               c.author_id AS "authorId",
-               u.display_name AS "authorDisplayName",
-               c.body AS "body",
-               c.mentions AS "mentions",
-               c.created_at AS "createdAt",
-               c.updated_at AS "updatedAt",
-               c.deleted_at AS "deletedAt",
-               t.resolved_at AS "threadResolvedAt",
-               c.via AS "via"
-        FROM comments c
-        INNER JOIN threads t ON t.id = c.thread_id
-        INNER JOIN versions v ON v.id = t.version_id
-        INNER JOIN documents d ON d.id = v.document_id
-        INNER JOIN users u ON u.id = c.author_id
-        WHERE d.deleted_at IS NULL
-        ${canReadFilter}
-        ${scopeFilter}
-        ${keyset}
-        ORDER BY c.created_at DESC, c.id DESC
-        LIMIT ${limit + 1}
-      `)) as unknown as AllCommentRow[];
-
-      const hasMore = rows.length > limit;
-      const page = hasMore ? rows.slice(0, limit) : rows;
+      const result = await deps.db.comments.listAllPage({ userId: user.id, scope, cursor, limit });
+      if (result === 'invalid_cursor') return err('bad_request', 'invalid cursor');
+      const { rows: page, hasMore } = result;
 
       const items = page.map((r) => ({
         id: r.id,
@@ -1004,9 +725,9 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         via: viaDTO(r.via),
         body: r.deletedAt !== null ? '' : r.body,
         mentions: r.mentions,
-        createdAt: toIso(r.createdAt),
-        updatedAt: r.updatedAt !== null ? toIso(r.updatedAt) : null,
-        deletedAt: r.deletedAt !== null ? toIso(r.deletedAt) : null,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt !== null ? r.updatedAt.toISOString() : null,
+        deletedAt: r.deletedAt !== null ? r.deletedAt.toISOString() : null,
         threadResolved: r.threadResolvedAt !== null,
       }));
 
@@ -1100,27 +821,14 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
         return err('bad_request', `body must be 1–${MAX_COMMENT_BODY} chars after trim`);
       }
 
-      const [doc] = await db
-        .select({
-          title: documents.title,
-          uploaderId: documents.uploaderId,
-          visibility: documents.visibility,
-          deletedAt: documents.deletedAt,
-        })
-        .from(documents)
-        .where(eq(documents.id, documentId));
+      const doc = await deps.db.documents.findById({ documentId });
       if (!doc || doc.deletedAt !== null) return err('not_found', 'document not found');
 
       const collabRole = await loadCollaboratorRole(deps.db.collaborators, documentId, user.id);
       const eff = effectiveRole(doc, user.id, collabRole);
       if (!canComment(doc.visibility, eff)) return err('not_found', 'document not found');
 
-      const [latest] = await db
-        .select({ id: versions.id, versionNumber: versions.versionNumber, storageKey: versions.storageKey })
-        .from(versions)
-        .where(eq(versions.documentId, documentId))
-        .orderBy(desc(versions.versionNumber))
-        .limit(1);
+      const latest = await deps.db.versions.findLatest({ documentId });
       if (!latest) return err('not_found', 'document has no versions');
 
       const html = await new Response(await deps.storage.get(latest.storageKey)).text();
@@ -1169,81 +877,14 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
  * fully-hydrated ThreadDTOs. Shared by the comment-listing tools.
  */
 async function loadThreadsForVersions(
+  threadsModule: Database['threads'],
   versionIds: string[],
 ): Promise<{ threadDTOs: ThreadDTO[] }> {
   if (versionIds.length === 0) return { threadDTOs: [] };
 
-  interface ThreadRow {
-    id: string;
-    versionId: string;
-    anchor: unknown;
-    resolvedAt: Date | null;
-    resolvedBy: string | null;
-    resolvedByDisplayName: string | null;
-    resolvedVia: Provenance | null;
-    createdAt: Date;
-  }
-  interface CommentRow {
-    id: string;
-    threadId: string;
-    authorId: string;
-    authorDisplayName: string;
-    body: string;
-    mentions: string[];
-    createdAt: Date;
-    updatedAt: Date | null;
-    deletedAt: Date | null;
-    via: Provenance | null;
-  }
+  const { threads: threadRows, comments: commentRows } = await threadsModule.listWithCommentsByVersionIds({ versionIds });
 
-  const threadRows = (await db
-    .select({
-      id: threads.id,
-      versionId: threads.versionId,
-      anchor: threads.anchor,
-      resolvedAt: threads.resolvedAt,
-      resolvedBy: threads.resolvedBy,
-      resolvedByDisplayName: users.displayName,
-      resolvedVia: threads.resolvedVia,
-      createdAt: threads.createdAt,
-    })
-    .from(threads)
-    .leftJoin(users, eq(users.id, threads.resolvedBy))
-    .where(
-      sql`${threads.versionId} IN (${sql.join(
-        versionIds.map((id) => sql`${id}`),
-        sql`, `,
-      )})`,
-    )
-    .orderBy(threads.createdAt)) as ThreadRow[];
-
-  const commentRows: CommentRow[] =
-    threadRows.length === 0
-      ? []
-      : ((await db
-          .select({
-            id: comments.id,
-            threadId: comments.threadId,
-            authorId: comments.authorId,
-            authorDisplayName: users.displayName,
-            body: comments.body,
-            mentions: comments.mentions,
-            createdAt: comments.createdAt,
-            updatedAt: comments.updatedAt,
-            deletedAt: comments.deletedAt,
-            via: comments.via,
-          })
-          .from(comments)
-          .innerJoin(users, eq(users.id, comments.authorId))
-          .where(
-            sql`${comments.threadId} IN (${sql.join(
-              threadRows.map((t) => sql`${t.id}`),
-              sql`, `,
-            )})`,
-          )
-          .orderBy(comments.createdAt)) as CommentRow[]);
-
-  const commentsByThread = new Map<string, CommentRow[]>();
+  const commentsByThread = new Map<string, typeof commentRows>();
   for (const cr of commentRows) {
     const list = commentsByThread.get(cr.threadId);
     if (list) list.push(cr);
