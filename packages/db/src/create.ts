@@ -1,6 +1,7 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 
+import type { AdminStatsModule } from './adminStats.ts';
 import type { ApiTokensModule } from './apiTokens.ts';
 import type { CollaboratorsModule } from './collaborators.ts';
 import type { CommentsModule } from './comments.ts';
@@ -12,11 +13,13 @@ import type { DatabaseInternals } from './internal.ts';
 import type { LibraryModule } from './library.ts';
 import type { OAuthModule } from './oauth/index.ts';
 import type { ProvisioningModule } from './provisioning.ts';
+import type { PurgeModule } from './purge.ts';
 import type { SessionsModule } from './sessions.ts';
 import type { ThreadsModule } from './threads.ts';
 import type { UsersModule } from './users.ts';
 import type { VersionsModule } from './versions.ts';
 
+import { createAdminStatsModule } from './adminStats.ts';
 import { createApiTokensModule } from './apiTokens.ts';
 import { createCollaboratorsModule } from './collaborators.ts';
 import { createCommentsModule } from './comments.ts';
@@ -28,6 +31,7 @@ import { registerInternals } from './internal.ts';
 import { createLibraryModule } from './library.ts';
 import { createOAuthModule } from './oauth/index.ts';
 import { createProvisioningModule } from './provisioning.ts';
+import { createPurgeModule } from './purge.ts';
 import * as schema from './schema.ts';
 import { createSessionsModule } from './sessions.ts';
 import { createThreadsModule } from './threads.ts';
@@ -49,6 +53,8 @@ export interface Database {
   apiTokens: ApiTokensModule;
   oauth: OAuthModule;
   provisioning: ProvisioningModule;
+  purge: PurgeModule;
+  adminStats: AdminStatsModule;
   ping(): Promise<void>;
   close(): Promise<void>;
 }
@@ -79,6 +85,8 @@ export function createDatabase({ url, onCommittedEvents }: CreateDatabaseParams)
     apiTokens: createApiTokensModule(internals),
     oauth: createOAuthModule(internals),
     provisioning: createProvisioningModule(internals),
+    purge: createPurgeModule(internals),
+    adminStats: createAdminStatsModule(internals),
     async ping() {
       await sql`select 1`;
     },

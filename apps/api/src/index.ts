@@ -141,7 +141,7 @@ const app = createApp({
 const purgeIntervalMs = process.env.PURGE_INTERVAL_MS
   ? Number(process.env.PURGE_INTERVAL_MS)
   : undefined;
-const stopPurge = startPurgeInterval({ storage, intervalMs: purgeIntervalMs });
+const stopPurge = startPurgeInterval({ storage, db, intervalMs: purgeIntervalMs });
 
 const server = serve({ fetch: app.fetch, port }, () => {
   logger.info({ port, storage: storageDescription, authMode }, 'primer api listening');

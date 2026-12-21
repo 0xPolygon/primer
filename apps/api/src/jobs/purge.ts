@@ -1,9 +1,7 @@
-import { sql, eq } from 'drizzle-orm';
+import type { Database } from '@primer/db';
 
 import type { Storage } from '../storage/types.ts';
 
-import { db } from '../db/client.ts';
-import { documents, versions } from '../db/schema.ts';
 import { logger } from '../logger.ts';
 
 export const RESTORE_WINDOW_DAYS = 30;
@@ -15,7 +13,7 @@ export interface PurgeReport {
   durationMs: number;
 }
 
-export async function purgeExpiredDocuments(deps: { storage: Storage }): Promise<PurgeReport> {
+export async function purgeExpiredDocuments(deps: { storage: Storage; db: Database }): Promise<PurgeReport> {
   const startedAt = Date.now();
   const report: PurgeReport = {
     purgedDocumentIds: [],
@@ -24,19 +22,10 @@ export async function purgeExpiredDocuments(deps: { storage: Storage }): Promise
     durationMs: 0,
   };
 
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const candidates = (await db.execute(sql`
-    SELECT id FROM documents
-    WHERE deleted_at IS NOT NULL
-      AND deleted_at < now() - make_interval(days => ${RESTORE_WINDOW_DAYS})
-    ORDER BY deleted_at ASC
-  `)) as unknown as { id: string }[];
+  const candidates = await deps.db.purge.listExpiredDocumentIds({ restoreWindowDays: RESTORE_WINDOW_DAYS });
 
-  for (const { id: docId } of candidates) {
-    const versionRows = await db
-      .select({ id: versions.id, storageKey: versions.storageKey })
-      .from(versions)
-      .where(eq(versions.documentId, docId));
+  for (const docId of candidates) {
+    const versionRows = await deps.db.purge.listVersionStorageKeys({ documentId: docId });
 
     // Delete storage files first.
     for (const v of versionRows) {
@@ -53,7 +42,7 @@ export async function purgeExpiredDocuments(deps: { storage: Storage }): Promise
     }
 
     // Delete the doc row; FK cascade removes versions / threads / comments / document_views.
-    await db.delete(documents).where(eq(documents.id, docId));
+    await deps.db.purge.hardDeleteDocument({ documentId: docId });
     report.purgedDocumentIds.push(docId);
     logger.info({ docId }, 'purge: document hard-deleted');
   }
@@ -70,23 +59,9 @@ export interface SessionPurgeReport {
 const SESSION_GRACE_DAYS = 7;
 const REVOKED_TOKEN_GRACE_DAYS = 30;
 
-function extractDeletedCount(result: unknown): number {
-  if (result && typeof result === 'object') {
-    const obj = result as Record<string, unknown>;
-    if (typeof obj.count === 'number') return obj.count;
-    if (typeof obj.rowCount === 'number') return obj.rowCount;
-  }
-  return 0;
-}
-
-export async function purgeExpiredSessions(): Promise<SessionPurgeReport> {
+export async function purgeExpiredSessions(deps: { db: Database }): Promise<SessionPurgeReport> {
   const startedAt = Date.now();
-  const result = (await db.execute(sql`
-    DELETE FROM sessions
-    WHERE expires_at < now() - make_interval(days => ${SESSION_GRACE_DAYS})
-  `)) as unknown;
-  // Drizzle's underlying driver may surface rowCount via different keys.
-  const deletedCount = extractDeletedCount(result);
+  const deletedCount = await deps.db.purge.deleteExpiredSessions({ graceDays: SESSION_GRACE_DAYS });
   return { deletedCount, durationMs: Date.now() - startedAt };
 }
 
@@ -102,17 +77,9 @@ export interface RevokedTokenPurgeReport {
  * Keys that expired more than the grace period ago go too, revoked or not, so
  * routine rotation does not grow the key list without bound.
  */
-export async function purgeRevokedTokens(): Promise<RevokedTokenPurgeReport> {
+export async function purgeRevokedTokens(deps: { db: Database }): Promise<RevokedTokenPurgeReport> {
   const startedAt = Date.now();
-  const result = (await db.execute(sql`
-    DELETE FROM api_tokens
-    WHERE expires_at IS NOT NULL AND expires_at < now()
-      AND (
-        (revoked_at IS NOT NULL AND revoked_at < now() - make_interval(days => ${REVOKED_TOKEN_GRACE_DAYS}))
-        OR expires_at < now() - make_interval(days => ${REVOKED_TOKEN_GRACE_DAYS})
-      )
-  `)) as unknown;
-  const deletedCount = extractDeletedCount(result);
+  const deletedCount = await deps.db.purge.deleteExpiredApiTokens({ graceDays: REVOKED_TOKEN_GRACE_DAYS });
   return { deletedCount, durationMs: Date.now() - startedAt };
 }
 
@@ -122,17 +89,18 @@ export interface AuthStatePurgeReport {
 }
 
 /** Expired consent transactions. */
-export async function purgeExpiredAuthState(): Promise<AuthStatePurgeReport> {
+export async function purgeExpiredAuthState(deps: { db: Database }): Promise<AuthStatePurgeReport> {
   const startedAt = Date.now();
-  const requests = await db.execute(sql`DELETE FROM oauth_consent_requests WHERE expires_at < now()`);
+  const deletedCount = await deps.db.purge.deleteExpiredConsentRequests();
   return {
-    deletedCount: extractDeletedCount(requests),
+    deletedCount,
     durationMs: Date.now() - startedAt,
   };
 }
 
 export function startPurgeInterval(deps: {
   storage: Storage;
+  db: Database;
   intervalMs?: number;
 }): () => Promise<void> {
   const intervalMs = deps.intervalMs ?? 60 * 60 * 1000;
@@ -148,22 +116,22 @@ export function startPurgeInterval(deps: {
       let revokedTokenReport: RevokedTokenPurgeReport | null = null;
       let authStateReport: AuthStatePurgeReport | null = null;
       try {
-        docReport = await purgeExpiredDocuments({ storage: deps.storage });
+        docReport = await purgeExpiredDocuments({ storage: deps.storage, db: deps.db });
       } catch (err) {
         logger.error({ err }, 'purge interval: purgeExpiredDocuments failed');
       }
       try {
-        sessionReport = await purgeExpiredSessions();
+        sessionReport = await purgeExpiredSessions({ db: deps.db });
       } catch (err) {
         logger.error({ err }, 'purge interval: purgeExpiredSessions failed');
       }
       try {
-        revokedTokenReport = await purgeRevokedTokens();
+        revokedTokenReport = await purgeRevokedTokens({ db: deps.db });
       } catch (err) {
         logger.error({ err }, 'purge interval: purgeRevokedTokens failed');
       }
       try {
-        authStateReport = await purgeExpiredAuthState();
+        authStateReport = await purgeExpiredAuthState({ db: deps.db });
       } catch (err) {
         logger.error({ err }, 'purge interval: purgeExpiredAuthState failed');
       }

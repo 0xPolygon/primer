@@ -17,6 +17,7 @@ import {
   apiTokens,
 } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import {
   purgeExpiredDocuments,
   purgeExpiredSessions,
@@ -52,7 +53,7 @@ describe('purgeExpiredDocuments', () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-purge-empty-'));
     try {
       const storage = new FilesystemStorage(root);
-      const report = await purgeExpiredDocuments({ storage });
+      const report = await purgeExpiredDocuments({ storage, db: getTestDatabase() });
       expect(report.purgedDocumentIds).toHaveLength(0);
       expect(report.purgedStorageKeys).toHaveLength(0);
       expect(report.failedStorageKeys).toHaveLength(0);
@@ -67,7 +68,7 @@ describe('purgeExpiredDocuments', () => {
       const storage = new FilesystemStorage(root);
       const { documentId, storageKey } = await seedExpiredDoc(31, storage);
 
-      const report = await purgeExpiredDocuments({ storage });
+      const report = await purgeExpiredDocuments({ storage, db: getTestDatabase() });
       expect(report.purgedDocumentIds).toContain(documentId);
       expect(report.purgedStorageKeys).toContain(storageKey);
       expect(report.failedStorageKeys).toHaveLength(0);
@@ -88,7 +89,7 @@ describe('purgeExpiredDocuments', () => {
       const storage = new FilesystemStorage(root);
       const { documentId } = await seedExpiredDoc(29, storage);
 
-      const report = await purgeExpiredDocuments({ storage });
+      const report = await purgeExpiredDocuments({ storage, db: getTestDatabase() });
       expect(report.purgedDocumentIds).not.toContain(documentId);
 
       const docRows = await db.select().from(documents).where(eq(documents.id, documentId));
@@ -114,7 +115,7 @@ describe('purgeExpiredDocuments', () => {
         },
       };
 
-      const report = await purgeExpiredDocuments({ storage: failingStorage as unknown as FilesystemStorage });
+      const report = await purgeExpiredDocuments({ storage: failingStorage as unknown as FilesystemStorage, db: getTestDatabase() });
       expect(report.failedStorageKeys.length).toBeGreaterThan(0);
 
       // DB row should still be gone (DB consistency wins per the design).
@@ -130,8 +131,8 @@ describe('purgeExpiredDocuments', () => {
     try {
       const storage = new FilesystemStorage(root);
       const { documentId } = await seedExpiredDoc(31, storage);
-      await purgeExpiredDocuments({ storage });
-      const second = await purgeExpiredDocuments({ storage });
+      await purgeExpiredDocuments({ storage, db: getTestDatabase() });
+      const second = await purgeExpiredDocuments({ storage, db: getTestDatabase() });
       expect(second.purgedDocumentIds).toHaveLength(0);
       const docRows = await db.select().from(documents).where(eq(documents.id, documentId));
       expect(docRows).toHaveLength(0);
@@ -168,7 +169,7 @@ describe('purgeExpiredSessions', () => {
       },
     ]);
 
-    const report = await purgeExpiredSessions();
+    const report = await purgeExpiredSessions({ db: getTestDatabase() });
     expect(report.deletedCount).toBe(1);
 
     const remaining = await db.select().from(sessions).where(eq(sessions.userId, userId));
@@ -177,7 +178,7 @@ describe('purgeExpiredSessions', () => {
   });
 
   it('returns deletedCount: 0 when nothing is past the grace window', async () => {
-    const report = await purgeExpiredSessions();
+    const report = await purgeExpiredSessions({ db: getTestDatabase() });
     expect(report.deletedCount).toBeGreaterThanOrEqual(0);
   });
 });
@@ -247,7 +248,7 @@ describe('purgeRevokedTokens', () => {
       },
     ]);
 
-    const report = await purgeRevokedTokens();
+    const report = await purgeRevokedTokens({ db: getTestDatabase() });
     expect(report.deletedCount).toBeGreaterThanOrEqual(1);
 
     const oldRows = await db.select().from(apiTokens).where(eq(apiTokens.id, oldRevokedId));
@@ -267,7 +268,7 @@ describe('purgeRevokedTokens', () => {
   });
 
   it('returns deletedCount: 0 when no tokens are past the grace window', async () => {
-    const report = await purgeRevokedTokens();
+    const report = await purgeRevokedTokens({ db: getTestDatabase() });
     expect(report.deletedCount).toBeGreaterThanOrEqual(0);
   });
 });
@@ -285,7 +286,7 @@ describe('purgeExpiredAuthState', () => {
         VALUES (${uuidv7()}, ${csrf}, ${sid}, ${userId}, 'purge-client', ARRAY['read']::text[],
                 now() + ${offset}::interval)`);
     }
-    const report = await purgeExpiredAuthState();
+    const report = await purgeExpiredAuthState({ db: getTestDatabase() });
 
     expect(report.deletedCount).toBe(1);
     const requests = (await db.execute(sql`SELECT csrf_hash FROM oauth_consent_requests`)) as unknown as { csrf_hash: string }[];

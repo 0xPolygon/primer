@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 
 import { db } from '../db/client.ts';
 import { users, documents, versions, threads, comments, documentViews } from '../db/schema.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { utcDateString, buildDateSpine, leftJoinDailyCounts, buildAdoption, buildEngagement, buildOperational } from './adminStats.ts';
 
 const MS_PER_DAY = 86_400_000;
@@ -58,7 +59,7 @@ describe('leftJoinDailyCounts', () => {
 
 describe('buildAdoption', () => {
   it('returns exactly 30 entries per series', async () => {
-    const res = await buildAdoption();
+    const res = await buildAdoption(getTestDatabase().adminStats);
     expect(res.createdPerDay).toHaveLength(30);
     expect(res.activeUsersPerDay).toHaveLength(30);
     expect(res.cumulativeUsers).toHaveLength(30);
@@ -96,7 +97,7 @@ describe('buildAdoption', () => {
       createdAt: daysAgo(2), deletedAt: daysAgo(1),
     });
 
-    const res = await buildAdoption();
+    const res = await buildAdoption(getTestDatabase().adminStats);
 
     // Derive the expected UTC date from the inserted timestamp to avoid
     // flakiness near midnight UTC. Look up the matching point in the spine.
@@ -131,7 +132,7 @@ describe('buildAdoption', () => {
     });
     await db.insert(documentViews).values({ userId, documentId: docId, viewedAt: when });
 
-    const res = await buildAdoption();
+    const res = await buildAdoption(getTestDatabase().adminStats);
     const targetDate = when.toISOString().slice(0, 10);
     const point = res.activeUsersPerDay.find((p) => p.date === targetDate);
     expect(point).toBeDefined();
@@ -150,7 +151,7 @@ describe('buildAdoption', () => {
       id: `cur-${uuidv7()}`, email: 'c@p.t', displayName: 'C',
     });
 
-    const res = await buildAdoption();
+    const res = await buildAdoption(getTestDatabase().adminStats);
     for (let i = 1; i < res.cumulativeUsers.length; i++) {
       expect(res.cumulativeUsers[i].value).toBeGreaterThanOrEqual(res.cumulativeUsers[i - 1].value);
     }
@@ -165,7 +166,7 @@ describe('buildEngagement', () => {
   const HIST_BUCKETS = ['0', '1-2', '3-5', '6-10', '11-25', '26+'];
 
   it('returns the six histogram buckets in canonical order, even when empty', async () => {
-    const res = await buildEngagement();
+    const res = await buildEngagement(getTestDatabase().adminStats);
     expect(res.viewersPerDocHistogram.map((b) => b.bucket)).toEqual(HIST_BUCKETS);
   });
 
@@ -196,7 +197,7 @@ describe('buildEngagement', () => {
       { userId: u3, documentId: deadDoc },
     ]);
 
-    const res = await buildEngagement();
+    const res = await buildEngagement(getTestDatabase().adminStats);
     const found = res.topDocumentsByViewers.find((d) => d.title === aliveTitle);
     expect(found).toBeDefined();
     expect(found?.viewers).toBe(3);
@@ -232,7 +233,7 @@ describe('buildEngagement', () => {
       createdAt: daysAgo(60),
     });
 
-    const res = await buildEngagement();
+    const res = await buildEngagement(getTestDatabase().adminStats);
     const me = res.topCommenters.find((c) => c.displayName === displayName);
     expect(me).toBeDefined();
     expect(me?.comments).toBe(1);
@@ -257,7 +258,7 @@ describe('buildEngagement', () => {
       { userId: u2, documentId: docTwoViews },
     ]);
 
-    const res = await buildEngagement();
+    const res = await buildEngagement(getTestDatabase().adminStats);
     const zero = res.viewersPerDocHistogram.find((b) => b.bucket === '0')!;
     const oneTwo = res.viewersPerDocHistogram.find((b) => b.bucket === '1-2')!;
     expect(zero.count).toBeGreaterThanOrEqual(1);
@@ -267,7 +268,7 @@ describe('buildEngagement', () => {
 
 describe('buildOperational', () => {
   it('returns exactly 30 entries per series', async () => {
-    const res = await buildOperational();
+    const res = await buildOperational(getTestDatabase().adminStats);
     expect(res.storageBytesPerDay).toHaveLength(30);
     expect(res.threadsOpenedVsResolved).toHaveLength(30);
     expect(res.openThreadsAgingOver14d.sparkline).toHaveLength(30);
@@ -292,7 +293,7 @@ describe('buildOperational', () => {
       createdAt: daysAgo(5),
     });
 
-    const res = await buildOperational();
+    const res = await buildOperational(getTestDatabase().adminStats);
     for (let i = 1; i < res.storageBytesPerDay.length; i++) {
       expect(res.storageBytesPerDay[i].value).toBeGreaterThanOrEqual(res.storageBytesPerDay[i - 1].value);
     }
@@ -320,7 +321,7 @@ describe('buildOperational', () => {
       resolvedBy: userId,
     });
 
-    const res = await buildOperational();
+    const res = await buildOperational(getTestDatabase().adminStats);
     const openedTarget = threadOpenedDay.toISOString().slice(0, 10);
     const resolvedTarget = threadResolvedDay.toISOString().slice(0, 10);
     const openedPoint = res.threadsOpenedVsResolved.find((p) => p.date === openedTarget);
@@ -362,7 +363,7 @@ describe('buildOperational', () => {
       createdAt: daysAgo(5),
     });
 
-    const res = await buildOperational();
+    const res = await buildOperational(getTestDatabase().adminStats);
     expect(res.openThreadsAgingOver14d.count).toBeGreaterThanOrEqual(1);
   });
 });

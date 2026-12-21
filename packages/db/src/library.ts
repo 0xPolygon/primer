@@ -1,9 +1,11 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
 import type { Visibility } from './documents.ts';
 import type { DatabaseInternals } from './internal.ts';
 
-import { documents, users } from './schema.ts';
+import { rawRows } from './rawRows.ts';
+import { comments, documentFolders, documents, folders, threads, users, versions } from './schema.ts';
 
 /** A document in the library listings, with its uploader's display name. */
 export interface LibraryDocument {
@@ -29,7 +31,46 @@ interface PageParams {
   limit: number;
 }
 
+/** Parses a timestamptz read as the server's text (a raw statement or a
+ *  computed column) the way the timestamp columns parse it. */
+const timestampText = z.string().transform((text) => new Date(text));
+
+const count = z.number().int();
+
+/** A row of the library page's document list. The parse is the check that the
+ *  raw statement's columns still match the schema. */
+const libraryListingRow = z.object({
+  id: z.string(),
+  title: z.string(),
+  description: z.string().nullable(),
+  uploaderId: z.string(),
+  uploaderDisplayName: z.string(),
+  visibility: z.enum(documents.visibility.enumValues),
+  ownership: z.enum(['mine', 'collaborator', 'org']),
+  threadCount: count,
+  activeThreadCount: count,
+  lastActivityAt: timestampText,
+  createdAt: timestampText,
+  folderId: z.string().nullable(),
+});
+
+/** A document on the library page: how the user reaches it, its thread
+ *  counts, its latest activity, and the folder the user filed it in. */
+export type LibraryListing = z.output<typeof libraryListingRow>;
+
 export interface LibraryModule {
+  /** The documents in the user's library (those they uploaded, collaborate
+   *  on, or that are visible to the organization and they have opened) that
+   *  are not deleted, latest activity first; equal activity times come in no
+   *  set order. A thread's creation and resolution, and a comment's creation,
+   *  edit and deletion, are activity. */
+  listDocuments(params: { userId: string }): Promise<LibraryListing[]>;
+  /** The user's folders, by name ignoring case, each with how many of the
+   *  documents the user filed in it are in their library and not deleted. */
+  listFolders(params: { userId: string }): Promise<{ id: string; name: string; docCount: number }[]>;
+  /** The user's own documents deleted less than 30 days ago by the database
+   *  clock, most recently deleted first. */
+  listRecentlyDeleted(params: { userId: string }): Promise<{ id: string; title: string; deletedAt: Date }[]>;
   /** The documents the user has accessed and that are not deleted: those they
    *  uploaded, collaborate on, or that are visible to the organization and
    *  they have opened. Ordered by (createdAt, id), newest first. */
@@ -49,6 +90,17 @@ const libraryDocumentColumns = {
   createdAt: documents.createdAt,
   uploaderDisplayName: users.displayName,
 };
+
+/**
+ * Library membership, over the documents row in scope: the documents the user
+ * has actually accessed, that is uploaded, collaborates on, or an org document
+ * they have opened (has a document_views row). Org documents the user never
+ * opened are NOT in the library; they are reachable only by direct URL ("no
+ * global feed").
+ */
+function accessedBy(userId: string) {
+  return sql`(${documents.uploaderId} = ${userId} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id = ${userId}) OR (${documents.visibility} = 'org' AND EXISTS (SELECT 1 FROM document_views dv WHERE dv.document_id = ${documents.id} AND dv.user_id = ${userId})))`;
+}
 
 /**
  * Keyset predicate for documents ordered by (createdAt DESC, id DESC), after
@@ -79,22 +131,119 @@ export function createLibraryModule({ db }: DatabaseInternals): LibraryModule {
   }
 
   return {
+    async listDocuments({ userId }) {
+      // A thread's or comment's activity is the latest of its own timestamps;
+      // the two joins multiply rows per document, so the counts are DISTINCT.
+      return rawRows({
+        db,
+        row: libraryListingRow,
+        query: sql`
+          WITH version_threads AS (
+            SELECT ${versions.documentId}, ${threads.id} AS thread_id, ${threads.resolvedAt},
+                   GREATEST(${threads.createdAt}, COALESCE(${threads.resolvedAt}, ${threads.createdAt})) AS thread_activity
+              FROM ${versions}
+         LEFT JOIN ${threads} ON ${threads.versionId} = ${versions.id}
+          ),
+          version_comments AS (
+            SELECT ${versions.documentId},
+                   GREATEST(${comments.createdAt}, COALESCE(${comments.updatedAt}, ${comments.createdAt}), COALESCE(${comments.deletedAt}, ${comments.createdAt})) AS comment_activity
+              FROM ${versions}
+         LEFT JOIN ${threads} ON ${threads.versionId} = ${versions.id}
+         LEFT JOIN ${comments} ON ${comments.threadId} = ${threads.id}
+          )
+          SELECT
+            ${documents.id},
+            ${documents.title},
+            ${documents.description},
+            ${documents.uploaderId}    AS "uploaderId",
+            ${documents.visibility},
+            ${users.displayName}       AS "uploaderDisplayName",
+            CASE
+              WHEN ${documents.uploaderId} = ${userId} THEN 'mine'
+              WHEN EXISTS (SELECT 1 FROM document_collaborators dc
+                             WHERE dc.document_id = ${documents.id} AND dc.user_id = ${userId}) THEN 'collaborator'
+              ELSE 'org'
+            END                         AS ownership,
+            COUNT(DISTINCT vt.thread_id) FILTER (WHERE vt.thread_id IS NOT NULL)::int                              AS "threadCount",
+            COUNT(DISTINCT vt.thread_id) FILTER (WHERE vt.thread_id IS NOT NULL AND vt.resolved_at IS NULL)::int   AS "activeThreadCount",
+            GREATEST(
+              ${documents.createdAt},
+              COALESCE(MAX(vt.thread_activity), ${documents.createdAt}),
+              COALESCE(MAX(vc.comment_activity), ${documents.createdAt})
+            )                           AS "lastActivityAt",
+            ${documents.createdAt}     AS "createdAt",
+            ${documentFolders.folderId} AS "folderId"
+          FROM ${documents}
+          INNER JOIN ${users}           ON ${users.id} = ${documents.uploaderId}
+          LEFT JOIN ${documentFolders}  ON ${documentFolders.documentId} = ${documents.id} AND ${documentFolders.userId} = ${userId}
+          LEFT JOIN version_threads vt  ON vt.document_id = ${documents.id}
+          LEFT JOIN version_comments vc ON vc.document_id = ${documents.id}
+          WHERE ${documents.deletedAt} IS NULL
+            AND ${accessedBy(userId)}
+          GROUP BY ${documents.id}, ${documents.title}, ${documents.description}, ${documents.uploaderId},
+                   ${documents.visibility}, ${users.displayName}, ${documents.createdAt}, ${documentFolders.folderId}
+          ORDER BY "lastActivityAt" DESC
+        `,
+      });
+    },
+
+    async listFolders({ userId }) {
+      // LEFT JOIN keeps empty folders, with a count of 0.
+      return db
+        .select({
+          id: folders.id,
+          name: folders.name,
+          docCount: sql`COUNT(${documentFolders.documentId}) FILTER (
+            WHERE ${documentFolders.documentId} IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM ${documents}
+                 WHERE ${documents.id} = ${documentFolders.documentId}
+                   AND ${documents.deletedAt} IS NULL
+                   AND ${accessedBy(userId)}
+              )
+          )::int`.mapWith((value) => count.parse(value)),
+        })
+        .from(folders)
+        .leftJoin(
+          documentFolders,
+          and(eq(documentFolders.folderId, folders.id), eq(documentFolders.userId, userId)),
+        )
+        .where(eq(folders.userId, userId))
+        .groupBy(folders.id, folders.name)
+        .orderBy(sql`lower(${folders.name}) ASC`);
+    },
+
+    async listRecentlyDeleted({ userId }) {
+      return db
+        .select({
+          id: documents.id,
+          title: documents.title,
+          // Never null here: the filter keeps deleted rows only.
+          deletedAt: sql`${documents.deletedAt}`.mapWith((value) => timestampText.parse(value)),
+        })
+        .from(documents)
+        .where(
+          and(
+            eq(documents.uploaderId, userId),
+            sql`${documents.deletedAt} IS NOT NULL`,
+            sql`${documents.deletedAt} > now() - interval '30 days'`,
+          ),
+        )
+        .orderBy(desc(documents.deletedAt));
+    },
+
     async listAccessedDocuments({ userId, scope, cursor, limit }) {
       if (cursor !== undefined && !(await cursorExists(cursor))) return 'invalid_cursor';
 
       const scopePredicate =
         scope === 'mine' ? sql`${documents.uploaderId} = ${userId}` : undefined;
       const keysetPredicate = cursor !== undefined ? documentKeyset(cursor) : undefined;
-      // Library scope: docs the caller has accessed — created, collaborates on,
-      // or an org doc they've opened (has a document_views row). Org docs the
-      // caller never opened are excluded, mirroring the dashboard library.
-      const accessedPredicate = sql`(${documents.uploaderId} = ${userId} OR EXISTS (SELECT 1 FROM document_collaborators dc WHERE dc.document_id = ${documents.id} AND dc.user_id = ${userId}) OR (${documents.visibility} = 'org' AND EXISTS (SELECT 1 FROM document_views dv WHERE dv.document_id = ${documents.id} AND dv.user_id = ${userId})))`;
 
       const rows = await db
         .select(libraryDocumentColumns)
         .from(documents)
         .innerJoin(users, eq(users.id, documents.uploaderId))
-        .where(and(sql`${documents.deletedAt} IS NULL`, accessedPredicate, scopePredicate, keysetPredicate))
+        .where(and(sql`${documents.deletedAt} IS NULL`, accessedBy(userId), scopePredicate, keysetPredicate))
         .orderBy(desc(documents.createdAt), desc(documents.id))
         .limit(limit + 1);
       return toPage(rows, limit);

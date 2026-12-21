@@ -124,7 +124,7 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
     );
   });
 
-  registerHealthRoutes(app, { checkDatabase: deps.checkDatabase });
+  registerHealthRoutes(app, deps);
   registerUploadRoute(app, deps);
   registerDocumentRoutes(app, deps);
   registerCollaboratorRoutes(app, deps);

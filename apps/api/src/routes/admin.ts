@@ -12,13 +12,13 @@ import {
   buildOperational,
 } from '../services/adminStats.ts';
 
-export function registerAdminRoute(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
+export function registerAdminRoute(app: Hono<{ Variables: AppVariables }>, deps: AppDeps): void {
   app.get('/api/admin/stats', sessionOnly, async (c) => {
     const [totals, adoption, engagement, operational] = await Promise.all([
-      buildTotals(),
-      buildAdoption(),
-      buildEngagement(),
-      buildOperational(),
+      buildTotals(deps.db.adminStats),
+      buildAdoption(deps.db.adminStats),
+      buildEngagement(deps.db.adminStats),
+      buildOperational(deps.db.adminStats),
     ]);
 
     const body: AdminStatsResponse = {
