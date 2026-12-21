@@ -279,6 +279,12 @@ describe('response schemas refuse malformed bodies', () => {
       expect(schema.safeParse(body).success).equal(false);
     });
   }
+
+  it('names the anchor, not its type, when a known anchor is malformed', () => {
+    const result = ThreadsListResponse.safeParse({ threads: [{ ...thread, anchor: { type: 'text-range', start: 0, end: 3 } }], asOf: T });
+    expect(result.success).equal(false);
+    expect(result.error?.issues[0]?.path).deep.equal(['threads', 0, 'anchor']);
+  });
 });
 
 // A newer server may send a value this client does not list: a new role,
