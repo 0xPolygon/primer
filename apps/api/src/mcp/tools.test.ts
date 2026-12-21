@@ -440,6 +440,31 @@ describe('MCP tools: responder role', () => {
   });
 });
 
+// Three created_at values inside one millisecond, oldest first. A JS Date
+// keeps only milliseconds, so a cursor that round-trips through one loses the
+// difference between them.
+const SAME_MS = [
+  '2026-01-01T00:00:00.000100Z',
+  '2026-01-01T00:00:00.000200Z',
+  '2026-01-01T00:00:00.000300Z',
+] as const;
+
+/** Walks every page of a cursor-paginated tool at limit 1 and returns the ids in order. */
+async function walkPages(
+  call: (cursor: string | undefined) => Promise<{ content: { text: string }[] }>,
+  key: 'documents' | 'comments',
+): Promise<string[]> {
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const body = JSON.parse((await call(cursor)).content[0].text);
+    seen.push(...body[key].map((x: { id: string }) => x.id));
+    if (!body.hasMore) return seen;
+    cursor = body.nextCursor;
+  }
+  throw new Error('pagination did not terminate');
+}
+
 describe('primer_list_documents', () => {
   const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
 
@@ -491,6 +516,23 @@ describe('primer_list_documents', () => {
       expect(page2.documents.map((d: { id: string }) => d.id)).toEqual(expectedOrder.slice(2));
       expect(page2.hasMore).toBe(false);
       expect(page2.nextCursor).toBeNull();
+    });
+  });
+
+  it('pages through documents created within the same millisecond', async () => {
+    await seedUser('tools-owner');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const ids: string[] = [];
+      for (const createdAt of SAME_MS) {
+        const r = await handlers.primer_create_document({ title: 'Same ms', content: '<p>x</p>', format: 'html' }, owner);
+        const id = JSON.parse(r.content[0].text).documentId as string;
+        await db.update(documents).set({ createdAt: sql`${createdAt}::timestamptz` }).where(eq(documents.id, id));
+        ids.push(id);
+      }
+
+      const seen = await walkPages((cursor) => handlers.primer_list_documents({ limit: 1, cursor }, owner), 'documents');
+      expect(seen).toEqual([...ids].reverse());
     });
   });
 
@@ -598,6 +640,26 @@ describe('primer_find_document', () => {
       const res = await handlers.primer_find_document({ query: '100%' }, owner);
       const body = JSON.parse(res.content[0].text);
       expect(body.documents.map((d: { title: string }) => d.title)).toEqual(['A 100% match']);
+    });
+  });
+
+  it('pages through matches created within the same millisecond', async () => {
+    await seedUser('tools-owner');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const ids: string[] = [];
+      for (const createdAt of SAME_MS) {
+        const r = await handlers.primer_create_document({ title: 'Needle', content: '<p>x</p>', format: 'html' }, owner);
+        const id = JSON.parse(r.content[0].text).documentId as string;
+        await db.update(documents).set({ createdAt: sql`${createdAt}::timestamptz` }).where(eq(documents.id, id));
+        ids.push(id);
+      }
+
+      const seen = await walkPages(
+        (cursor) => handlers.primer_find_document({ query: 'needle', limit: 1, cursor }, owner),
+        'documents',
+      );
+      expect(seen).toEqual([...ids].reverse());
     });
   });
 
@@ -737,6 +799,25 @@ describe('primer_get_all_comments', () => {
       expect(page2.comments.map((c: { id: string }) => c.id)).toEqual([c1.commentId]);
       expect(page2.hasMore).toBe(false);
       expect(page2.nextCursor).toBeNull();
+    });
+  });
+
+  it('pages through comments written within the same millisecond', async () => {
+    await seedUser('tools-owner');
+    await withDeps(async (deps) => {
+      const handlers = buildMcpToolHandlers(deps);
+      const d = JSON.parse(
+        (await handlers.primer_create_document({ title: 'Burst', content: '<p>1</p>', format: 'html' }, owner)).content[0].text,
+      );
+      const ids: string[] = [];
+      for (const createdAt of SAME_MS) {
+        const { commentId } = await seedThreadWithComment(d.versionId, 'tools-owner', 'burst');
+        await db.update(comments).set({ createdAt: sql`${createdAt}::timestamptz` }).where(eq(comments.id, commentId));
+        ids.push(commentId);
+      }
+
+      const seen = await walkPages((cursor) => handlers.primer_get_all_comments({ limit: 1, cursor }, owner), 'comments');
+      expect(seen).toEqual([...ids].reverse());
     });
   });
 
