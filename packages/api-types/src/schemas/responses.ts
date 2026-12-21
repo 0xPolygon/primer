@@ -102,9 +102,9 @@ export type AnchorData = z.infer<typeof AnchorData>;
  *  return it: its type and every key are kept. The two known kinds are
  *  excluded, so a malformed known anchor is still refused rather than read
  *  as unknown. */
-export const UnknownAnchor = z.looseObject({
-  type: z.string().refine((type) => type !== 'text-range' && type !== 'element-path')
-});
+export const UnknownAnchor = z
+  .looseObject({ type: z.string() })
+  .refine((anchor) => anchor.type !== 'text-range' && anchor.type !== 'element-path');
 
 export type UnknownAnchor = z.infer<typeof UnknownAnchor>;
 
