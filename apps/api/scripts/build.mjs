@@ -38,6 +38,10 @@ const common = {
   external: externalFiltered,
   // node:fs etc. are auto-external on platform: 'node'.
   sourcemap: true,
+  // The database driver is bundled (it reaches the build through @primer/db),
+  // and esbuild renames some of its classes in the bundle; without this a
+  // database error logs as _DrizzleQueryError instead of DrizzleQueryError.
+  keepNames: true,
   logLevel: 'info',
   // Each entry point keeps its file extension via outExtension; default is fine.
 };

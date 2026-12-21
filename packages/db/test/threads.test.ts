@@ -156,6 +156,31 @@ describe('threads.getVersionCommentStamp', () => {
 
     expect(await etagText(versionId)).toBe('2026-03-04T05:06:07.999Z|2|3');
   });
+
+  // Defect caught: one of the five change columns left out of the
+  // latest-change maximum, so a change to only that column leaves every
+  // cached comment list's ETag as it was. One row per column; in each, that
+  // column alone holds the latest time.
+  const earlier = '2020-01-01 00:00:00+00';
+  const latest = '2021-06-01 12:00:00.123+00';
+  const stampColumns: {
+    column: string;
+    thread: { createdAt?: string; resolvedAt?: string };
+    comment: { createdAt?: string; updatedAt?: string; deletedAt?: string };
+  }[] = [
+    { column: 'threads.created_at', thread: { createdAt: latest }, comment: {} },
+    { column: 'threads.resolved_at', thread: { resolvedAt: latest }, comment: {} },
+    { column: 'comments.created_at', thread: {}, comment: { createdAt: latest } },
+    { column: 'comments.updated_at', thread: {}, comment: { updatedAt: latest } },
+    { column: 'comments.deleted_at', thread: {}, comment: { deletedAt: latest } },
+  ];
+  it.each(stampColumns)('takes the latest change from $column', async ({ thread, comment }) => {
+    const { documentId, versionId } = await seedVersion();
+    const seeded = await seedThread({ documentId, versionId, author: starter });
+    await setThreadTimes(seeded.threadId, { createdAt: earlier, ...thread });
+    await setCommentTimes(seeded.commentId, { createdAt: earlier, ...comment });
+    expect(await etagText(versionId)).toBe('2021-06-01T12:00:00.123Z|1|1');
+  });
 });
 
 describe('threads.findMutationAuthority', () => {

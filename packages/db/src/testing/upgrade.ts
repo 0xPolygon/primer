@@ -191,39 +191,60 @@ export interface UpgradedCredentials {
   legacyScopes: typeof LEGACY_SCOPES;
 }
 
+/** An upgraded scratch database, kept open so each test can copy its rows. */
+export interface UpgradedDatabase extends UpgradedCredentials {
+  /** Copies the upgraded rows into the test database, keeping any row it already has. */
+  seed(): Promise<void>;
+  /** Ends both connections and drops the scratch database. */
+  drop(): Promise<void>;
+}
+
 /**
- * Seeds the database `url` names (the test database) with the rows a database
- * holding `credentials` has after upgrading from master's last migration to
- * this branch's: it runs the upgrade on a scratch database, copies the
- * upgraded rows across and drops the scratch database.
+ * Runs, once, the upgrade of a database holding `credentials` from master's
+ * last migration to this branch's, on a scratch database beside the one `url`
+ * names (the test database). The upgrade is the slow part; the test setup
+ * empties the test database before every test, so each test calls `seed` to
+ * copy the upgraded rows across. The caller calls `drop` when done.
  */
-export async function seedUpgradedCredentials({
+export async function upgradeCredentials({
   url,
   credentials,
 }: {
   url: string;
   credentials: LegacyCredentials;
-}): Promise<UpgradedCredentials> {
+}): Promise<UpgradedDatabase> {
   const admin = postgres(url, { max: 1, onnotice: () => undefined });
   const name = scratchDatabaseName({ url, suffix: 'upgrade_scratch' });
-  try {
-    const scratch = await upgradeLegacyDatabase({
-      admin,
-      url,
-      name,
-      credentials,
-      onCut: (stop) => {
-        if (stop <= 0) throw new Error(`${MASTER_LAST_MIGRATION} is not in the migration journal`);
-      },
-    });
+  const scratch = await upgradeLegacyDatabase({
+    admin,
+    url,
+    name,
+    credentials,
+    onCut: (stop) => {
+      if (stop <= 0) throw new Error(`${MASTER_LAST_MIGRATION} is not in the migration journal`);
+    },
+  }).catch(async (err: unknown) => {
     try {
-      await copyMigratedRows({ from: scratch, into: admin });
+      await dropScratchDatabase({ admin, name });
     } finally {
-      await scratch.end({ timeout: 5 });
+      await admin.end({ timeout: 5 });
     }
-  } finally {
-    await dropScratchDatabase({ admin, name });
-    await admin.end({ timeout: 5 });
-  }
-  return { clientId: CLIENT_ID, legacyScopes: LEGACY_SCOPES };
+    throw err;
+  });
+  return {
+    clientId: CLIENT_ID,
+    legacyScopes: LEGACY_SCOPES,
+    seed: () => copyMigratedRows({ from: scratch, into: admin }),
+    drop: async () => {
+      try {
+        await scratch.end({ timeout: 5 });
+      } finally {
+        try {
+          await dropScratchDatabase({ admin, name });
+        } finally {
+          await admin.end({ timeout: 5 });
+        }
+      }
+    },
+  };
 }

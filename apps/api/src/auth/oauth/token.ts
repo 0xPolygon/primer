@@ -159,14 +159,12 @@ async function handleRefresh(c: Context, fields: Record<string, string>, { issue
   const { refresh_token: refreshToken, client_id: clientId, resource } = parsed.data;
   const tokenHash = hashHex(refreshToken);
 
-  const now = Date.now();
-  const tokens = newTokens(now);
+  const tokens = newTokens(Date.now());
   const outcome = await db.oauth.tokens.rotateRefreshToken({
     tokenHash,
     clientId,
     // A `resource` sent with the request must name the grant's audience.
     audience: resource === undefined ? 'any' : resourcePath(issuer, resource),
-    now: new Date(now),
     tokens: tokens.rows,
   });
 

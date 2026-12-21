@@ -972,7 +972,8 @@ describe('via on the events API', () => {
       const viaKey = await post(bearer(key.token));
       expect(viaKey.via).toEqual({ kind: 'api_key', authId: key.id, label: 'padd', agent: null });
 
-      await getTestDatabase().apiTokens.renameTokenForUser({ userId: OWNER, tokenId: key.id, name: 'renamed' });
+      // The rename must land, or the label check below passes without testing anything.
+      expect(await getTestDatabase().apiTokens.renameTokenForUser({ userId: OWNER, tokenId: key.id, name: 'renamed' })).toBe(true);
       const listed = await listAll(app, documentId, OWNER);
       expect(listed.events.find((e) => e.id === viaKey.id)?.via?.label).toBe('padd');
     });

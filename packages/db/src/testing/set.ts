@@ -157,7 +157,14 @@ export async function setShareRevokedAt({
   shareToken,
   revokedAt,
 }: WithDatabase & { shareId?: string; shareToken?: string; revokedAt: Date | null }): Promise<void> {
+  // With neither the update would match no share and change nothing, silently.
+  const where =
+    shareId !== undefined
+      ? eq(externalShares.id, shareId)
+      : shareToken !== undefined
+        ? eq(externalShares.shareToken, shareToken)
+        : null;
+  if (where === null) throw new Error('setShareRevokedAt needs a shareId or a shareToken');
   const { db } = internalsOf(database);
-  const where = shareId === undefined ? eq(externalShares.shareToken, shareToken ?? '') : eq(externalShares.id, shareId);
   await db.update(externalShares).set({ revokedAt }).where(where);
 }

@@ -119,15 +119,15 @@ export interface OAuthTokensModule {
    * Rotates the refresh token with this hash in one transaction, under the
    * grant lock and then the token's own lock, checking in this order: known,
    * grant present, not revoked, not already rotated (reuse: the grant is
-   * deleted, and that deletion commits), unexpired at `now`, same client,
-   * same audience, a scope left. `audience` is the audience the request
-   * named: 'any' when it named none, null when it named something else.
+   * deleted, and that deletion commits), unexpired on the app clock read at
+   * that check, same client, same audience, a scope left. `audience` is the
+   * audience the request named: 'any' when it named none, null when it named
+   * something else.
    */
   rotateRefreshToken(params: {
     tokenHash: string;
     clientId: string;
     audience: ResourcePath | 'any' | null;
-    now: Date;
     tokens: NewTokenPair;
   }): Promise<RefreshRotation>;
 }
@@ -287,7 +287,7 @@ export function createOAuthTokensModule({ db }: DatabaseInternals): OAuthTokensM
       });
     },
 
-    async rotateRefreshToken({ tokenHash, clientId, audience, now, tokens }) {
+    async rotateRefreshToken({ tokenHash, clientId, audience, tokens }) {
       // Every refusal is returned, never thrown, so the transaction commits:
       // on reuse the grant deletion stands while the client gets an error.
       return db.transaction(async (tx): Promise<RefreshRotation> => {
@@ -309,7 +309,7 @@ export function createOAuthTokensModule({ db }: DatabaseInternals): OAuthTokensM
           await deleteGrant(tx, { userId: null, grantId: grant.id });
           return { outcome: 'reuse_detected', revokedGrantId: grant.id };
         }
-        if (row.expiresAt.getTime() < now.getTime()) return { outcome: 'no_longer_valid' };
+        if (row.expiresAt.getTime() < Date.now()) return { outcome: 'no_longer_valid' };
         if (row.clientId !== clientId) return { outcome: 'client_mismatch' };
         if (audience !== 'any' && audience !== grant.resourcePath) return { outcome: 'target_mismatch' };
 

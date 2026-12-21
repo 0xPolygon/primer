@@ -39,6 +39,5 @@ export async function verifyOtp(
     recipientId,
     codeHash: hashOtpCode(code),
     maxAttempts: OTP_MAX_ATTEMPTS,
-    consumedAt: new Date(),
   });
 }

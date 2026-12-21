@@ -33,9 +33,14 @@ COPY . .
 RUN pnpm install --frozen-lockfile --ignore-scripts
 RUN pnpm --filter @polygonlabs/primer-api-types --filter @primer/web --filter @primer/api run build
 # Self-contained API directory with production dependencies only; sources and
-# tests are removed so the runtime image carries compiled output alone.
+# tests are removed so the runtime image carries compiled output alone. The
+# database package is bundled into dist, so its tests, test fixtures and config
+# files go too; its drizzle-orm and postgres copies stay, so a scanner of the
+# image sees the driver versions the bundle carries.
 RUN pnpm --filter @primer/api deploy --prod --legacy /out/api \
  && rm -rf /out/api/src /out/api/scripts /out/api/container-tests /out/api/image-tests /out/api/*.test.* /out/api/vitest*.ts \
+ && db="$(readlink -f /out/api/node_modules/@primer/db)" && test -f "$db/package.json" \
+ && rm -rf "$db/test" "$db/src/testing" "$db/eslint.config.js" "$db/vitest.config.ts" "$db/drizzle.config.ts" "$db/tsconfig.json" \
  && mkdir -p /out/web && cp -r apps/web/dist /out/web/dist
 
 FROM ${NODE_IMAGE} AS runtime

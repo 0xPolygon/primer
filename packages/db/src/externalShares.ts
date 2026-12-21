@@ -70,11 +70,11 @@ export interface ExternalSharesModule {
    * unexpired on the database clock, under `maxAttempts`) in ONE statement,
    * BEFORE comparing, so concurrent guesses can never exceed the cap. Then
    * compares the first charged code's hash with `codeHash` in constant time
-   * and, on a match, marks that code consumed at `consumedAt` in a second
-   * statement. No transaction holds the two statements together. True only
-   * on a match.
+   * and, on a match, marks that code consumed, at the app clock read then,
+   * in a second statement. No transaction holds the two statements together.
+   * True only on a match.
    */
-  verifyOtp(params: { recipientId: string; codeHash: string; maxAttempts: number; consumedAt: Date }): Promise<boolean>;
+  verifyOtp(params: { recipientId: string; codeHash: string; maxAttempts: number }): Promise<boolean>;
   /** Stores a viewer session whose id and expiry the caller chose. */
   createViewerSession(params: { id: string; recipientId: string; expiresAt: Date; userAgent: string | null }): Promise<void>;
   /** The whole chain checked in one statement: the session unexpired, the
@@ -191,7 +191,7 @@ export function createExternalSharesModule(internals: DatabaseInternals): Extern
       });
     },
 
-    async verifyOtp({ recipientId, codeHash, maxAttempts, consumedAt }) {
+    async verifyOtp({ recipientId, codeHash, maxAttempts }) {
       const rows = await db
         .update(externalOtps)
         .set({ attemptCount: sql`${externalOtps.attemptCount} + 1` })
@@ -207,7 +207,7 @@ export function createExternalSharesModule(internals: DatabaseInternals): Extern
       const otp = rows[0];
       if (!otp) return false;
       if (!hashesEqual(otp.codeHash, codeHash)) return false;
-      await db.update(externalOtps).set({ consumedAt }).where(eq(externalOtps.id, otp.id));
+      await db.update(externalOtps).set({ consumedAt: new Date() }).where(eq(externalOtps.id, otp.id));
       return true;
     },
 

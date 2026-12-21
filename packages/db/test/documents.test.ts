@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
 import { eq, inArray } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { Provenance } from '@polygonlabs/primer-api-types';
 
@@ -98,7 +98,7 @@ describe('documents.restore', () => {
     await seedShare({ documentId: revoked.documentId, revoked: true });
     await markDeleted({ documentId: revoked.documentId, at: new Date() });
     expect(
-      await database.documents.restore({ documentId: revoked.documentId, title: 'Doc', mayRestoreShared: false, now: Date.now(), author }),
+      await database.documents.restore({ documentId: revoked.documentId, title: 'Doc', mayRestoreShared: false, author }),
     ).toBe('ok');
     expect(await database.documents.findById({ documentId: revoked.documentId })).toHaveProperty('deletedAt', null);
 
@@ -107,41 +107,37 @@ describe('documents.restore', () => {
     const deletedAt = new Date();
     await markDeleted({ documentId: active.documentId, at: deletedAt });
     expect(
-      await database.documents.restore({ documentId: active.documentId, title: 'Doc', mayRestoreShared: false, now: Date.now(), author }),
+      await database.documents.restore({ documentId: active.documentId, title: 'Doc', mayRestoreShared: false, author }),
     ).toBe('needs_share_external');
     expect(await database.documents.findById({ documentId: active.documentId })).toHaveProperty('deletedAt', deletedAt);
   });
 
   // Defect caught: the locked deleted_at read as anything but the instant
   // stored (a time zone shift, lost milliseconds), or the window compared the
-  // wrong way, which moves the 30-day restore boundary.
+  // wrong way, which moves the 30-day restore boundary. The method reads the
+  // app clock at the comparison, so the test sets that clock.
   it('restores up to exactly 30 days after the deletion and not a millisecond later', async () => {
     const at = new Date('2026-01-01T00:00:00.123Z');
     const late = await seedDocument();
     await markDeleted({ documentId: late.documentId, at });
-    expect(
-      await database.documents.restore({
-        documentId: late.documentId,
-        title: 'Doc',
-        mayRestoreShared: true,
-        now: at.getTime() + 30 * DAY_MS + 1,
-        author,
-      }),
-    ).toBe('expired');
-    expect(await database.documents.findById({ documentId: late.documentId })).toHaveProperty('deletedAt', at);
-
     const onTime = await seedDocument();
     await markDeleted({ documentId: onTime.documentId, at });
-    expect(
-      await database.documents.restore({
-        documentId: onTime.documentId,
-        title: 'Doc',
-        mayRestoreShared: true,
-        now: at.getTime() + 30 * DAY_MS,
-        author,
-      }),
-    ).toBe('ok');
-    expect(await database.documents.findById({ documentId: onTime.documentId })).toHaveProperty('deletedAt', null);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(at.getTime() + 30 * DAY_MS + 1);
+      expect(
+        await database.documents.restore({ documentId: late.documentId, title: 'Doc', mayRestoreShared: true, author }),
+      ).toBe('expired');
+      expect(await database.documents.findById({ documentId: late.documentId })).toHaveProperty('deletedAt', at);
+
+      vi.setSystemTime(at.getTime() + 30 * DAY_MS);
+      expect(
+        await database.documents.restore({ documentId: onTime.documentId, title: 'Doc', mayRestoreShared: true, author }),
+      ).toBe('ok');
+      expect(await database.documents.findById({ documentId: onTime.documentId })).toHaveProperty('deletedAt', null);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

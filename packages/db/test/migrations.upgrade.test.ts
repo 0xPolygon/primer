@@ -6,7 +6,7 @@ import postgres from 'postgres';
 // The upgrade of a database that already holds credentials, from master's last
 // migration to this branch's, asserted on the scratch database's rows. The
 // app's checks on the same upgrade (the credentials still authenticate and
-// act with their cutover scopes) are in apps/api, through seedUpgradedCredentials.
+// act with their cutover scopes) are in apps/api, through upgradeCredentials.
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 
 import { FULL_ACCESS } from '@polygonlabs/primer-api-types';

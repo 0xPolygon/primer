@@ -63,8 +63,8 @@ export interface DocumentsModule {
   /**
    * Restores the deleted document under the row lock and records it, naming
    * `title`. 'expired' when it was deleted more than the restore window
-   * before `now` (epoch milliseconds); 'needs_share_external' when it has an
-   * unrevoked share and `mayRestoreShared` is false. Nothing is written
+   * before the app clock read at that check; 'needs_share_external' when it
+   * has an unrevoked share and `mayRestoreShared` is false. Nothing is written
    * unless the answer is 'ok', and 'ok' with nothing written when there is no
    * deleted row.
    */
@@ -72,7 +72,6 @@ export interface DocumentsModule {
     documentId: string;
     title: string;
     mayRestoreShared: boolean;
-    now: number;
     author: EventAuthor;
   }): Promise<'ok' | 'expired' | 'needs_share_external'>;
   /** Stores a new document and its version 1 and records the creation. */
@@ -198,7 +197,7 @@ export function createDocumentsModule(internals: DatabaseInternals): DocumentsMo
       });
     },
 
-    async restore({ documentId, title, mayRestoreShared, now, author }) {
+    async restore({ documentId, title, mayRestoreShared, author }) {
       return transactionWithRecords(internals, {
         author,
         fn: async (tx, record) => {
@@ -213,7 +212,7 @@ export function createDocumentsModule(internals: DatabaseInternals): DocumentsMo
             .where(eq(documents.id, documentId))
             .for('update');
           if (!locked || locked.deletedAt === null) return 'ok' as const;
-          if (now - locked.deletedAt.getTime() > RESTORE_WINDOW_MS) return 'expired' as const;
+          if (Date.now() - locked.deletedAt.getTime() > RESTORE_WINDOW_MS) return 'expired' as const;
           if (locked.shared && !mayRestoreShared) return 'needs_share_external' as const;
           await tx.update(documents).set({ deletedAt: null }).where(eq(documents.id, documentId));
           record({ documentId, type: 'document-restored', payload: { title } });

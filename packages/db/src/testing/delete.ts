@@ -82,6 +82,8 @@ export async function deleteUsersByIdPrefix({
   database,
   prefixes,
 }: WithDatabase & { prefixes: string[] }): Promise<void> {
+  // With no prefix the filter is empty and the delete would remove every user.
+  if (prefixes.length === 0) throw new Error('deleteUsersByIdPrefix needs at least one prefix');
   const { db } = internalsOf(database);
   await db.delete(users).where(or(...prefixes.map((prefix) => like(users.id, `${prefix}%`))));
 }

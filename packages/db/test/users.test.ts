@@ -8,6 +8,7 @@ import type { Database } from '../src/create.ts';
 import { createDatabase } from '../src/create.ts';
 import { internalsOf } from '../src/internal.ts';
 import { users } from '../src/schema.ts';
+import { readUsers } from '../src/testing/read.ts';
 
 // The sign-in upsert on real rows. It is one statement that writes the user
 // and reads the flag as it was before the write, through a decoded computed
@@ -80,5 +81,16 @@ describe('users.upsertFromSignIn', () => {
       }),
     ).toEqual({ isServiceAccount: true, wasServiceAccount: true });
     expect(await storedUser(flagged)).toEqual({ email: 'c2@example.test', displayName: 'C2', isServiceAccount: true });
+  });
+});
+
+describe('the seeded mock user', () => {
+  // Defect caught: migration 0001's seed row lost or changed (its id, e-mail
+  // or display name); AUTH_MODE=mock signs requests in as that user by
+  // default, and the test setup keeps exactly that row between tests.
+  it('reads back with its id, e-mail and display name', async () => {
+    const rows = await readUsers({ database, id: 'mock-user-1' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock User' });
   });
 });

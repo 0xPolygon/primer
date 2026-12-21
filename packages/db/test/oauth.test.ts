@@ -94,7 +94,7 @@ describe('oauth.tokens.rotateRefreshToken', () => {
     await database.oauth.tokens.issueForAuthorizationCode({ grantId, requestedScopes: ['documents:read'], familyId: randomUUID(), tokens: first });
 
     const rotate = (tokens: NewTokenPair) =>
-      database.oauth.tokens.rotateRefreshToken({ tokenHash: first.refreshTokenHash, clientId, audience: 'any', now: new Date(), tokens });
+      database.oauth.tokens.rotateRefreshToken({ tokenHash: first.refreshTokenHash, clientId, audience: 'any', tokens });
     const clash = { ...newPair(), refreshTokenHash: first.refreshTokenHash };
     await expect(rotate(clash)).rejects.toThrow();
     expect(await database.oauth.accessTokens.findLiveByHash({ tokenHash: clash.accessTokenHash })).toBeNull();

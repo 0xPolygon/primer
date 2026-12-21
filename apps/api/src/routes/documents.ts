@@ -222,7 +222,6 @@ export function registerDocumentRoutes(
       documentId: docId,
       title: existing.title,
       mayRestoreShared: hasScope(c, 'documents:share_external'),
-      now: Date.now(),
       author: user,
     });
     if (outcome === 'expired') {

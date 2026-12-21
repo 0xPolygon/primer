@@ -1,19 +1,19 @@
-import type { LegacyCredentials, LegacyUploader } from '@primer/db/testing';
+import type { LegacyCredentials, LegacyUploader, UpgradedCredentials, UpgradedDatabase } from '@primer/db/testing';
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { readDocuments, seedApiTokenRow, seedUpgradedCredentials } from '@primer/db/testing';
+import { readDocuments, seedApiTokenRow, upgradeCredentials } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
 // The upgrade of a database that already holds credentials, from master's last
 // migration to this branch's, seen by the app: every credential master minted
 // still authenticates and acts with its cutover scopes. The migration's own
 // rows are asserted in packages/db (test/migrations.upgrade.test.ts); here
-// seedUpgradedCredentials runs the same upgrade on a scratch database and
-// copies the upgraded rows into the test database.
-import { afterAll, describe, it, expect } from 'vitest';
+// upgradeCredentials runs the same upgrade once, on a scratch database, and
+// each test copies the upgraded rows into the test database.
+import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import { z } from 'zod';
 
 import type { AppVariables } from '../app.ts';
@@ -97,11 +97,13 @@ const credentials: LegacyCredentials = {
   documents,
 };
 
+let upgraded: UpgradedDatabase | undefined;
+
 /** Seeds the test database with the upgraded rows; the setup empties it before every test. */
-async function seedUpgraded() {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error('DATABASE_URL is required');
-  return await seedUpgradedCredentials({ url, credentials });
+async function seedUpgraded(): Promise<UpgradedCredentials> {
+  if (!upgraded) throw new Error('the upgraded scratch database is not ready');
+  await upgraded.seed();
+  return upgraded;
 }
 
 function app() {
@@ -130,7 +132,15 @@ async function resolvedSorted(token: string): Promise<string[]> {
   return sorted((await resolvedScopes(token)) ?? []);
 }
 
-afterAll(() => {
+// The upgrade runs once for the file, as it is the slow part.
+beforeAll(async () => {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error('DATABASE_URL is required');
+  upgraded = await upgradeCredentials({ url, credentials });
+});
+
+afterAll(async () => {
+  await upgraded?.drop();
   rmSync(tmp, { recursive: true, force: true });
 });
 
