@@ -26,6 +26,11 @@ interface Props {
 
 const POPOVER_MAX = 6;
 
+// One empty list for every render while the users are loading: a new array
+// each render would re-run the mentions effect below, whose callback sets the
+// parent's state, and the composer would re-render without end.
+const NO_USERS: MentionableUser[] = [];
+
 export function MentionTextarea({
   value,
   onChange,
@@ -40,7 +45,7 @@ export function MentionTextarea({
 }: Props) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const usersQ = useMentionableUsers();
-  const users: MentionableUser[] = usersQ.data ?? [];
+  const users: MentionableUser[] = usersQ.data ?? NO_USERS;
   const [selected, setSelected] = useState<Set<string>>(() => new Set(initialSelectedIds ?? []));
 
   // Imperative focus instead of the DOM autofocus attribute: preventScroll
@@ -56,9 +61,12 @@ export function MentionTextarea({
   const [dropdownPlacement, setDropdownPlacement] = useState<'below' | 'above'>('below');
 
   // Recompute reconciled mentions whenever body or selection changes.
+  // Until the users load, the list is unknown, not empty: reconciling against
+  // it would drop every mention, so the parent keeps what it started with.
   useEffect(() => {
-    onMentionsChange(reconcileMentions(value, selected, users));
-  }, [value, selected, users, onMentionsChange]);
+    if (usersQ.data === undefined) return;
+    onMentionsChange(reconcileMentions(value, selected, usersQ.data));
+  }, [value, selected, usersQ.data, onMentionsChange]);
 
   useEffect(() => {
     if (!trigger) return;
