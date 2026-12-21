@@ -1,5 +1,5 @@
 /**
- * Which claim of the ID token from the token endpoint (issuer, audience, expiry and nonce checked) marks a principal as a service account.
+ * Which claim of the ID token from the token endpoint (issuer, audience, expiry, nonce and signature checked) marks a principal as a service account.
  * Both parts are deployment configuration: a group name in one identity provider is
  * not the claim another one emits.
  */
