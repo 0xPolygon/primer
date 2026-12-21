@@ -17,6 +17,8 @@ import type {
   ElementPathAnchor,
 } from '@polygonlabs/primer-api-types';
 
+import { knownAnchor } from '@polygonlabs/primer-api-types';
+
 import type {
   InboundProtocolMessage,
   OutboundProtocolMessage,
@@ -100,6 +102,7 @@ interface PendingGrant {
 }
 import { DocDetailFolderControl } from '../components/DocDetailFolderControl.tsx';
 import { relativeTime } from '../lib/relativeTime.ts';
+import { unlistedVisibility } from '../lib/share.ts';
 
 interface PendingSelection {
   anchor: TextRangeAnchor;
@@ -218,9 +221,15 @@ function DocumentPageInner() {
   const composerDirtyRef = useRef(false);
 
   // Tombstoned threads keep their anchor registered so the "Comment deleted"
-  // card in the sidebar can still highlight the passage it referred to.
+  // card in the sidebar can still highlight the passage it referred to. An
+  // anchor of a kind this version does not list is not sent: the artifact
+  // could not place it, and the thread still lists in the sidebar.
   const anchorsForCompanion = useMemo(
-    () => threads.filter(hasAnyComments).map((t) => ({ id: t.id, data: t.anchor })),
+    () =>
+      threads.filter(hasAnyComments).flatMap((t) => {
+        const data = knownAnchor(t.anchor);
+        return data === null ? [] : [{ id: t.id, data }];
+      }),
     [threads]
   );
 
@@ -772,6 +781,9 @@ function DocumentPageInner() {
           <div className="flex min-w-0 items-center gap-2">
             {document.visibility === 'private' && (
               <PrivateLockIcon className="h-4 w-4 shrink-0 text-purple-600 dark:text-purple-400" />
+            )}
+            {unlistedVisibility(document.visibility) !== null && (
+              <span className="shrink-0 text-xs text-neutral-500">{unlistedVisibility(document.visibility)}</span>
             )}
             <EditableField
               value={document.title}

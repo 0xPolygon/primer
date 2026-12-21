@@ -18,6 +18,7 @@ import {
   DEFAULT_CONSENT,
   describeScopes,
   FULL_ACCESS,
+  isApiTokenScope,
 } from '@polygonlabs/primer-api-types';
 
 import {
@@ -57,18 +58,28 @@ function formatExpires(iso: string | null): string {
 const CHIP = 'rounded bg-neutral-100 px-2 py-0.5 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300';
 
 /** Bundles fully held, then any fine scopes outside them; Full access when all. */
-function ScopeList({ scopes }: { scopes: readonly ApiTokenScope[] }) {
+function ScopeList({ scopes }: { scopes: readonly string[] }) {
+  const unlisted = scopes
+    .filter((s) => !isApiTokenScope(s))
+    .map((s) => (
+      <span key={s} className={`${CHIP} font-mono`}>
+        {s}
+      </span>
+    ));
   if (FULL_ACCESS.every((s) => scopes.includes(s))) {
     return (
-      <span
-        className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
-        title="Every permission, including deleting and sharing outside the organization"
-      >
-        Full access
+      <span className="flex flex-wrap gap-1">
+        <span
+          className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
+          title="Every permission, including deleting and sharing outside the organization"
+        >
+          Full access
+        </span>
+        {unlisted}
       </span>
     );
   }
-  const { bundles, extra } = describeScopes(scopes);
+  const { bundles, extra } = describeScopes(scopes.filter(isApiTokenScope));
   return (
     <span className="flex flex-wrap gap-1">
       {bundles.map((b) => (
@@ -81,6 +92,7 @@ function ScopeList({ scopes }: { scopes: readonly ApiTokenScope[] }) {
           {s}
         </span>
       ))}
+      {unlisted}
     </span>
   );
 }
@@ -120,7 +132,7 @@ interface RowProps {
   label: string;
   badge: string;
   detail?: string;
-  scopes: readonly ApiTokenScope[];
+  scopes: readonly string[];
   createdAt: string;
   lastUsedAt: string | null;
   expiresAt: string | null;
@@ -186,7 +198,7 @@ function AuthorizationRow(p: RowProps) {
   const [narrowing, setNarrowing] = useState(false);
   const [draft, setDraft] = useState(p.label);
   const expired = isExpired(p.expiresAt);
-  const held = describeScopes(p.scopes).bundles;
+  const held = describeScopes(p.scopes.filter(isApiTokenScope)).bundles;
 
   function save() {
     const next = draft.trim();

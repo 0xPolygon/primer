@@ -1,5 +1,7 @@
 import type { ThreadDTO } from '@polygonlabs/primer-api-types';
 
+import { knownAnchor } from '@polygonlabs/primer-api-types';
+
 interface DocInfo {
   title: string;
 }
@@ -44,25 +46,28 @@ export function formatThreadsAsMarkdown(
     const status = t.resolvedAt !== null ? 'resolved' : 'active';
     lines.push(`## Thread ${i + 1} — ${status}`);
 
-    if (t.anchor.type === 'text-range') {
-      lines.push(`**Anchored on:** "${t.anchor.selectorText}"`);
+    const anchor = knownAnchor(t.anchor);
+    if (anchor === null) {
+      lines.push(`**Anchored on:** an anchor of kind \`${t.anchor.type}\` this version cannot describe`);
+    } else if (anchor.type === 'text-range') {
+      lines.push(`**Anchored on:** "${anchor.selectorText}"`);
       // Prefix + selection + suffix gives Claude enough surrounding text to
       // disambiguate the same phrase appearing multiple times. New
       // position-based anchors don't carry surrounding-text fields — their
       // position alone is unique — so the Context line is naturally omitted
       // for them when prefix/suffix are absent.
-      const prefix = typeof t.anchor.prefix === 'string' ? t.anchor.prefix : '';
-      const suffix = typeof t.anchor.suffix === 'string' ? t.anchor.suffix : '';
-      const context = `${prefix}${t.anchor.selectorText}${suffix}`.trim();
-      if (context.length > 0 && context !== t.anchor.selectorText) {
+      const prefix = typeof anchor.prefix === 'string' ? anchor.prefix : '';
+      const suffix = typeof anchor.suffix === 'string' ? anchor.suffix : '';
+      const context = `${prefix}${anchor.selectorText}${suffix}`.trim();
+      if (context.length > 0 && context !== anchor.selectorText) {
         lines.push(`**Context:** "…${context}…"`);
       }
     } else {
-      const inner = t.anchor.innerText;
+      const inner = anchor.innerText;
       if (typeof inner === 'string' && inner.length > 0) {
         lines.push(`**Anchored on element:** "${inner}"`);
       } else {
-        lines.push(`**Anchored on element:** \`${t.anchor.path}\``);
+        lines.push(`**Anchored on element:** \`${anchor.path}\``);
       }
     }
     lines.push('');

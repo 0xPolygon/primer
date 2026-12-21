@@ -22,8 +22,14 @@ export interface RoleOption {
   tooltip?: string;
 }
 
-export function roleOptions(visibility: 'org' | 'private'): RoleOption[] {
-  const commenterDisabled = visibility === 'org';
+/** The server may send a visibility this build does not list. It is shown by name and never gets the
+ *  organisation-wide look: null for the two known values, the raw value otherwise. */
+export function unlistedVisibility(visibility: string): string | null {
+  return visibility === 'org' || visibility === 'private' ? null : visibility;
+}
+
+export function roleOptions(visibility: string): RoleOption[] {
+  const commenterDisabled = visibility !== 'private';
   return [
     {
       value: 'commenter',

@@ -4,7 +4,7 @@ import type { Collaborator, CollaboratorRole } from '@polygonlabs/primer-api-typ
 
 import { copyText } from '../lib/clipboardCopy.ts';
 import { internalDocUrl } from '../lib/internalDocUrl.ts';
-import { roleOptions } from '../lib/share.ts';
+import { roleOptions, unlistedVisibility } from '../lib/share.ts';
 import {
   useCollaborators,
   useUserSearch,
@@ -14,6 +14,7 @@ import {
   useSetVisibility,
 } from '../queries/collaborators.ts';
 import { useDocument } from '../queries/documents.ts';
+import { CollaboratorRoleSelect } from './CollaboratorRoleSelect.tsx';
 import { ExternalSharePanel } from './ExternalSharePanel.tsx';
 import { CopyIcon, CheckIcon } from './icons.tsx';
 
@@ -31,6 +32,7 @@ export function ShareModal({ open, docId, versionNumber, onClose }: Props) {
   const doc = useDocument(docId);
   const collabs = useCollaborators(docId);
   const visibility = doc.data?.document.visibility ?? 'org';
+  const unlisted = unlistedVisibility(visibility);
 
   const setVisibility = useSetVisibility(docId);
   const addCollab = useAddCollaborator(docId);
@@ -209,11 +211,13 @@ export function ShareModal({ open, docId, versionNumber, onClose }: Props) {
                 {linkCopied ? <CheckIcon /> : <CopyIcon />}
               </button>
             </div>
-            <p className="mt-2 text-xs text-neutral-500">
-              {visibility === 'org'
-                ? 'For sharing inside Polygon — anyone at Polygon can open this link.'
-                : 'For sharing inside Polygon — only you and the collaborators below can open this link.'}
-            </p>
+            {unlisted === null && (
+              <p className="mt-2 text-xs text-neutral-500">
+                {visibility === 'org'
+                  ? 'For sharing inside Polygon — anyone at Polygon can open this link.'
+                  : 'For sharing inside Polygon — only you and the collaborators below can open this link.'}
+              </p>
+            )}
           </section>
 
           {/* Visibility */}
@@ -244,9 +248,11 @@ export function ShareModal({ open, docId, versionNumber, onClose }: Props) {
               </button>
             </div>
             <p className="mt-2 text-xs text-neutral-500">
-              {visibility === 'org'
-                ? 'Anyone at Polygon can read and comment. Responders can also respond through the document. Only owner and editors can make changes.'
-                : 'Only you and the collaborators listed below can access this document.'}
+              {unlisted !== null
+                ? `This document's visibility is "${unlisted}", which this version of the app cannot describe, so it cannot say who can open it.`
+                : visibility === 'org'
+                  ? 'Anyone at Polygon can read and comment. Responders can also respond through the document. Only owner and editors can make changes.'
+                  : 'Only you and the collaborators listed below can access this document.'}
             </p>
           </section>
 
@@ -329,23 +335,11 @@ export function ShareModal({ open, docId, versionNumber, onClose }: Props) {
                       <div className="text-sm">{c.displayName}</div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <select
-                        value={c.role}
-                        onChange={(e) => onChangeRole(c, e.target.value as CollaboratorRole)}
-                        className="rounded border border-neutral-300 px-2 py-1 text-xs dark:border-neutral-700 dark:bg-neutral-950"
-                      >
-                        {options.map((o) => (
-                          <option
-                            key={o.value}
-                            value={o.value}
-                            disabled={o.disabled && o.value !== c.role}
-                            title={o.tooltip}
-                          >
-                            {o.label}
-                            {o.disabled && o.value !== c.role ? ' (private only)' : ''}
-                          </option>
-                        ))}
-                      </select>
+                      <CollaboratorRoleSelect
+                        role={c.role}
+                        options={options}
+                        onChange={(next) => onChangeRole(c, next)}
+                      />
                       <button
                         type="button"
                         aria-label={`Remove ${c.displayName}`}
