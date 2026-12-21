@@ -2,7 +2,10 @@ import { defineConfig } from 'eslint/config';
 
 import { recommended, typescript } from '@polygonlabs/apps-team-lint';
 
-const dbClientMessage = 'Reach the database through the module that owns the query, not the client.';
+const driverMessage =
+  'Only packages/db talks to the database driver; call a method of the @primer/db Database instead.';
+const testingMessage =
+  '@primer/db/testing is for tests and test helpers only; production code calls Database methods.';
 
 export default defineConfig([
   ...recommended({ globals: 'node' }),
@@ -26,19 +29,22 @@ export default defineConfig([
     ]
   },
   {
-    // The database client is reached only through the modules that own a
-    // query; anything new goes through one of them. Adding a file to the
-    // allowlist below is review's to catch.
-    files: ['src/**/*.ts'],
+    // Only packages/db reaches the database driver or its internals.
+    // @primer/db/testing is allowed only in the test files and helpers below.
     rules: {
       'no-restricted-imports': [
         'error',
         {
+          paths: [
+            { name: 'drizzle-orm', message: driverMessage },
+            { name: 'drizzle-kit', message: driverMessage },
+            { name: 'postgres', message: driverMessage }
+          ],
           patterns: [
+            { group: ['drizzle-orm/*', 'drizzle-kit/*', 'postgres/*'], message: driverMessage },
             {
-              // Every spelling of the path: no extension, `.ts` or `.js`.
-              group: ['**/db/client', '**/db/client.*'],
-              message: dbClientMessage
+              group: ['@primer/db/*'],
+              message: testingMessage
             }
           ]
         }
@@ -46,67 +52,41 @@ export default defineConfig([
     }
   },
   {
-    // From inside src/db the client is a sibling, so the import has no
-    // `db/` in it and the pattern above cannot see it.
-    files: ['src/db/**/*.ts'],
+    files: [
+      '**/*.test.ts',
+      'src/test/**',
+      'src/testing/**',
+      'src/auth/oauth/testlib.ts',
+      'container-tests/**'
+    ],
     rules: {
       'no-restricted-imports': [
         'error',
         {
+          paths: [
+            { name: 'drizzle-orm', message: driverMessage },
+            { name: 'drizzle-kit', message: driverMessage },
+            { name: 'postgres', message: driverMessage }
+          ],
           patterns: [
-            { group: ['**/db/client', '**/db/client.*'], message: dbClientMessage },
-            { regex: '^\\./client(\\.\\w+)?$', message: dbClientMessage }
+            { group: ['drizzle-orm/*', 'drizzle-kit/*', 'postgres/*'], message: driverMessage },
+            {
+              group: ['@primer/db/*', '!@primer/db/testing'],
+              message: driverMessage
+            }
           ]
         }
       ]
     }
   },
   {
+    // TEMPORARY: these four files are the legacy database scaffolding and
+    // still import the driver directly. Removing them removes this block.
     files: [
-      'src/auth/bearer.ts',
-      'src/auth/oauth/authorize.ts',
-      'src/auth/oauth/bearer.ts',
-      'src/auth/oauth/clients.ts',
-      'src/auth/oauth/consentPage.ts',
-      'src/auth/oauth/grants.ts',
-      'src/auth/oauth/revoke.ts',
-      'src/auth/oauth/testlib.ts',
-      'src/auth/oauth/token.ts',
-      'src/auth/serviceAccountRule.ts',
-      'src/auth/session.ts',
-      'src/external/otp.ts',
-      'src/external/session.ts',
-      'src/jobs/provision.ts',
-      'src/jobs/purge.ts',
-      'src/lib/events.ts',
-      'src/lib/permissions.ts',
-      'src/mcp/tools.ts',
-      'src/notifications/mailgun.ts',
-      'src/routes/auth.ts',
-      'src/routes/authorizations.ts',
-      'src/routes/collaborators.ts',
-      'src/routes/comments.ts',
-      'src/routes/documentFolder.ts',
-      'src/routes/documents.ts',
-      'src/routes/externalShare.ts',
-      'src/routes/externalShareAdmin.ts',
-      'src/routes/folders.ts',
-      'src/routes/health.ts',
-      'src/routes/library.ts',
-      'src/routes/me.ts',
-      'src/routes/serviceAccounts.ts',
-      'src/routes/threads.ts',
-      'src/routes/tokenSummary.ts',
-      'src/routes/users.ts',
-      'src/routes/versionContent.ts',
-      'src/routes/versions.ts',
-      'src/services/adminStats.ts',
-      'src/testing/setup.ts'
+      'src/db/{client,schema}.ts',
+      'src/db/{client,schema}.test.ts',
+      'src/lib/events.ts'
     ],
-    rules: { 'no-restricted-imports': 'off' }
-  },
-  {
-    files: ['**/*.{test,spec}.ts', 'src/test/**', 'src/testing/**'],
     rules: { 'no-restricted-imports': 'off' }
   },
   {

@@ -18,6 +18,43 @@ export default defineConfig([
     }
   },
   {
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TaggedTemplateExpression[tag.name="sql"][typeArguments]',
+          message: 'No type argument on the sql tag: decode a computed column with .mapWith(decoder).'
+        },
+        {
+          selector: 'CallExpression[callee.property.name="execute"][typeArguments]',
+          message: 'No type argument on execute: parse the rows with a schema in rawRows.ts.'
+        },
+        {
+          selector: 'CallExpression[callee.property.name="execute"]',
+          message: 'Raw statements go through the one helper in src/rawRows.ts.'
+        }
+      ]
+    }
+  },
+  {
+    // The raw-statement helper is the one place that calls execute; the type
+    // argument bans above still apply there.
+    files: ['src/rawRows.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TaggedTemplateExpression[tag.name="sql"][typeArguments]',
+          message: 'No type argument on the sql tag: decode a computed column with .mapWith(decoder).'
+        },
+        {
+          selector: 'CallExpression[callee.property.name="execute"][typeArguments]',
+          message: 'No type argument on execute: parse the rows with a schema in rawRows.ts.'
+        }
+      ]
+    }
+  },
+  {
     ignores: [
       '.claude/**',
       '**/dist/**',
