@@ -132,17 +132,20 @@ async function resolvedSorted(token: string): Promise<string[]> {
   return sorted((await resolvedScopes(token)) ?? []);
 }
 
-// The upgrade runs once for the file, as it is the slow part.
+// The upgrade runs once for the file, as it is the slow part. Hook timeouts are
+// explicit: measured worst cases were 0.4 s (beforeAll) and 8.2 s (afterAll,
+// dropping the scratch database while the whole suite runs), against vitest's
+// 10 s default that the afterAll came within 2 s of.
 beforeAll(async () => {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is required');
   upgraded = await upgradeCredentials({ url, credentials });
-});
+}, 20_000);
 
 afterAll(async () => {
   await upgraded?.drop();
   rmSync(tmp, { recursive: true, force: true });
-});
+}, 30_000);
 
 describe('upgrading a database that already holds credentials', () => {
   it('every existing credential authenticates with its cutover scopes', async () => {

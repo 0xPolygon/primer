@@ -49,6 +49,20 @@ const uncheckedRowTypes = [
     message: 'No type argument on as(): it asserts a column type nothing checks. Decode with .mapWith(decoder).'
   },
   {
+    selector: 'TSTypeReference[typeArguments][typeName.name="SQL"]',
+    message: 'No type argument on SQL: it asserts a column type nothing checks. Decode with .mapWith(decoder).'
+  },
+  {
+    selector: 'TSTypeReference[typeArguments][typeName.right.name="SQL"]',
+    message: 'No type argument on SQL: it asserts a column type nothing checks. Decode with .mapWith(decoder).'
+  },
+  {
+    // The angle-bracket twin of the as-form below.
+    selector:
+      ':matches(CallExpression:matches([callee.property.name="mapWith"], [callee.property.value="mapWith"]) > TSTypeAssertion, CallExpression:matches([callee.property.name="mapWith"], [callee.property.value="mapWith"]) > :not(MemberExpression) TSTypeAssertion)',
+    message: 'No cast in mapWith: decode the value with a decoder that checks it (a Zod parse for a string union).'
+  },
+  {
     // The arguments of mapWith are its direct children other than the callee.
     selector:
       ':matches(CallExpression:matches([callee.property.name="mapWith"], [callee.property.value="mapWith"]) > TSAsExpression, CallExpression:matches([callee.property.name="mapWith"], [callee.property.value="mapWith"]) > :not(MemberExpression) TSAsExpression)',
