@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import type { EventRowDTO, Provenance } from '@polygonlabs/primer-api-types';
+import type { Provenance } from '@polygonlabs/primer-api-types';
 
 import type { Database } from '../src/create.ts';
+import type { EventRow } from '../src/events.ts';
 
 import { createDatabase } from '../src/create.ts';
 import { internalsOf } from '../src/internal.ts';
@@ -17,7 +18,7 @@ import { documents, events, users } from '../src/schema.ts';
 // jsonb text, a payload that is a JSON string, and the failure paths that no
 // route reaches (a statement failing part-way through a transaction).
 
-const published: { documentId: string; rows: EventRowDTO[] }[] = [];
+const published: { documentId: string; rows: EventRow[] }[] = [];
 let database!: Database;
 // The same database, with a hook that throws, as a failing listener would.
 let throwing!: Database;

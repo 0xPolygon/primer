@@ -1,11 +1,6 @@
 import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 
-import type {
-  EventAudience,
-  EventRowDTO,
-  Provenance,
-  ProvenanceDTO,
-} from '@polygonlabs/primer-api-types';
+import type { EventAudience, Provenance } from '@polygonlabs/primer-api-types';
 
 import { PRIMER_EVENT_NAMESPACE } from '@polygonlabs/primer-api-types';
 
@@ -26,9 +21,6 @@ export interface EventAuthor {
 /** One event ready to insert. `payloadJson` is the payload already
  *  serialized, so the stored value is exactly the text whose size was
  *  checked. */
-/** An event in the published shape, with the audience the column stores. */
-export type EventWireRow = Omit<EventRowDTO, 'audience'> & { audience: EventAudience };
-
 export interface EventToInsert {
   namespace: string;
   type: string;
@@ -44,6 +36,12 @@ export interface EventReadScope {
   isCollaborator: boolean;
 }
 
+/** An event row the way the package reads it: schema-typed (`id` a number,
+ *  `createdAt` a Date, `via` as stored, its principal included). `payload` is
+ *  the value the driver parsed, never decoded a second time. The wire shape is
+ *  the API's to make. */
+export type EventRow = typeof events.$inferSelect;
+
 export interface EventsModule {
   /** Inserts a validated batch in ONE transaction, in array order. Sequential
    *  inserts inside the transaction guarantee strictly increasing (not
@@ -55,7 +53,7 @@ export interface EventsModule {
     documentId: string;
     author: EventAuthor;
     events: EventToInsert[];
-  }): Promise<EventWireRow[]>;
+  }): Promise<EventRow[]>;
   /** One bounded page of ascending-id rows the identity may read, and
    *  whether more remain. */
   listPage(params: {
@@ -70,7 +68,7 @@ export interface EventsModule {
     /** Only rows that declared this version. */
     versionId?: string;
     limit: number;
-  }): Promise<{ rows: EventWireRow[]; hasMore: boolean }>;
+  }): Promise<{ rows: EventRow[]; hasMore: boolean }>;
 }
 
 export interface VersionsModule {
@@ -104,50 +102,15 @@ const EVENT_COLUMNS = {
   via: events.via,
 };
 
-function viaDTO(p: Provenance | null): ProvenanceDTO | null {
-  if (!p) return null;
-  const { principal: _principal, ...dto } = p;
-  return dto;
-}
-
-function rowToDTO(r: {
-  id: number;
-  documentId: string;
-  versionId: string | null;
-  authorId: string;
-  audience: EventAudience;
-  namespace: string;
-  type: string;
-  payload: unknown;
-  createdAt: Date;
-  via: Provenance | null;
-}): EventWireRow {
-  const dto: EventWireRow = {
-    id: r.id,
-    documentId: r.documentId,
-    authorId: r.authorId,
-    audience: r.audience,
-    namespace: r.namespace,
-    type: r.type,
-    payload: r.payload,
-    createdAt: r.createdAt.toISOString(),
-    via: viaDTO(r.via),
-  };
-  // Emitted only when the writer declared it (matches the wire contract's
-  // optional field — consumers key on id, never on this).
-  if (r.versionId !== null) dto.versionId = r.versionId;
-  return dto;
-}
-
 /** Inserts events one statement at a time, in array order, on the given
  *  transaction. Package-private: the batch insert and the record writer use
  *  it. */
 export async function insertEventRows(
   tx: Tx,
   { documentId, author, batch }: { documentId: string; author: EventAuthor; batch: EventToInsert[] },
-): Promise<EventWireRow[]> {
+): Promise<EventRow[]> {
   const viaJson = JSON.stringify(author.via);
-  const rows: EventWireRow[] = [];
+  const rows: EventRow[] = [];
   for (const ev of batch) {
     const [row] = await tx
       .insert(events)
@@ -164,7 +127,7 @@ export async function insertEventRows(
         via: sql`${viaJson}::jsonb`,
       })
       .returning(EVENT_COLUMNS);
-    rows.push(rowToDTO(row));
+    rows.push(row);
   }
   return rows;
 }
@@ -215,7 +178,7 @@ export function createEventsModule({ db, onCommittedEvents }: DatabaseInternals)
         .orderBy(asc(events.id))
         .limit(limit + 1);
 
-      return { rows: rows.slice(0, limit).map(rowToDTO), hasMore: rows.length > limit };
+      return { rows: rows.slice(0, limit), hasMore: rows.length > limit };
     },
   };
 }

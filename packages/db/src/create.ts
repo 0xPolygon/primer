@@ -2,7 +2,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 
 import type { ApiTokensModule } from './apiTokens.ts';
-import type { DocumentsModule, EventWireRow, EventsModule, VersionsModule } from './events.ts';
+import type { DocumentsModule, EventRow, EventsModule, VersionsModule } from './events.ts';
 import type { DatabaseInternals } from './internal.ts';
 import type { SessionsModule } from './sessions.ts';
 import type { UsersModule } from './users.ts';
@@ -29,7 +29,7 @@ export interface CreateDatabaseParams {
   url: string;
   /** Called after a transaction that wrote events commits, with the rows it
    *  wrote; never on rollback. Required so no entry can forget to publish. */
-  onCommittedEvents: (documentId: string, rows: EventWireRow[]) => void;
+  onCommittedEvents: (documentId: string, rows: EventRow[]) => void;
 }
 
 export function createDatabase({ url, onCommittedEvents }: CreateDatabaseParams): Database {

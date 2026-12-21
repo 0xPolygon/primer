@@ -2,7 +2,7 @@ import type { PrimerEventPayloads, PrimerEventType } from '@polygonlabs/primer-a
 
 import { PRIMER_EVENT_NAMESPACE } from '@polygonlabs/primer-api-types';
 
-import type { EventAuthor, EventWireRow, Tx } from './events.ts';
+import type { EventAuthor, EventRow, Tx } from './events.ts';
 import type { DatabaseInternals } from './internal.ts';
 
 import { insertEventRows } from './events.ts';
@@ -33,7 +33,7 @@ export async function transactionWithRecords<T>(
   { author, fn }: { author: EventAuthor; fn: (tx: Tx, record: RecordChange) => Promise<T> },
 ): Promise<T> {
   let records: ChangeRecord[] = [];
-  let written: EventWireRow[] = [];
+  let written: EventRow[] = [];
   const value = await db.transaction(async (tx) => {
     records = [];
     written = [];

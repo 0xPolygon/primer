@@ -70,6 +70,7 @@ import {
   gateEventAccess as gate,
   identityMayReadEvent,
   listEvents,
+  rowToDTO,
   subscribeDocEvents,
   toValidatedEvents,
   validateVersionFilter
@@ -167,7 +168,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
     }
 
     const rows = await deps.db.events.insertBatch({ documentId, author: user, events });
-    const body: SendEventsResponse = { events: rows };
+    const body: SendEventsResponse = { events: rows.map(rowToDTO) };
     return c.json(body, 201);
   });
 

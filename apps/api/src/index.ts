@@ -16,7 +16,7 @@ import { OpenIdClientAdapter, makeDisabledOktaAdapter  } from './auth/okta.ts';
 import { mockResolver, makeOktaResolver  } from './auth/resolver.ts';
 import { buildOktaScope, parseServiceAccountClaimSetting } from './auth/serviceAccountClaim.ts';
 import { startPurgeInterval } from './jobs/purge.ts';
-import { publishDocEvents } from './lib/events.ts';
+import { publishDocEvents, rowToDTO } from './lib/events.ts';
 import { logger } from './logger.ts';
 import { MailgunNotifier } from './notifications/mailgun.ts';
 import { NoopNotifier } from './notifications/notifier.ts';
@@ -77,7 +77,10 @@ const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
   throw new Error('DATABASE_URL is required');
 }
-const db = createDatabase({ url: databaseUrl, onCommittedEvents: publishDocEvents });
+const db = createDatabase({
+  url: databaseUrl,
+  onCommittedEvents: (documentId, rows) => publishDocEvents(documentId, rows.map(rowToDTO)),
+});
 const notifier = buildNotifier(db);
 
 const sessionCookieName = process.env.SESSION_COOKIE_NAME ?? 'primer_sid';

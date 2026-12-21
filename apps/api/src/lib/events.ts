@@ -1,4 +1,4 @@
-import type { Database } from '@primer/db';
+import type { Database, EventRow as StoredEventRow } from '@primer/db';
 import type { z } from 'zod';
 
 // Core logic for structured document events (issue #78), shared by the REST
@@ -20,8 +20,7 @@ import type { z } from 'zod';
 // can widen its own or anyone's access by submitting one.
 import { sql } from 'drizzle-orm';
 
-import type { Provenance,
-  EventAudience,
+import type { EventAudience,
   EventInput,
   EventRowDTO,
   PrimerEventPayloads,
@@ -289,19 +288,6 @@ export function validateEventBatch(raw: unknown): BatchValidation {
 
 // ───────────────────────── Insert (atomic batch) ─────────────────────────
 
-interface EventDbRow {
-  id: number | string; // bigserial arrives as string from postgres-js
-  documentId: string;
-  versionId: string | null;
-  authorId: string;
-  audience: EventAudience;
-  namespace: string;
-  type: string;
-  payload: unknown;
-  createdAt: Date | string;
-  via: Provenance | null;
-}
-
 /** An event row the way the server holds it. The audience column is validated
  *  on write, so the server's own rows carry the closed `EventAudience`; the
  *  wire type (`EventRowDTO`) is deliberately wider than what the server
@@ -309,16 +295,20 @@ interface EventDbRow {
  *  type reaches the access check. */
 export type EventRow = Omit<EventRowDTO, 'audience'> & { audience: EventAudience };
 
-function rowToDTO(r: EventDbRow): EventRow {
+/** The wire shape of a stored event: `createdAt` in ISO text, `versionId`
+ *  only when the writer declared it, and `via` without its principal. The
+ *  routes, the MCP tool and the after-commit publish all map through this one
+ *  function, so every surface answers with the same shape. */
+export function rowToDTO(r: StoredEventRow): EventRow {
   const dto: EventRow = {
-    id: Number(r.id),
+    id: r.id,
     documentId: r.documentId,
     authorId: r.authorId,
     audience: r.audience,
     namespace: r.namespace,
     type: r.type,
     payload: r.payload,
-    createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : new Date(r.createdAt).toISOString(),
+    createdAt: r.createdAt.toISOString(),
     via: viaDTO(r.via),
   };
   // Emitted only when the writer declared it (matches the wire contract's
@@ -545,7 +535,7 @@ export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> 
     limit,
   });
   return {
-    rows: page,
+    rows: page.map(rowToDTO),
     nextPageToken: hasMore && page.length > 0 ? encodePageToken(page[page.length - 1].id) : null,
   };
 }

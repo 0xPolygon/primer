@@ -22,6 +22,7 @@ import {
   gateEventAccess,
   listEvents,
   parseSince,
+  rowToDTO,
   transactionWithRecord,
   validateEventBatch,
   validateEventFilters,
@@ -1084,7 +1085,7 @@ export function buildMcpToolHandlers(deps: ToolDeps): Record<ToolName, ToolHandl
       }
 
       const rows = await deps.db.events.insertBatch({ documentId, author: user, events: validated.events });
-      return ok({ events: rows });
+      return ok({ events: rows.map(rowToDTO) });
     },
 
     primer_create_thread: async (args, user) => {

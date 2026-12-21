@@ -2,7 +2,7 @@ import type { Database } from '@primer/db';
 
 import { createDatabase } from '@primer/db';
 
-import { publishDocEvents } from '../lib/events.ts';
+import { publishDocEvents, rowToDTO } from '../lib/events.ts';
 
 let testDatabase: Database | undefined;
 
@@ -13,7 +13,10 @@ export function getTestDatabase(): Database {
     if (!url) {
       throw new Error('DATABASE_URL is required');
     }
-    testDatabase = createDatabase({ url, onCommittedEvents: publishDocEvents });
+    testDatabase = createDatabase({
+      url,
+      onCommittedEvents: (documentId, rows) => publishDocEvents(documentId, rows.map(rowToDTO)),
+    });
   }
   return testDatabase;
 }
