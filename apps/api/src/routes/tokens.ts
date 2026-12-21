@@ -4,7 +4,7 @@ import type { ApiTokensListResponse } from '@polygonlabs/primer-api-types';
 
 import { CreateTokenRequest } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 
 import { isFlaggedServiceAccount } from '../auth/serviceAccountRule.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
@@ -18,7 +18,7 @@ import {
   revokeTokenForUser,
 } from './tokenSummary.ts';
 
-export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.get('/api/tokens', async (c) => {
     const user = c.get('user');
     const body: ApiTokensListResponse = { tokens: await listTokensForUser(user.id) };

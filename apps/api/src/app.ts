@@ -1,3 +1,5 @@
+import type { Database } from '@primer/db';
+
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,6 +76,7 @@ export type AppVariables = {
 };
 
 export interface AppDeps {
+  db: Database;
   storage: Storage;
   notifier: Notifier;
   userResolver?: UserResolver;     // defaults to mockResolver (tests + dev)
@@ -128,23 +131,23 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   registerExternalShareAdminRoutes(app, deps);
   registerVersionContentRoute(app, deps);
   registerExternalShareRoutes(app, deps);
-  registerCompanionRoute(app);
-  registerMermaidAssetRoute(app);
+  registerCompanionRoute(app, deps);
+  registerMermaidAssetRoute(app, deps);
   registerThreadRoutes(app, deps);
   registerCommentRoutes(app, deps);
   registerEventRoutes(app, { resolver });
-  registerFolderRoutes(app);
-  registerDocumentFolderRoutes(app);
-  registerLibraryRoute(app);
-  registerAdminRoute(app);
-  registerVersionRoutes(app);
+  registerFolderRoutes(app, deps);
+  registerDocumentFolderRoutes(app, deps);
+  registerLibraryRoute(app, deps);
+  registerAdminRoute(app, deps);
+  registerVersionRoutes(app, deps);
   registerAuthRoutes(app, deps);
   const adminEmails = deps.adminEmails ?? parseAdminEmails(process.env.ADMIN_EMAILS);
   registerMeRoute(app, { adminEmails });
-  registerUserRoutes(app);
-  registerTokenRoutes(app);
+  registerUserRoutes(app, deps);
+  registerTokenRoutes(app, deps);
   registerServiceAccountRoutes(app, { adminEmails });
-  registerAuthorizationRoutes(app);
+  registerAuthorizationRoutes(app, deps);
 
   if (issuer.length > 0) {
     registerOAuthRoutes(app, {
@@ -159,13 +162,13 @@ export function createApp(deps: AppDeps): Hono<{ Variables: AppVariables }> {
   }
 
   if (process.env.NODE_ENV !== 'production') {
-    registerDevFixtureRoute(app);
+    registerDevFixtureRoute(app, deps);
     // Mock-persona selector: strictly inside BOTH gates — dev only AND mock
     // auth only. index.ts already refuses AUTH_MODE=mock in production at
     // boot; this repeats the check so the route can never be registered by
     // any other composition path. Under AUTH_MODE=okta it does not exist.
     if ((process.env.AUTH_MODE ?? '').toLowerCase() === 'mock') {
-      registerMockAuthRoutes(app);
+      registerMockAuthRoutes(app, deps);
     }
   }
 

@@ -36,6 +36,7 @@ import { users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUser, asUserJson } from './harness.ts';
 
 type App = ReturnType<typeof createApp>;
@@ -48,11 +49,11 @@ const ORG_MEMBER = 'mock-user-4'; // an org member with no collaborator row
 async function withMultiUserApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-responder-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
-    });
+    }));
     await db
       .insert(users)
       .values([
@@ -270,11 +271,11 @@ describe('responder role — acceptance', () => {
     // role, and a responder needs both the role and the scope.
     const root = await mkdtemp(join(tmpdir(), 'primer-responder-scopes-'));
     try {
-      const app = createApp({
+      const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
         userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
-      });
+      }));
       await db
         .insert(users)
         .values([

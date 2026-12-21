@@ -21,6 +21,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, oauthAccessTokens, oauthClients } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 
 export type App = ReturnType<typeof createApp>;
 
@@ -28,13 +29,13 @@ export type App = ReturnType<typeof createApp>;
 export async function withCredentialApp<T>(fn: (app: App) => Promise<T>, deps: Partial<AppDeps> = {}): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-credentials-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(makeBearerResolver(), makeOAuthBearerResolver(), mockMultiResolver),
       authBaseUrl: 'http://localhost:5173',
       ...deps,
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

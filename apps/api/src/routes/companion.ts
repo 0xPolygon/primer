@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -32,7 +32,7 @@ async function loadCompanion(): Promise<string> {
   );
 }
 
-export function registerCompanionRoute(app: Hono<{ Variables: AppVariables }>): void {
+export function registerCompanionRoute(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.get('/companion/v1.js', async () => {
     const body = await loadCompanion();
     return new Response(body, {

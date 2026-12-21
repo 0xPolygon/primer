@@ -1,16 +1,18 @@
+import { truncateAll } from '@primer/db/testing';
 import { afterAll, beforeEach } from 'vitest';
 
 import { sql } from '../db/client.ts';
 
+// Loaded on first use, not at import: the test database's event hook pulls in
+// the app's modules, and a test file that mocks one of them (vi.mock) must see
+// its mock applied before they first load.
+const testDatabase = async () => (await import('./database.ts')).getTestDatabase();
+
 beforeEach(async () => {
-  // Wipe transactional tables between tests; keep the seeded mock user row.
-  await sql`truncate table events, external_views, external_viewer_sessions, external_otps, external_recipients, external_shares, document_collaborators, document_views, comments, threads, versions, documents, document_folders, folders restart identity cascade`;
-  // Wipe sessions and non-mock users so session tests start clean.
-  await sql`truncate table sessions restart identity cascade`;
-  await sql`truncate table oauth_consent_requests, oauth_consents, oauth_access_tokens, oauth_refresh_tokens, oauth_authorization_codes, api_tokens restart identity cascade`;
-  await sql`delete from users where id != 'mock-user-1'`;
+  await truncateAll(await testDatabase());
 });
 
 afterAll(async () => {
+  await (await testDatabase()).close();
   await sql.end({ timeout: 5 });
 });

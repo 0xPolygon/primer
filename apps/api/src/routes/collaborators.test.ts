@@ -15,6 +15,7 @@ import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
@@ -35,11 +36,11 @@ async function withMultiUserApp<T>(
   const root = await mkdtemp(join(tmpdir(), 'primer-collabroutes-'));
   try {
     const notifier = new SpyNotifier();
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier,
       userResolver: mockMultiResolver,
-    });
+    }));
     await db
       .insert(users)
       .values([

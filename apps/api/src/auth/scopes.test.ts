@@ -22,6 +22,7 @@ import { PUBLIC_PATHS } from '../middleware/auth.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer as bearerHeaders, seedKey } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { composeResolvers, makeBearerResolver } from './bearer.ts';
@@ -38,14 +39,14 @@ type App = ReturnType<typeof createApp>;
 async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-scopes-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
       // authBaseUrl doubles as the OAuth issuer, which gates /mcp registration.
       authBaseUrl: 'http://localhost:5173',
       adminEmails: [ADMIN_EMAIL],
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

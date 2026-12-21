@@ -7,7 +7,7 @@ import type { ApiTokenScope, AuthorizationsListResponse, AuthorizationSummary } 
 
 import { AuthorizationKind, UpdateAuthorizationRequest } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 import type {GrantRow} from '../auth/oauth/grants.ts';
 import type { Refusal } from '../lib/validate.ts';
 
@@ -70,7 +70,7 @@ function platformHost(g: GrantRow): string | undefined {
  * (auth/scopes.ts): a bearer logs itself out through DELETE /api/tokens/:id
  * or /oauth/revoke.
  */
-export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.get('/api/authorizations', async (c) => {
     const userId = c.get('user').id;
     const [keys, grants] = await Promise.all([listTokensForUser(userId), listGrants(userId)]);

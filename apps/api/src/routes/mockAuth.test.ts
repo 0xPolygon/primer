@@ -15,6 +15,7 @@ import { createApp } from '../app.ts';
 import { MOCK_USER, MOCK_USERS, MOCK_USER_COOKIE, mockResolver } from '../auth/resolver.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 
 const savedAuthMode = process.env.AUTH_MODE;
 const savedNodeEnv = process.env.NODE_ENV;
@@ -30,7 +31,7 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
   const root = await mkdtemp(join(tmpdir(), 'primer-mockauth-'));
   try {
     // Default resolver IS mockResolver — the mode under test.
-    const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+    const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

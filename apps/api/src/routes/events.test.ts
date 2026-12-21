@@ -28,6 +28,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, documents, documentCollaborators, users, versions } from '../db/schema.ts';
 import { eventMatchesFilters, publishDocEvents } from '../lib/events.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
@@ -49,11 +50,11 @@ async function withApp<T>(
 ): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-events-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NullNotifier(),
       userResolver: mockMultiResolver,
-    });
+    }));
     await db
       .insert(users)
       .values([
@@ -314,11 +315,11 @@ describe('POST /api/documents/:id/events — batch write', () => {
     // stops at /api/share/* and never resolves on /api/documents routes.
     const root = await mkdtemp(join(tmpdir(), 'primer-events-unauth-'));
     try {
-      const app = createApp({
+      const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NullNotifier(),
         userResolver: async () => null, // no internal principal
-      });
+      }));
       const someDoc = uuidv7();
       const headerVariants: Record<string, string>[] = [
         { 'content-type': 'application/json', 'x-primer-csrf': '1' },

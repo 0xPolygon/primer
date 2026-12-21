@@ -15,6 +15,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { makeBearerResolver, composeResolvers } from './bearer.ts';
 import {
   makeOktaResolver,
@@ -260,11 +261,11 @@ describe('composeResolvers', () => {
     const { id: sid } = await createSession({ userId, userAgent: null });
     const root = await mkdtemp(join(tmpdir(), 'primer-bearer-'));
     try {
-      const app = createApp({
+      const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
         userResolver: composeResolvers(makeBearerResolver(), makeOktaResolver({ cookieName: 'primer_sid' })),
-      });
+      }));
       const cookie = `primer_sid=${sid}`;
       expect((await app.request('/api/me', { headers: { cookie } })).status).toBe(200);
       const res = await app.request('/api/me', { headers: { cookie, authorization: `Bearer ${token}` } });

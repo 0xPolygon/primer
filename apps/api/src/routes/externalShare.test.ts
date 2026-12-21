@@ -18,6 +18,7 @@ import { generateShareToken } from '../external/tokens.ts';
 import { _resetRateLimiterForTests } from '../lib/rateLimiter.ts';
 import { NoopNotifier   } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS } from '../test/harness.ts';
 import { ARTIFACT_CSP } from './versionContent.ts';
 
@@ -45,7 +46,7 @@ interface Fixture {
 async function fixture(opts: { publish?: boolean } = {}): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), 'primer-ext-test-'));
   const notifier = new CaptureNotifier();
-  const app = createApp({ storage: new FilesystemStorage(root), notifier });
+  const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier }));
   const fd = new FormData();
   fd.append('file', new Blob(['<html><body><h1>External Deck</h1></body></html>'], { type: 'text/html' }), 'd.html');
   fd.append('title', 'External Deck');
@@ -106,7 +107,7 @@ describe('external share public routes', () => {
     try {
       const noEmail = new CaptureNotifier();
       Object.defineProperty(noEmail, 'emailEnabled', { value: false });
-      const app2 = createApp({ storage: new FilesystemStorage(f.root), notifier: noEmail });
+      const app2 = createApp(testAppDeps({ storage: new FilesystemStorage(f.root), notifier: noEmail }));
       const res = await app2.request(`/api/share/${f.shareToken}/request-code`, {
         method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ email: 'client@example.com' }),
       });
@@ -336,7 +337,7 @@ describe('external share public routes: request bodies', () => {
     try {
       const noEmail = new CaptureNotifier();
       Object.defineProperty(noEmail, 'emailEnabled', { value: false });
-      const app2 = createApp({ storage: new FilesystemStorage(f.root), notifier: noEmail });
+      const app2 = createApp(testAppDeps({ storage: new FilesystemStorage(f.root), notifier: noEmail }));
       const res = await app2.request(`/api/share/${f.shareToken}/request-code`, {
         method: 'POST', headers: JSON_HEADERS, body: '{',
       });

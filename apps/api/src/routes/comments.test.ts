@@ -16,6 +16,7 @@ import { db } from '../db/client.ts';
 import { documents, versions, threads, comments, users, documentCollaborators, events } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import { CSRF_HEADERS, asUserJson } from '../test/harness.ts';
 
@@ -60,7 +61,7 @@ async function seedDocVersionThread({
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-comments-test-'));
   try {
-    const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+    const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -153,14 +154,14 @@ describe('POST /api/threads/:tid/comments — mentions', () => {
     const { threadId } = await seedDocVersionThread({ authorId: 'mock-user-2' });
 
     const captured: { mentionedUserIds: string[]; participantUserIds: string[]; actorUserId: string }[] = [];
-    const spyApp = createApp({
+    const spyApp = createApp(testAppDeps({
       storage: new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-reply-spy-'))),
       notifier: {
         async notifyComment(args: unknown) {
           captured.push(args as never);
         },
       } as never,
-    });
+    }));
 
     const res = await spyApp.request(`/api/threads/${threadId}/comments`, {
       method: 'POST',
@@ -202,14 +203,14 @@ describe('POST /api/threads/:tid/comments — mentions', () => {
     const { threadId } = await seedDocVersionThread({ uploaderId: 'mock-user-2', authorId: 'mock-user-2' });
 
     const captured: { uploaderUserId: string | null; actorUserId: string }[] = [];
-    const spyApp = createApp({
+    const spyApp = createApp(testAppDeps({
       storage: new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-reply-uploader-spy-'))),
       notifier: {
         async notifyComment(args: unknown) {
           captured.push(args as never);
         },
       } as never,
-    });
+    }));
 
     const res = await spyApp.request(`/api/threads/${threadId}/comments`, {
       method: 'POST',
@@ -300,14 +301,14 @@ describe('PATCH /api/comments/:cid', () => {
     });
 
     const captured: { mentionedUserIds: string[]; participantUserIds: string[] }[] = [];
-    const spyApp = createApp({
+    const spyApp = createApp(testAppDeps({
       storage: new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-edit-spy-'))),
       notifier: {
         async notifyComment(args: unknown) {
           captured.push(args as never);
         },
       } as never,
-    });
+    }));
 
     // Edit: keep mock-user-2, add mock-user-3.
     const res = await spyApp.request(`/api/comments/${commentId}`, {
@@ -338,14 +339,14 @@ describe('PATCH /api/comments/:cid', () => {
     const { commentId } = await seedDocVersionThread({ uploaderId: 'mock-user-2', authorId: 'mock-user-1' });
 
     const captured: { uploaderUserId: string | null }[] = [];
-    const spyApp = createApp({
+    const spyApp = createApp(testAppDeps({
       storage: new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-edit-uploader-spy-'))),
       notifier: {
         async notifyComment(args: unknown) {
           captured.push(args as never);
         },
       } as never,
-    });
+    }));
 
     // An edit that adds a new mention so notifyComment actually fires.
     const res = await spyApp.request(`/api/comments/${commentId}`, {
@@ -370,14 +371,14 @@ describe('PATCH /api/comments/:cid', () => {
     });
 
     const captured: unknown[] = [];
-    const spyApp = createApp({
+    const spyApp = createApp(testAppDeps({
       storage: new FilesystemStorage(await mkdtemp(join(tmpdir(), 'primer-edit-rm-'))),
       notifier: {
         async notifyComment(args: unknown) {
           captured.push(args);
         },
       } as never,
-    });
+    }));
 
     const res = await spyApp.request(`/api/comments/${commentId}`, {
       method: 'PATCH',
@@ -438,11 +439,11 @@ describe('comment endpoints respect soft-delete', () => {
 async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-comments-multi-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
-    });
+    }));
     await db.insert(users).values([
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },

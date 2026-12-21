@@ -7,7 +7,7 @@ import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
 
 import { VersionPatchRequest } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
@@ -35,7 +35,7 @@ function noteRefusal(error: z.ZodError): Refusal {
   return issue.code === 'invalid_type' ? NOTE_NOT_STRING : NOTE_TOO_LONG;
 }
 
-export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.patch('/api/versions/:versionId', async (c) => {
     const versionId = c.req.param('versionId');
     const user = c.get('user');

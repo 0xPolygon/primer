@@ -23,6 +23,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUserJson } from '../test/harness.ts';
 import { createServiceAccount, mintServiceAccountToken } from './serviceAccounts.testlib.ts';
 import {
@@ -41,12 +42,12 @@ type App = ReturnType<typeof createApp>;
 async function withApp<T>(fn: (app: App) => Promise<T>, adminEmails: string[] = [ADMIN_EMAIL]): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-service-accounts-test-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
       adminEmails,
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -57,11 +58,11 @@ async function withApp<T>(fn: (app: App) => Promise<T>, adminEmails: string[] = 
 async function withBearerOnlyApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-service-accounts-bearer-test-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: makeBearerResolver(),
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -13,19 +13,20 @@ import { db } from '../db/client.ts';
 import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { decodeState } from './auth.ts';
 
 async function withAppForAuth<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockResolver,
       oktaAdapter: makeMockOktaAdapter(),
       authCookieName: 'primer_sid',
       authStateCookieName: 'primer_auth_state',
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -170,14 +171,14 @@ async function withAuthenticatedApp<T>(
     });
     const { id: sid } = await createSession({ userId, userAgent: null });
 
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: makeOktaResolver({ cookieName: 'primer_sid' }),
       oktaAdapter: makeMockOktaAdapter(),
       authCookieName: 'primer_sid',
       authStateCookieName: 'primer_auth_state',
-    });
+    }));
     return await fn(app, { sid, userId });
   } finally {
     await rm(root, { recursive: true, force: true });

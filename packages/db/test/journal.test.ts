@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 // suite notices, because a fresh test database applies every entry in order.
 import { describe, it, expect } from 'vitest';
 
-const drizzleDir = resolve(import.meta.dirname, '../../drizzle');
+const drizzleDir = resolve(import.meta.dirname, '../drizzle');
 const metaDir = join(drizzleDir, 'meta');
 
 type Entry = { idx: number; tag: string; when: number };

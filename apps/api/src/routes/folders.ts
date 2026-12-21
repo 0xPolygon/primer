@@ -7,7 +7,7 @@ import type { FolderDTO } from '@polygonlabs/primer-api-types';
 
 import { FolderNameRequest } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 import type { Refusal } from '../lib/validate.ts';
 
 import { db } from '../db/client.ts';
@@ -37,7 +37,7 @@ async function loadCount(userId: string, folderId: string): Promise<number> {
   return row?.count ?? 0;
 }
 
-export function registerFolderRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerFolderRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.post('/api/folders', async (c) => {
     const userId = c.get('user').id;
     const parsed = await validateJsonBody(c, {

@@ -13,6 +13,7 @@ import { mockMultiResolver } from '../auth/resolver.ts';
 import { db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 
 class NullNotifier implements Notifier {
@@ -26,11 +27,11 @@ class NullNotifier implements Notifier {
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-folders-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NullNotifier(),
       userResolver: mockMultiResolver,
-    });
+    }));
     await db
       .insert(users)
       .values([

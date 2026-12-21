@@ -10,7 +10,7 @@ import type {
 
 import { UserLookupEmail } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 
 import { db } from '../db/client.ts';
 import { documents, documentCollaborators, users } from '../db/schema.ts';
@@ -18,7 +18,7 @@ import { validate } from '../lib/validate.ts';
 
 const TYPEAHEAD_LIMIT = 20;
 
-export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerUserRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.get('/api/users/mentionable', async (c) => {
     const me = c.get('user');
     const rows = await db

@@ -17,7 +17,7 @@ import type { Hono } from 'hono';
 
 import { ReturnTo } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 
 import { serializeCookie } from '../auth/cookies.ts';
 import { MOCK_USER, MOCK_USERS, MOCK_USER_COOKIE } from '../auth/resolver.ts';
@@ -30,7 +30,7 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export function registerMockAuthRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerMockAuthRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.get('/auth/mock', (c) => {
     const requested = c.req.query('user');
     const returnTo = ReturnTo.parse(c.req.query('return_to'));

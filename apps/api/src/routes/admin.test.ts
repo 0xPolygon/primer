@@ -12,11 +12,12 @@ import { db } from '../db/client.ts';
 import { documents, versions, threads, comments, documentViews, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-admin-test-'));
   try {
-    const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+    const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

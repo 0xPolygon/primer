@@ -13,6 +13,7 @@ import { db } from '../db/client.ts';
 import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { mockMultiResolver, makeOktaResolver, MOCK_USER } from './resolver.ts';
 import { createSession, SESSION_TTL_MS } from './session.ts';
 
@@ -70,11 +71,11 @@ describe('a sliding session keeps its cookie', () => {
     await db.insert(users).values({ id: userId, email: `${userId}@p.t`, displayName: userId });
     const root = await mkdtemp(join(tmpdir(), 'primer-slide-'));
     try {
-      const app = createApp({
+      const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
         userResolver: makeOktaResolver({ cookieName: 'primer_sid' }),
-      });
+      }));
       const { id: freshId } = await createSession({ userId, userAgent: null });
       const fresh = await app.request('/api/me', { headers: { cookie: `primer_sid=${freshId}` } });
       expect(fresh.status).toBe(200);

@@ -12,6 +12,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUserJson } from '../test/harness.ts';
 import { composeResolvers, makeBearerResolver } from './bearer.ts';
 import { mockMultiResolver } from './resolver.ts';
@@ -30,12 +31,12 @@ const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-session-only-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
       adminEmails: [ADMIN_EMAIL],
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -17,6 +17,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, documents, users, versions } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { listKeys, provision, revokeKey } from './provision.ts';
 
 const ISSUER = 'https://idp.example.test';
@@ -33,14 +34,14 @@ async function withApp<T>(
   const root = await mkdtemp(join(tmpdir(), 'primer-provision-test-'));
   try {
     return await fn(
-      createApp({
+      createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
         userResolver: composeResolvers(makeBearerResolver(), makeOktaResolver({ cookieName: 'primer_sid' })),
         oktaAdapter: makeMockOktaAdapter({ claims }),
         authCookieName: 'primer_sid',
         authStateCookieName: 'primer_auth_state',
-      }),
+      })),
     );
   } finally {
     await rm(root, { recursive: true, force: true });

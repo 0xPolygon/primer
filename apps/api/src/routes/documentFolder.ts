@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 
 import { SetDocumentFolderRequest } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
@@ -46,7 +46,7 @@ async function folderBelongsTo(folderId: string, userId: string): Promise<boolea
   return !!row;
 }
 
-export function registerDocumentFolderRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerDocumentFolderRoutes(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.put('/api/documents/:docId/folder', async (c) => {
     const userId = c.get('user').id;
     const docId = c.req.param('docId');

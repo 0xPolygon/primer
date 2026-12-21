@@ -20,6 +20,7 @@ import { documents, documentViews, versions, users, documentCollaborators, exter
 import { generateShareToken } from '../external/tokens.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp  } from '../test/credentials.ts';
 import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
 
@@ -36,7 +37,7 @@ describe('GET /api/documents/:docId', () => {
   it('returns document + latest version summaries', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-docread-test-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const res = await app.request(`/api/documents/${upload.documentId}`);
@@ -58,7 +59,7 @@ describe('GET /api/documents/:docId', () => {
   it('returns 404 for an unknown id', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-docread-test-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const res = await app.request('/api/documents/01234567-89ab-cdef-0123-456789abcdef');
       expect(res.status).toBe(404);
     } finally {
@@ -71,7 +72,7 @@ describe('GET /api/documents/:docId — view tracking', () => {
   it('upserts document_views on every hit', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-docview-test-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const r1 = await app.request(`/api/documents/${upload.documentId}`);
@@ -102,7 +103,7 @@ describe('GET /api/documents/:docId — soft-delete visibility', () => {
   it('returns 404 when the document is soft-deleted, even for the uploader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-softdelete-test-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       // Soft-delete via direct DB write.
@@ -123,7 +124,7 @@ describe('GET /api/documents/:docId — soft-delete visibility', () => {
   it('does not upsert document_views for a soft-deleted doc', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-softdelete-views-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       await db
@@ -148,7 +149,7 @@ describe('PATCH /api/documents/:docId', () => {
   it('updates title by uploader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-patch-doc-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const body: DocumentPatchRequest = { title: 'New Title' };
@@ -168,7 +169,7 @@ describe('PATCH /api/documents/:docId', () => {
   it('updates description (including null to clear)', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-patch-desc-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const r1 = await app.request(`/api/documents/${upload.documentId}`, {
@@ -194,7 +195,7 @@ describe('PATCH /api/documents/:docId', () => {
   it('returns 400 when body is empty (no fields)', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-patch-empty-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const res = await app.request(`/api/documents/${upload.documentId}`, {
@@ -212,7 +213,7 @@ describe('PATCH /api/documents/:docId', () => {
   it('returns 400 for empty title after trim', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-patch-empty-title-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const res = await app.request(`/api/documents/${upload.documentId}`, {
@@ -229,7 +230,7 @@ describe('PATCH /api/documents/:docId', () => {
   it('returns 403 when not uploader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-patch-403-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const otherUserId = 'other-user-patch';
       await db
         .insert(users)
@@ -266,7 +267,7 @@ describe('PATCH /api/documents/:docId', () => {
   it('returns 404 when soft-deleted', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-patch-404-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
       await db
         .update(documents)
@@ -289,7 +290,7 @@ describe('DELETE /api/documents/:docId', () => {
   it('soft-deletes by uploader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-delete-doc-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const res = await app.request(`/api/documents/${upload.documentId}`, { method: 'DELETE', headers: CSRF_HEADERS });
@@ -311,7 +312,7 @@ describe('DELETE /api/documents/:docId', () => {
   it('is idempotent on already-deleted', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-delete-idempotent-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       await app.request(`/api/documents/${upload.documentId}`, { method: 'DELETE', headers: CSRF_HEADERS });
@@ -325,7 +326,7 @@ describe('DELETE /api/documents/:docId', () => {
   it('returns 403 when not uploader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-delete-403-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const otherUserId = 'other-user-delete';
       await db.insert(users).values({ id: otherUserId, email: 'od@p.t', displayName: 'OtherD' }).onConflictDoNothing();
       const docId = uuidv7();
@@ -356,7 +357,7 @@ describe('POST /api/documents/:docId/versions', () => {
   it('adds a new version with version_number incremented', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-addver-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const fd = buildVersionFormData(
@@ -386,7 +387,7 @@ describe('POST /api/documents/:docId/versions', () => {
   it('returns 404 when doc is soft-deleted', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-addver-404-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
       await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, upload.documentId));
 
@@ -405,7 +406,7 @@ describe('POST /api/documents/:docId/versions', () => {
   it('returns 403 when not uploader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-addver-403-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const otherUserId = 'other-user-addver';
       await db.insert(users).values({ id: otherUserId, email: 'oa@p.t', displayName: 'OtherA' }).onConflictDoNothing();
       const docId = uuidv7();
@@ -440,7 +441,7 @@ describe('POST /api/documents/:docId/versions', () => {
   it('rejects too_large / bad_extension via the existing upload validators', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-addver-bad-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const big = 'x'.repeat(10 * 1024 * 1024 + 1);
@@ -462,7 +463,7 @@ describe('POST /api/documents/:docId/versions', () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-addver-md-'));
     try {
       const storage = new FilesystemStorage(root);
-      const app = createApp({ storage, notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage, notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const md = '---\ntitle: ignored\n---\n\n# v2\n\nNew content.';
@@ -509,7 +510,7 @@ describe('GET /api/documents/:docId/versions', () => {
   it('returns all versions ordered by versionNumber DESC', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-listver-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       // Add v2 + v3 via direct DB inserts so this test doesn't depend on
@@ -549,7 +550,7 @@ describe('GET /api/documents/:docId/versions', () => {
   it('returns 404 when doc is soft-deleted', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-listver-404-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
       await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, upload.documentId));
 
@@ -565,7 +566,7 @@ describe('GET /api/documents/:docId — uploaderId in response', () => {
   it('includes uploaderId in the document detail body', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-uploaderid-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
       const res = await app.request(`/api/documents/${upload.documentId}`);
       expect(res.status).toBe(200);
@@ -581,7 +582,7 @@ describe('POST /api/documents/:docId/restore', () => {
   it('clears deletedAt when called within 30 days', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-restore-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       await db
@@ -605,7 +606,7 @@ describe('POST /api/documents/:docId/restore', () => {
   it('returns 409 when deleted more than 30 days ago', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-restore-expired-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const thirtyOneDaysAgo = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
@@ -625,7 +626,7 @@ describe('POST /api/documents/:docId/restore', () => {
   it('is idempotent on live doc (200, no change)', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-restore-live-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
       const res = await app.request(`/api/documents/${upload.documentId}/restore`, { method: 'POST', headers: CSRF_HEADERS });
@@ -638,7 +639,7 @@ describe('POST /api/documents/:docId/restore', () => {
   it('returns 403 when not uploader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-restore-403-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const otherUserId = 'other-user-restore';
       await db.insert(users).values({ id: otherUserId, email: 'or@p.t', displayName: 'OtherR' }).onConflictDoNothing();
       const docId = uuidv7();
@@ -661,11 +662,11 @@ describe('POST /api/documents/:docId/restore', () => {
 async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-docs-multi-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
-    });
+    }));
     await db.insert(users).values([
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
@@ -1040,7 +1041,7 @@ describe('PATCH /api/documents/:docId — refusals keep their exact status and b
   async function patchRaw(body: string): Promise<Response> {
     const root = await mkdtemp(join(tmpdir(), 'primer-patch-refusal-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
       return await app.request(`/api/documents/${upload.documentId}`, {
         method: 'PATCH',
@@ -1087,7 +1088,7 @@ describe('POST /api/documents/:docId/versions — form refusals keep their exact
   async function postForm(fd: FormData): Promise<Response> {
     const root = await mkdtemp(join(tmpdir(), 'primer-addver-refusal-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
       return await app.request(`/api/documents/${upload.documentId}/versions`, {
         method: 'POST',

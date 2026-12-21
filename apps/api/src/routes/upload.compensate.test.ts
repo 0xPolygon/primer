@@ -9,6 +9,7 @@ import type * as ClientModule from '../db/client.ts';
 import { createApp } from '../app.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS } from '../test/harness.ts';
 
 vi.mock('../db/client.ts', async (importOriginal) => {
@@ -29,7 +30,7 @@ describe('POST /api/upload — DB failure triggers compensating delete', () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-comp-test-'));
     try {
       const storage = new FilesystemStorage(root);
-      const app = createApp({ storage, notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage, notifier: new NoopNotifier() }));
 
       const fd = new FormData();
       fd.append('file', new Blob(['<html><body></body></html>'], { type: 'text/html' }), 'r.html');

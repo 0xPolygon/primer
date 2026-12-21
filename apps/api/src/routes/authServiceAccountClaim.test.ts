@@ -14,6 +14,7 @@ import { db } from '../db/client.ts';
 import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 
 const SETTING: ServiceAccountClaimSetting = { claim: 'groups', value: 'primer-service-accounts' };
 const SUB = 'okta-sub-svc';
@@ -28,7 +29,7 @@ async function signIn(input: {
 }): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-claim-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockResolver,
@@ -43,7 +44,7 @@ async function signIn(input: {
       authCookieName: 'primer_sid',
       authStateCookieName: 'primer_auth_state',
       ...(input.setting ? { serviceAccountClaim: input.setting } : {}),
-    });
+    }));
     const login = await app.request('/auth/login', { redirect: 'manual' });
     const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
     const res = await app.request('/auth/callback?code=fake-code&state=mock-state', {

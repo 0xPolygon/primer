@@ -11,6 +11,7 @@ import { createApp } from '../app.ts';
 import { _resetRateLimiterForTests } from '../lib/rateLimiter.ts';
 import { NoopNotifier   } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS, asUserJson, asUser } from './harness.ts';
 
 class CaptureNotifier extends NoopNotifier {
@@ -30,7 +31,7 @@ describe('external sharing: full lifecycle over HTTP', () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-e2e-ext-'));
     const notifier = new CaptureNotifier();
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier }));
 
       // Internal user uploads a doc.
       const fd = new FormData();

@@ -10,7 +10,7 @@
 // node_modules deps external so they load from the installed node_modules at
 // runtime.
 
-import { readFile, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, mkdir, copyFile, cp } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,9 +25,10 @@ const external = [
   ...Object.keys(pkg.dependencies ?? {}),
   // Sub-paths of declared deps also count as external. Node will resolve them.
 ];
-// @polygonlabs/primer-api-types is a workspace package whose entry points are
-// .ts files — it must be bundled, not external.
-const externalFiltered = external.filter((d) => d !== '@polygonlabs/primer-api-types');
+// @polygonlabs/primer-api-types and @primer/db are workspace packages whose
+// entry points are .ts files — they must be bundled, not external.
+const bundled = new Set(['@polygonlabs/primer-api-types', '@primer/db']);
+const externalFiltered = external.filter((d) => !bundled.has(d));
 
 const common = {
   bundle: true,
@@ -65,6 +66,11 @@ await build({
   outfile: resolve(apiRoot, 'dist/jobs/provision-cli.js'),
 });
 
+// The migrate entry reads the migrations from next to the bundle (dist/drizzle).
+await cp(resolve(apiRoot, '../../packages/db/drizzle'), resolve(apiRoot, 'dist/drizzle'), {
+  recursive: true,
+});
+
 // Copy static assets that the runtime reads directly from disk.
 // The companion script and the vendored Mermaid bundle are served byte-for-byte
 // by their respective routes — esbuild won't bundle them because nothing imports
@@ -91,5 +97,5 @@ await copyFile(
 );
 
 console.log(
-  `api build complete: dist/index.js, dist/db/migrate.js, dist/jobs/purge-cli.js, dist/jobs/provision-cli.js, dist/companion/v1.js, dist/companion/mermaid-v${mermaidVersion}.js`,
+  `api build complete: dist/index.js, dist/db/migrate.js, dist/drizzle, dist/jobs/purge-cli.js, dist/jobs/provision-cli.js, dist/companion/v1.js, dist/companion/mermaid-v${mermaidVersion}.js`,
 );

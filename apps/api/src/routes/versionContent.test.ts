@@ -12,6 +12,7 @@ import { db } from '../db/client.ts';
 import { documents, versions as versionsTable, users, documentCollaborators } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS, asUser } from '../test/harness.ts';
 import { ARTIFACT_CSP } from './versionContent.ts';
 
@@ -32,7 +33,7 @@ describe('GET /api/versions/:versionId/content', () => {
   it('serves the stored HTML with the locked CSP, frame-ancestors, and content-type', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-vc-test-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const versionId = await upload(app);
 
       const res = await app.request(`/api/versions/${versionId}/content`);
@@ -57,7 +58,7 @@ describe('GET /api/versions/:versionId/content', () => {
   it('returns 404 for an unknown version id', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-vc-test-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const res = await app.request('/api/versions/01234567-89ab-cdef-0123-456789abcdef/content');
       expect(res.status).toBe(404);
     } finally {
@@ -68,7 +69,7 @@ describe('GET /api/versions/:versionId/content', () => {
   it('returns 404 for a version whose document has been soft-deleted', async () => {
     const root = await mkdtemp(join(tmpdir(), 'primer-vc-test-'));
     try {
-      const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+      const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const versionId = await upload(app);
 
       // Look up the document id via the version row, then soft-delete it.
@@ -93,11 +94,11 @@ describe('GET /api/versions/:versionId/content', () => {
 async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-vc-multi-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
-    });
+    }));
     await db.insert(users).values([
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },

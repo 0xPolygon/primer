@@ -14,6 +14,7 @@ import { db } from '../db/client.ts';
 import { documents, versions, users, documentCollaborators } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS, asUserJson } from '../test/harness.ts';
 
 async function seedDocAndVersion(uploaderId: string = 'mock-user-1') {
@@ -39,7 +40,7 @@ async function seedDocAndVersion(uploaderId: string = 'mock-user-1') {
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-versions-test-'));
   try {
-    const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+    const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -133,11 +134,11 @@ describe('PATCH /api/versions/:vid', () => {
 async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-versions-multi-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
-    });
+    }));
     await db.insert(users).values([
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },

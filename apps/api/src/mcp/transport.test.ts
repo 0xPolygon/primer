@@ -17,16 +17,17 @@ import { db } from '../db/client.ts';
 import { oauthAccessTokens, oauthClients, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-mcp-transport-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(makeOAuthBearerResolver()),
       authBaseUrl: 'http://localhost:5173',
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

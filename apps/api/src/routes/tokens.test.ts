@@ -18,16 +18,17 @@ import { db } from '../db/client.ts';
 import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUserJson } from '../test/harness.ts';
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-tokens-test-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -44,11 +45,11 @@ async function withBearerOnlyApp<T>(
 ): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-tokens-bearer-test-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: makeBearerResolver(),
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

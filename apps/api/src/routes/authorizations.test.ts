@@ -23,6 +23,7 @@ import { db } from '../db/client.ts';
 import { apiTokens, documents, oauthAccessTokens, threads, users, versions } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer as bearerWith, seedGrant, withCredentialApp } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
 
@@ -30,11 +31,11 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
   const root = await mkdtemp(join(tmpdir(), 'primer-authz-test-'));
   try {
     return await fn(
-      createApp({
+      createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
         userResolver: composeResolvers(makeBearerResolver(), makeOAuthBearerResolver(), mockMultiResolver),
-      }),
+      })),
     );
   } finally {
     await rm(root, { recursive: true, force: true });

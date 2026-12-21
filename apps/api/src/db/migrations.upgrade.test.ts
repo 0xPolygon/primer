@@ -24,10 +24,11 @@ import { generateAccessToken, generateRefreshToken } from '../auth/oauth/tokens.
 import { generateToken } from '../auth/tokens.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { sql as testSql } from './client.ts';
 
 const MASTER_LAST_MIGRATION = '0015_service_accounts';
-const drizzleDir = resolve(import.meta.dirname, '../../drizzle');
+const drizzleDir = resolve(import.meta.dirname, '../../../../packages/db/drizzle');
 const ISSUER = 'http://localhost:5173';
 
 // Per test database, so parallel lanes with their own DATABASE_URL_TEST never share it.
@@ -119,12 +120,12 @@ async function copyMigratedRows() {
 }
 
 function app() {
-  return createApp({
+  return createApp(testAppDeps({
     storage: new FilesystemStorage(tmp),
     notifier: new NoopNotifier(),
     userResolver: composeResolvers(makeOAuthBearerResolver(), makeBearerResolver()),
     authBaseUrl: ISSUER,
-  });
+  }));
 }
 
 /** The scopes a bearer resolves with. */

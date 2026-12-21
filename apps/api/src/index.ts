@@ -1,5 +1,6 @@
 import './env.ts';
 import { serve } from '@hono/node-server';
+import { createDatabase } from '@primer/db';
 
 import type {OktaAdapter} from './auth/okta.ts';
 import type {UserResolver} from './auth/resolver.ts';
@@ -13,6 +14,7 @@ import { OpenIdClientAdapter, makeDisabledOktaAdapter  } from './auth/okta.ts';
 import { mockResolver, makeOktaResolver  } from './auth/resolver.ts';
 import { buildOktaScope, parseServiceAccountClaimSetting } from './auth/serviceAccountClaim.ts';
 import { startPurgeInterval } from './jobs/purge.ts';
+import { publishDocEvents } from './lib/events.ts';
 import { logger } from './logger.ts';
 import { MailgunNotifier } from './notifications/mailgun.ts';
 import { NoopNotifier } from './notifications/notifier.ts';
@@ -114,7 +116,14 @@ userResolver = composeResolvers(makeOAuthBearerResolver(), makeBearerResolver(),
 const adminEmails = parseAdminEmails(process.env.ADMIN_EMAILS);
 logger.info({ adminCount: adminEmails.length }, 'admin allowlist loaded');
 
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  throw new Error('DATABASE_URL is required');
+}
+const db = createDatabase({ url: databaseUrl, onCommittedEvents: publishDocEvents });
+
 const app = createApp({
+  db,
   storage,
   notifier,
   userResolver,

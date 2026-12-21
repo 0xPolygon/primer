@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 
 import type { LibraryResponse, LibraryDocument, FolderDTO, DeletedDocumentEntry } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 
 import { db } from '../db/client.ts';
 
@@ -44,7 +44,7 @@ function toInt(v: unknown): number {
   return parseInt(String(v), 10);
 }
 
-export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>): void {
+export function registerLibraryRoute(app: Hono<{ Variables: AppVariables }>, _deps: AppDeps): void {
   app.get('/api/library', async (c) => {
     const userId = c.get('user').id;
 

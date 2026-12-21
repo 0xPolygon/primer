@@ -13,6 +13,7 @@ import { db } from '../db/client.ts';
 import { documentCollaborators, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUser } from '../test/harness.ts';
 import { uploadFixture } from './upload.testlib.ts';
 
@@ -22,11 +23,11 @@ async function withApp<T>(
 ): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-users-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: useMulti ? mockMultiResolver : mockResolver,
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -36,11 +37,11 @@ async function withApp<T>(
 async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-users-typeahead-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
-    });
+    }));
     // mock-user-1 is preserved by testing/setup.ts with canonical name "Mock User".
     // Skip it here; seed the others fresh (setup truncates non-mock users).
     await db

@@ -10,6 +10,7 @@ import { db } from '../../db/client.ts';
 import { sessions, users } from '../../db/schema.ts';
 import { NoopNotifier } from '../../notifications/notifier.ts';
 import { FilesystemStorage } from '../../storage/filesystem.ts';
+import { testAppDeps } from '../../test/appDeps.ts';
 import { composeResolvers, makeBearerResolver } from '../bearer.ts';
 import { makeOktaResolver } from '../resolver.ts';
 import { makeOAuthBearerResolver } from './bearer.ts';
@@ -24,7 +25,7 @@ export type App = ReturnType<typeof createApp>;
 export async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-oauth-e2e-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: composeResolvers(
@@ -33,7 +34,7 @@ export async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
         makeOktaResolver({ cookieName: 'primer_sid' }),
       ),
       authBaseUrl: ISSUER,
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
