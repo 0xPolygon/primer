@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { inArray } from 'drizzle-orm';
+import { deleteUsers, seedUserRows } from '@primer/db/testing';
 import { describe, it, expect } from 'vitest';
 
 import type { MeResponse } from '@polygonlabs/primer-api-types';
@@ -10,11 +10,12 @@ import type { MeResponse } from '@polygonlabs/primer-api-types';
 import { createApp } from '../app.ts';
 import { parseAdminEmails } from '../auth/admin.ts';
 import { mockResolver, mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 describe('GET /api/me', () => {
   it('returns the current user as MeResponse with isAdmin false by default', async () => {
@@ -60,11 +61,11 @@ describe('GET /api/me', () => {
   });
 
   it('reports users.is_service_account, so the Settings form can offer no full access to one', async () => {
-    await db.delete(users).where(inArray(users.id, ['me-flagged', 'me-person']));
-    await db.insert(users).values([
+    await deleteUsers({ database: db, ids: ['me-flagged', 'me-person'] });
+    await seedUserRows({ database: db, rows: [
       { id: 'me-flagged', email: 'me-flagged@service-accounts.invalid', displayName: 'Bot', isServiceAccount: true },
       { id: 'me-person', email: 'me-person@polygon.technology', displayName: 'Pat' },
-    ]);
+    ] });
     const root = await mkdtemp(join(tmpdir(), 'primer-me-flag-'));
     try {
       const app = createApp(testAppDeps({
@@ -78,7 +79,7 @@ describe('GET /api/me', () => {
       expect(await flagOf('me-person')).toBe(false);
     } finally {
       await rm(root, { recursive: true, force: true });
-      await db.delete(users).where(inArray(users.id, ['me-flagged', 'me-person']));
+      await deleteUsers({ database: db, ids: ['me-flagged', 'me-person'] });
     }
   });
 

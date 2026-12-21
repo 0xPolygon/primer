@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { deleteApiTokens, readComments, readDocuments, seedUserRow } from '@primer/db/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import type {CreateTokenResponse} from '@polygonlabs/primer-api-types';
@@ -12,8 +12,6 @@ import { expandBundles  } from '@polygonlabs/primer-api-types';
 import { createApp } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, comments, documents, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { createServiceAccount, mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
@@ -21,6 +19,8 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { asUserJson } from './harness.ts';
+
+const db = getTestDatabase();
 
 // A service token holds fewer than all the scopes.
 const SERVICE_SCOPES = expandBundles(['read', 'write', 'share']);
@@ -134,11 +134,8 @@ const ANCHOR = {
 };
 
 beforeEach(async () => {
-  await db.delete(apiTokens);
-  await db
-    .insert(users)
-    .values({ id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID })
-    .onConflictDoNothing();
+  await deleteApiTokens({ database: db });
+  await seedUserRow({ database: db, onConflict: 'ignore', id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID });
 });
 
 describe('service account end-to-end flow', () => {
@@ -165,7 +162,7 @@ describe('service account end-to-end flow', () => {
       const documentId = created.payload?.documentId as string;
       expect(documentId).toBeTruthy();
 
-      const [docRow] = await db.select().from(documents).where(eq(documents.id, documentId));
+      const [docRow] = await readDocuments({ database: db, id: documentId });
       expect(docRow.uploaderId).toBe(SERVICE_ACCOUNT_ID);
 
       // 3. Query it back over MCP.
@@ -193,10 +190,7 @@ describe('service account end-to-end flow', () => {
       expect(threadRes.status).toBe(201);
       const thread = (await threadRes.json()) as { id: string; commentId: string };
 
-      const [commentRow] = await db
-        .select()
-        .from(comments)
-        .where(eq(comments.id, thread.commentId));
+      const [commentRow] = await readComments({ database: db, id: thread.commentId });
       expect(commentRow.authorId).toBe(SERVICE_ACCOUNT_ID);
 
       // 6. Claude replies on the same thread.
@@ -211,10 +205,7 @@ describe('service account end-to-end flow', () => {
       expect(replyRes.status).toBe(201);
       const reply = (await replyRes.json()) as { comment: { id: string; authorId: string } };
       expect(reply.comment.authorId).toBe(SERVICE_ACCOUNT_ID);
-      const [replyRow] = await db
-        .select()
-        .from(comments)
-        .where(eq(comments.id, reply.comment.id));
+      const [replyRow] = await readComments({ database: db, id: reply.comment.id });
       expect(replyRow.authorId).toBe(SERVICE_ACCOUNT_ID);
     });
   });

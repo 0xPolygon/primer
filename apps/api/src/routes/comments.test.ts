@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { and, eq } from 'drizzle-orm';
+import { readComments, readEvents, readVersions, seedCollaboratorRow, seedCommentRow, seedDocumentRow, seedThreadRow, seedUserRow, seedUserRows, seedVersionRow, setCommentDeletedAt, setDocumentDeletedAt, setDocumentVisibility, setThreadResolved } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -12,13 +12,14 @@ import { COMMENT_UNDO_WINDOW_MS, CommentDTO } from '@polygonlabs/primer-api-type
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { documents, versions, threads, comments, users, documentCollaborators, events } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import { CSRF_HEADERS, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function seedDocVersionThread({
   authorId = 'mock-user-1',
@@ -29,13 +30,13 @@ async function seedDocVersionThread({
   const versionId = uuidv7();
   const threadId = uuidv7();
   const commentId = uuidv7();
-  await db.insert(documents).values({
+  await seedDocumentRow({ database: db,
     id: documentId,
     title: 'Seed',
     description: null,
     uploaderId,
   });
-  await db.insert(versions).values({
+  await seedVersionRow({ database: db,
     id: versionId,
     documentId,
     versionNumber: 1,
@@ -43,12 +44,12 @@ async function seedDocVersionThread({
     sizeBytes: 0,
     versionNote: null,
   });
-  await db.insert(threads).values({
+  await seedThreadRow({ database: db,
     id: threadId,
     versionId,
     anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
   });
-  await db.insert(comments).values({
+  await seedCommentRow({ database: db,
     id: commentId,
     threadId,
     authorId,
@@ -88,10 +89,7 @@ describe('POST /api/threads/:tid/comments — reply', () => {
   it('auto-reopens a resolved thread on reply', async () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
-      await db
-        .update(threads)
-        .set({ resolvedAt: new Date(), resolvedBy: 'mock-user-1' })
-        .where(eq(threads.id, threadId));
+      await setThreadResolved({ database: db, threadId: threadId, resolvedAt: new Date(), resolvedBy: 'mock-user-1' });
 
       const res = await app.request(`/api/threads/${threadId}/comments`, {
         method: 'POST',
@@ -109,8 +107,7 @@ describe('POST /api/threads/:tid/comments — reply', () => {
         headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
         body: JSON.stringify({ body: 'and more' }),
       });
-      const rows = await db.select({ payload: events.payload }).from(events)
-        .where(and(eq(events.namespace, 'primer'), eq(events.type, 'thread-reopened')));
+      const rows = await readEvents({ database: db, namespace: 'primer', type: 'thread-reopened' });
       expect(rows.filter((r) => (r.payload as { threadId: string }).threadId === threadId)).toHaveLength(1);
     });
   });
@@ -143,13 +140,10 @@ describe('POST /api/threads/:tid/comments — reply', () => {
 
 describe('POST /api/threads/:tid/comments — mentions', () => {
   it('persists mentions[] on a reply and fires notifyComment with mention+participant sets', async () => {
-    await db
-      .insert(users)
-      .values([
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' },
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'Three' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     // Seed a thread with a first comment authored by mock-user-2.
     const { threadId } = await seedDocVersionThread({ authorId: 'mock-user-2' });
 
@@ -170,7 +164,7 @@ describe('POST /api/threads/:tid/comments — mentions', () => {
     });
     expect(res.status).toBe(201);
     const out = (await res.json()) as { comment: CommentDTO; thread: ThreadDTO };
-    const [row] = await db.select().from(comments).where(eq(comments.id, out.comment.id));
+    const [row] = await readComments({ database: db, id: out.comment.id });
     expect(row.mentions).toEqual(['mock-user-3']);
 
     await new Promise((r) => setTimeout(r, 50));
@@ -195,10 +189,7 @@ describe('POST /api/threads/:tid/comments — mentions', () => {
   });
 
   it('forwards the document uploader id to notifyComment on a reply', async () => {
-    await db
-      .insert(users)
-      .values({ id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' })
-      .onConflictDoNothing();
+    await seedUserRow({ database: db, onConflict: 'ignore', id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' });
     // Uploader is user-2; the first comment author is also user-2 so user-1's reply is the only new event.
     const { threadId } = await seedDocVersionThread({ uploaderId: 'mock-user-2', authorId: 'mock-user-2' });
 
@@ -229,10 +220,7 @@ describe('PATCH /api/comments/:cid', () => {
   it('updates body and sets updatedAt when called by author', async () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
-      const firstCommentId = (await db
-        .select({ id: comments.id })
-        .from(comments)
-        .where(eq(comments.threadId, threadId)))[0].id;
+      const firstCommentId = (await readComments({ database: db, threadId: threadId }))[0].id;
 
       const res = await app.request(`/api/comments/${firstCommentId}`, {
         method: 'PATCH',
@@ -250,9 +238,9 @@ describe('PATCH /api/comments/:cid', () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
       const otherUserId = 'other-user-test';
-      await db.insert(users).values({ id: otherUserId, email: 'o@p.t', displayName: 'Other' }).onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'o@p.t', displayName: 'Other' });
       const otherCommentId = uuidv7();
-      await db.insert(comments).values({
+      await seedCommentRow({ database: db,
         id: otherCommentId,
         threadId,
         authorId: otherUserId,
@@ -272,11 +260,8 @@ describe('PATCH /api/comments/:cid', () => {
   it('returns 409 when patching a tombstoned comment', async () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
-      const firstCommentId = (await db
-        .select({ id: comments.id })
-        .from(comments)
-        .where(eq(comments.threadId, threadId)))[0].id;
-      await db.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, firstCommentId));
+      const firstCommentId = (await readComments({ database: db, threadId: threadId }))[0].id;
+      await setCommentDeletedAt({ database: db, commentId: firstCommentId, deletedAt: new Date() });
 
       const res = await app.request(`/api/comments/${firstCommentId}`, {
         method: 'PATCH',
@@ -288,13 +273,10 @@ describe('PATCH /api/comments/:cid', () => {
   });
 
   it('persists the new mentions[] and fires notifyComment for newly-added mentions only', async () => {
-    await db
-      .insert(users)
-      .values([
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' },
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'Three' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     const { commentId } = await seedDocVersionThread({
       authorId: 'mock-user-1',
       mentions: ['mock-user-2'],
@@ -318,7 +300,7 @@ describe('PATCH /api/comments/:cid', () => {
     });
     expect(res.status).toBe(200);
 
-    const [row] = await db.select().from(comments).where(eq(comments.id, commentId));
+    const [row] = await readComments({ database: db, id: commentId });
     expect(row.mentions.sort()).toEqual(['mock-user-2', 'mock-user-3']);
 
     await new Promise((r) => setTimeout(r, 50));
@@ -328,13 +310,10 @@ describe('PATCH /api/comments/:cid', () => {
   });
 
   it('passes uploaderUserId: null to notifyComment on edit (edits never notify the uploader)', async () => {
-    await db
-      .insert(users)
-      .values([
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' },
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'Three' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     // Uploader is user-2; the comment author (editor) is user-1.
     const { commentId } = await seedDocVersionThread({ uploaderId: 'mock-user-2', authorId: 'mock-user-1' });
 
@@ -361,10 +340,7 @@ describe('PATCH /api/comments/:cid', () => {
   });
 
   it('does not fire notifyComment on edits that only remove mentions', async () => {
-    await db
-      .insert(users)
-      .values({ id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' })
-      .onConflictDoNothing();
+    await seedUserRow({ database: db, onConflict: 'ignore', id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' });
     const { commentId } = await seedDocVersionThread({
       authorId: 'mock-user-1',
       mentions: ['mock-user-2'],
@@ -395,7 +371,7 @@ describe('comment endpoints respect soft-delete', () => {
   it('POST /api/threads/:tid/comments returns 404 on soft-deleted doc', async () => {
     await withApp(async (app) => {
       const { documentId, threadId } = await seedDocVersionThread();
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       const res = await app.request(`/api/threads/${threadId}/comments`, {
         method: 'POST',
         headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
@@ -408,11 +384,8 @@ describe('comment endpoints respect soft-delete', () => {
   it('PATCH /api/comments/:cid returns 404 on soft-deleted doc', async () => {
     await withApp(async (app) => {
       const { documentId, threadId } = await seedDocVersionThread();
-      const firstCommentId = (await db
-        .select({ id: comments.id })
-        .from(comments)
-        .where(eq(comments.threadId, threadId)))[0].id;
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      const firstCommentId = (await readComments({ database: db, threadId: threadId }))[0].id;
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       const res = await app.request(`/api/comments/${firstCommentId}`, {
         method: 'PATCH',
         headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
@@ -425,11 +398,8 @@ describe('comment endpoints respect soft-delete', () => {
   it('DELETE /api/comments/:cid returns 404 on soft-deleted doc', async () => {
     await withApp(async (app) => {
       const { documentId, threadId } = await seedDocVersionThread();
-      const firstCommentId = (await db
-        .select({ id: comments.id })
-        .from(comments)
-        .where(eq(comments.threadId, threadId)))[0].id;
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      const firstCommentId = (await readComments({ database: db, threadId: threadId }))[0].id;
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       const res = await app.request(`/api/comments/${firstCommentId}`, { method: 'DELETE', headers: CSRF_HEADERS });
       expect(res.status).toBe(404);
     });
@@ -444,10 +414,10 @@ async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Pr
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
     }));
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-    ]).onConflictDoNothing();
+    ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -466,17 +436,14 @@ describe('DELETE /api/comments/:cid', () => {
   it('soft-deletes by author and returns tombstone', async () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
-      const firstCommentId = (await db
-        .select({ id: comments.id })
-        .from(comments)
-        .where(eq(comments.threadId, threadId)))[0].id;
+      const firstCommentId = (await readComments({ database: db, threadId: threadId }))[0].id;
       const res = await app.request(`/api/comments/${firstCommentId}`, { method: 'DELETE', headers: CSRF_HEADERS });
       expect(res.status).toBe(200);
       const cm = (await res.json()) as CommentDTO;
       expect(cm.body).toBe('');
       expect(cm.deletedAt).not.toBeNull();
 
-      const stillThere = await db.select().from(comments).where(eq(comments.id, firstCommentId));
+      const stillThere = await readComments({ database: db, id: firstCommentId });
       expect(stillThere).toHaveLength(1);
       expect(stillThere[0].body).toBe('first');
     });
@@ -486,9 +453,9 @@ describe('DELETE /api/comments/:cid', () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
       const otherUserId = 'other-user-test-2';
-      await db.insert(users).values({ id: otherUserId, email: 'o2@p.t', displayName: 'Other2' }).onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'o2@p.t', displayName: 'Other2' });
       const otherCommentId = uuidv7();
-      await db.insert(comments).values({
+      await seedCommentRow({ database: db,
         id: otherCommentId,
         threadId,
         authorId: otherUserId,
@@ -503,10 +470,7 @@ describe('DELETE /api/comments/:cid', () => {
   it('is idempotent on already-tombstoned comment', async () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
-      const firstCommentId = (await db
-        .select({ id: comments.id })
-        .from(comments)
-        .where(eq(comments.threadId, threadId)))[0].id;
+      const firstCommentId = (await readComments({ database: db, threadId: threadId }))[0].id;
       await app.request(`/api/comments/${firstCommentId}`, { method: 'DELETE', headers: CSRF_HEADERS });
       const res = await app.request(`/api/comments/${firstCommentId}`, { method: 'DELETE', headers: CSRF_HEADERS });
       expect(res.status).toBe(200);
@@ -519,7 +483,7 @@ describe('comment routes under visibility + collab', () => {
   it('POST reply on private doc as stranger returns 404', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
       // owner creates a thread
       const createRes = await app.request(`/api/versions/${v.id}/threads`, {
         method: 'POST',
@@ -530,7 +494,7 @@ describe('comment routes under visibility + collab', () => {
         }),
       });
       const { id: threadId } = (await createRes.json()) as { id: string };
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
       const res = await app.request(`/api/threads/${threadId}/comments`, {
         method: 'POST',
         headers: asUserJson('mock-user-2'),
@@ -543,7 +507,7 @@ describe('comment routes under visibility + collab', () => {
   it('POST reply on private doc as commenter collab returns 201', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
       const createRes = await app.request(`/api/versions/${v.id}/threads`, {
         method: 'POST',
         headers: asUserJson('mock-user-1'),
@@ -553,8 +517,8 @@ describe('comment routes under visibility + collab', () => {
         }),
       });
       const { id: threadId } = (await createRes.json()) as { id: string };
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -574,10 +538,7 @@ describe('comment routes under visibility + collab', () => {
 describe('POST /api/comments/:cid/restore', () => {
   /** Soft-delete `commentId` and backdate the tombstone by `agoMs`. */
   async function tombstone(commentId: string, agoMs = 0) {
-    await db
-      .update(comments)
-      .set({ deletedAt: new Date(Date.now() - agoMs) })
-      .where(eq(comments.id, commentId));
+    await setCommentDeletedAt({ database: db, commentId: commentId, deletedAt: new Date(Date.now() - agoMs) });
   }
 
   it('restores an in-window tombstone by its author, body and all', async () => {
@@ -594,7 +555,7 @@ describe('POST /api/comments/:cid/restore', () => {
       expect(cm.deletedAt).toBeNull();
       expect(cm.body).toBe('first');
 
-      const row = await db.select().from(comments).where(eq(comments.id, commentId));
+      const row = await readComments({ database: db, id: commentId });
       expect(row[0].deletedAt).toBeNull();
     });
   });
@@ -625,7 +586,7 @@ describe('POST /api/comments/:cid/restore', () => {
       expect(res.status).toBe(409);
       expect(((await res.json()) as { error: string }).error).toBe('restore_window_expired');
 
-      const row = await db.select().from(comments).where(eq(comments.id, commentId));
+      const row = await readComments({ database: db, id: commentId });
       expect(row[0].deletedAt).not.toBeNull();
     });
   });
@@ -634,12 +595,9 @@ describe('POST /api/comments/:cid/restore', () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
       const otherUserId = 'other-user-restore';
-      await db
-        .insert(users)
-        .values({ id: otherUserId, email: 'or@p.t', displayName: 'OtherRestore' })
-        .onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'or@p.t', displayName: 'OtherRestore' });
       const otherCommentId = uuidv7();
-      await db.insert(comments).values({
+      await seedCommentRow({ database: db,
         id: otherCommentId,
         threadId,
         authorId: otherUserId,
@@ -654,7 +612,7 @@ describe('POST /api/comments/:cid/restore', () => {
       });
       expect(res.status).toBe(403);
 
-      const row = await db.select().from(comments).where(eq(comments.id, otherCommentId));
+      const row = await readComments({ database: db, id: otherCommentId });
       expect(row[0].deletedAt).not.toBeNull();
     });
   });
@@ -673,7 +631,7 @@ describe('POST /api/comments/:cid/restore', () => {
     await withApp(async (app) => {
       const { documentId, commentId } = await seedDocVersionThread();
       await tombstone(commentId, 60_000);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
 
       const res = await app.request(`/api/comments/${commentId}/restore`, {
         method: 'POST',
@@ -825,9 +783,9 @@ describe('comment writes — refusals', () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
       const otherUserId = 'other-user-test';
-      await db.insert(users).values({ id: otherUserId, email: 'o@p.t', displayName: 'Other' }).onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'o@p.t', displayName: 'Other' });
       const otherCommentId = uuidv7();
-      await db.insert(comments).values({ id: otherCommentId, threadId, authorId: otherUserId, body: 'theirs', mentions: [] });
+      await seedCommentRow({ database: db, id: otherCommentId, threadId, authorId: otherUserId, body: 'theirs', mentions: [] });
       const bad = await send(app, { method: 'PATCH', path: `/api/comments/${otherCommentId}`, raw: JSON.stringify({ body: ' ' }) });
       expect(bad.status).equal(400);
       expect(await bad.json()).deep.equal(INVALID_BODY);
@@ -841,9 +799,9 @@ describe('comment writes — refusals', () => {
     await withApp(async (app) => {
       const { threadId } = await seedDocVersionThread();
       const otherUserId = 'other-user-test';
-      await db.insert(users).values({ id: otherUserId, email: 'o@p.t', displayName: 'Other' }).onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'o@p.t', displayName: 'Other' });
       const otherCommentId = uuidv7();
-      await db.insert(comments).values({ id: otherCommentId, threadId, authorId: otherUserId, body: 'theirs', mentions: [] });
+      await seedCommentRow({ database: db, id: otherCommentId, threadId, authorId: otherUserId, body: 'theirs', mentions: [] });
       const res = await send(app, {
         method: 'PATCH',
         path: `/api/comments/${otherCommentId}`,

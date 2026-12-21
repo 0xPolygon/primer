@@ -1,6 +1,9 @@
+import type { Database } from '@primer/db';
+
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
-import postgres from 'postgres';
+import { createDatabase } from '@primer/db';
+import { seedApiTokenRow, seedUserRow } from '@primer/db/testing';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 
 // Runs only in container mode (see vitest.config.ts). The release gate boots
@@ -21,26 +24,31 @@ const bucket = process.env.GCS_BUCKET;
 const gcsMode = process.env.STORAGE_BACKEND === 'gcs';
 
 describe.skipIf(!gcsMode)('container storage (GCS emulator)', () => {
-  let sql!: postgres.Sql;
+  let database!: Database;
   let token!: string;
 
   beforeAll(async () => {
     if (!baseUrl || !databaseUrl || !emulator || !bucket) {
       throw new Error('GCS smoke needs TEST_BASE_URL, DATABASE_URL, STORAGE_EMULATOR_HOST and GCS_BUCKET');
     }
-    sql = postgres(databaseUrl, { max: 1 });
+    database = createDatabase({ url: databaseUrl, onCommittedEvents: () => {} });
     const userId = `smoke-gcs-${randomUUID()}`;
     const random = randomBytes(32).toString('base64url');
     token = `primer_pat_${random}`;
-    await sql`insert into users (id, email, display_name) values (${userId}, ${`${userId}@smoke.invalid`}, 'GCS smoke')`;
-    await sql`
-      insert into api_tokens (id, user_id, name, token_hash, token_prefix, scopes)
-      values (${randomUUID()}, ${userId}, 'gcs smoke', ${createHash('sha256').update(token).digest('hex')}, ${random.slice(0, 8)}, array['documents:read', 'documents:write'])
-    `;
+    await seedUserRow({ database, id: userId, email: `${userId}@smoke.invalid`, displayName: 'GCS smoke' });
+    await seedApiTokenRow({
+      database,
+      id: randomUUID(),
+      userId,
+      name: 'gcs smoke',
+      tokenHash: createHash('sha256').update(token).digest('hex'),
+      tokenPrefix: random.slice(0, 8),
+      scopes: ['documents:read', 'documents:write'],
+    });
   });
 
   afterAll(async () => {
-    await sql?.end({ timeout: 5 });
+    await database?.close();
   });
 
   it('stores an upload in the bucket and serves it back', async () => {

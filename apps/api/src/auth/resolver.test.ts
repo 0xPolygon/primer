@@ -2,21 +2,21 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { seedUserRow, setSessionExpiresAt } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { describe, it, expect } from 'vitest';
 
 import type {AppVariables} from '../app.ts';
 
 import { createApp  } from '../app.ts';
-import { db } from '../db/client.ts';
-import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { mockMultiResolver, makeOktaResolver, MOCK_USER } from './resolver.ts';
 import { createSession, SESSION_TTL_MS } from './session.ts';
+
+const db = getTestDatabase();
 
 function makeReq(cookieHeader?: string) {
   const app = new Hono<{ Variables: AppVariables }>();
@@ -53,7 +53,7 @@ describe('oktaResolver (real path via lookupSession)', () => {
 
   it('returns the user when the cookie matches a live session', async () => {
     const userId = `user-resolver-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: userId,
       email: `${userId}@p.t`,
       displayName: userId,
@@ -69,7 +69,7 @@ describe('oktaResolver (real path via lookupSession)', () => {
 describe('a sliding session keeps its cookie', () => {
   it('re-sends the cookie with a fresh Max-Age when the session slides, and not otherwise', async () => {
     const userId = `user-slide-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({ id: userId, email: `${userId}@p.t`, displayName: userId });
+    await seedUserRow({ database: db, id: userId, email: `${userId}@p.t`, displayName: userId });
     const root = await mkdtemp(join(tmpdir(), 'primer-slide-'));
     try {
       const app = createApp(testAppDeps({
@@ -85,7 +85,7 @@ describe('a sliding session keeps its cookie', () => {
       // A separate session, so the fresh request's background touch can't race this one.
       // Logged in 12 days ago: 2 days left, inside the slide threshold.
       const { id } = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
-      await db.update(sessions).set({ expiresAt: new Date(Date.now() + 2 * 24 * 3600_000) }).where(eq(sessions.id, id));
+      await setSessionExpiresAt({ database: db, sessionId: id, expiresAt: new Date(Date.now() + 2 * 24 * 3600_000) });
       const slid = await app.request('/api/me', { headers: { cookie: `primer_sid=${id}` } });
       expect(slid.status).toBe(200);
       const cookie = slid.headers.get('set-cookie') ?? '';

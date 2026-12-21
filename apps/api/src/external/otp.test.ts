@@ -1,23 +1,24 @@
-import { and, eq, isNull } from 'drizzle-orm';
+
+import { readExternalOtps, seedDocumentRow, seedExternalRecipientRow, seedExternalShareRow, setExternalOtpExpiresAt } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
-import { db } from '../db/client.ts';
-import { documents, externalShares, externalRecipients, externalOtps } from '../db/schema.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { issueOtp, verifyOtp, OTP_MAX_ATTEMPTS } from './otp.ts';
 import { generateShareToken } from './tokens.ts';
 
+const db = getTestDatabase();
+
 /** Insert the doc → share → recipient chain and return the recipient id. */
 async function createRecipient(): Promise<string> {
   const docId = uuidv7();
-  await db.insert(documents).values({ id: docId, title: 'Deck', uploaderId: 'mock-user-1' });
+  await seedDocumentRow({ database: db, id: docId, title: 'Deck', uploaderId: 'mock-user-1' });
   const shareId = uuidv7();
-  await db.insert(externalShares).values({
+  await seedExternalShareRow({ database: db,
     id: shareId, documentId: docId, shareToken: generateShareToken(), createdBy: 'mock-user-1',
   });
   const recipientId = uuidv7();
-  await db.insert(externalRecipients).values({
+  await seedExternalRecipientRow({ database: db,
     id: recipientId, shareId, email: 'client@example.com', addedBy: 'mock-user-1',
     expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
   });
@@ -51,9 +52,7 @@ describe('OTP lifecycle', () => {
   it('rejects an expired code', async () => {
     const r = await createRecipient();
     const { code } = await issueOtp(getTestDatabase().externalShares, r);
-    await db.update(externalOtps)
-      .set({ expiresAt: new Date(Date.now() - 1000) })
-      .where(eq(externalOtps.recipientId, r));
+    await setExternalOtpExpiresAt({ database: db, recipientId: r, expiresAt: new Date(Date.now() - 1000) });
     expect(await verifyOtp(getTestDatabase().externalShares, r, code)).toBe(false);
   });
 
@@ -63,8 +62,7 @@ describe('OTP lifecycle', () => {
     const second = await issueOtp(getTestDatabase().externalShares, r);
     expect(await verifyOtp(getTestDatabase().externalShares, r, first.code)).toBe(false);
     expect(await verifyOtp(getTestDatabase().externalShares, r, second.code)).toBe(true);
-    const live = await db.select().from(externalOtps)
-      .where(and(eq(externalOtps.recipientId, r), isNull(externalOtps.consumedAt)));
+    const live = await readExternalOtps({ database: db, recipientId: r, unconsumedOnly: true });
     expect(live.length).toBe(0);
   });
 });

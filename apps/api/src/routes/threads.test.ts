@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readComments, readThreads, readVersions, seedCollaboratorRow, seedCommentRow, seedDocumentRow, seedThreadRow, seedUserRow, seedUserRows, seedVersionRow, setDocumentDeletedAt, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -12,23 +12,24 @@ import { ThreadDTO } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { documents, versions, threads, comments, users, documentCollaborators } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function seedDocument({ uploaderId = 'mock-user-1' }: { uploaderId?: string } = {}) {
   const documentId = uuidv7();
   const versionId = uuidv7();
-  await db.insert(documents).values({
+  await seedDocumentRow({ database: db,
     id: documentId,
     title: 'Seed Doc',
     description: null,
     uploaderId,
   });
-  await db.insert(versions).values({
+  await seedVersionRow({ database: db,
     id: versionId,
     documentId,
     versionNumber: 1,
@@ -67,12 +68,12 @@ describe('GET /api/versions/:versionId/threads — happy path', () => {
       const { versionId } = await seedDocument();
       const threadId = uuidv7();
       const commentId = uuidv7();
-      await db.insert(threads).values({
+      await seedThreadRow({ database: db,
         id: threadId,
         versionId,
         anchor: { type: 'text-range', selectorText: 't', prefix: '', suffix: '', containerPath: 'body' },
       });
-      await db.insert(comments).values({
+      await seedCommentRow({ database: db,
         id: commentId,
         threadId,
         authorId: 'mock-user-1',
@@ -116,12 +117,12 @@ describe('GET /api/versions/:versionId/threads — ETag/304', () => {
       const etag1 = r1.headers.get('etag');
 
       const threadId = uuidv7();
-      await db.insert(threads).values({
+      await seedThreadRow({ database: db,
         id: threadId,
         versionId,
         anchor: { type: 'text-range', selectorText: 't', prefix: '', suffix: '', containerPath: 'body' },
       });
-      await db.insert(comments).values({
+      await seedCommentRow({ database: db,
         id: uuidv7(),
         threadId,
         authorId: 'mock-user-1',
@@ -169,9 +170,9 @@ describe('POST /api/versions/:versionId/threads', () => {
       expect(thread.comments[0].authorId).toBe('mock-user-1');
       expect(thread.comments[0].mentions).toEqual([]);
 
-      const threadRows = await db.select().from(threads).where(eq(threads.id, thread.id));
+      const threadRows = await readThreads({ database: db, id: thread.id });
       expect(threadRows).toHaveLength(1);
-      const commentRows = await db.select().from(comments).where(eq(comments.threadId, thread.id));
+      const commentRows = await readComments({ database: db, threadId: thread.id });
       expect(commentRows).toHaveLength(1);
     });
   });
@@ -228,12 +229,12 @@ describe('POST /api/versions/:versionId/threads', () => {
 
 async function seedThread(versionId: string) {
   const threadId = uuidv7();
-  await db.insert(threads).values({
+  await seedThreadRow({ database: db,
     id: threadId,
     versionId,
     anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
   });
-  await db.insert(comments).values({
+  await seedCommentRow({ database: db,
     id: uuidv7(),
     threadId,
     authorId: 'mock-user-1',
@@ -290,7 +291,7 @@ describe('POST /api/versions/:vid/threads — non-latest guard', () => {
 
       // Insert a second version so v1 becomes non-latest.
       const v2Id = uuidv7();
-      await db.insert(versions).values({
+      await seedVersionRow({ database: db,
         id: v2Id,
         documentId,
         versionNumber: 2,
@@ -317,7 +318,7 @@ describe('threads endpoints respect soft-delete', () => {
   it('GET /api/versions/:vid/threads returns 404 on soft-deleted doc', async () => {
     await withApp(async (app) => {
       const { documentId, versionId } = await seedDocument();
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       const res = await app.request(`/api/versions/${versionId}/threads`);
       expect(res.status).toBe(404);
     });
@@ -326,7 +327,7 @@ describe('threads endpoints respect soft-delete', () => {
   it('POST /api/versions/:vid/threads returns 404 on soft-deleted doc', async () => {
     await withApp(async (app) => {
       const { documentId, versionId } = await seedDocument();
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       const res = await app.request(`/api/versions/${versionId}/threads`, {
         method: 'POST',
         headers: { ...CSRF_HEADERS, 'content-type': 'application/json' },
@@ -343,7 +344,7 @@ describe('threads endpoints respect soft-delete', () => {
     await withApp(async (app) => {
       const { documentId, versionId } = await seedDocument();
       const threadId = await seedThread(versionId);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       const res = await app.request(`/api/threads/${threadId}/resolve`, { method: 'POST', headers: CSRF_HEADERS });
       expect(res.status).toBe(404);
     });
@@ -353,7 +354,7 @@ describe('threads endpoints respect soft-delete', () => {
     await withApp(async (app) => {
       const { documentId, versionId } = await seedDocument();
       const threadId = await seedThread(versionId);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       const res = await app.request(`/api/threads/${threadId}/reopen`, { method: 'POST', headers: CSRF_HEADERS });
       expect(res.status).toBe(404);
     });
@@ -364,10 +365,7 @@ describe('POST /api/versions/:vid/threads — mentions', () => {
   it('persists cleaned mentions[] on the first comment', async () => {
     await withApp(async (app) => {
       // Seed a second user that can be mentioned.
-      await db
-        .insert(users)
-        .values({ id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' })
-        .onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' });
       const { versionId } = await seedDocument();
       const res = await app.request(`/api/versions/${versionId}/threads`, {
         method: 'POST',
@@ -380,7 +378,7 @@ describe('POST /api/versions/:vid/threads — mentions', () => {
       });
       expect(res.status).toBe(201);
       const out = (await res.json()) as { commentId: string };
-      const [row] = await db.select().from(comments).where(eq(comments.id, out.commentId));
+      const [row] = await readComments({ database: db, id: out.commentId });
       expect(row.mentions).toEqual(['mock-user-2']);
     });
   });
@@ -416,16 +414,13 @@ describe('POST /api/versions/:vid/threads — mentions', () => {
       });
       expect(res.status).toBe(201);
       const out = (await res.json()) as { commentId: string };
-      const [row] = await db.select().from(comments).where(eq(comments.id, out.commentId));
+      const [row] = await readComments({ database: db, id: out.commentId });
       expect(row.mentions).toEqual([]);
     });
   });
 
   it('fires notifyComment with mentionedUserIds populated', async () => {
-    await db
-      .insert(users)
-      .values({ id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' })
-      .onConflictDoNothing();
+    await seedUserRow({ database: db, onConflict: 'ignore', id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' });
 
     const captured: { mentionedUserIds: string[]; actorUserId: string }[] = [];
     const spyApp = createApp(testAppDeps({
@@ -454,10 +449,7 @@ describe('POST /api/versions/:vid/threads — mentions', () => {
   });
 
   it('forwards the document uploader id to notifyComment on a new thread', async () => {
-    await db
-      .insert(users)
-      .values({ id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' })
-      .onConflictDoNothing();
+    await seedUserRow({ database: db, onConflict: 'ignore', id: 'mock-user-2', email: 'two@p.t', displayName: 'Two' });
 
     const captured: { uploaderUserId: string | null; actorUserId: string }[] = [];
     const spyApp = createApp(testAppDeps({
@@ -494,10 +486,10 @@ async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Pr
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
     }));
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-    ]).onConflictDoNothing();
+    ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -516,8 +508,8 @@ describe('threads under visibility + collab', () => {
   it('GET threads on private doc as non-collab returns 404', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
       const res = await app.request(`/api/versions/${v.id}/threads`, {
         headers: asUser('mock-user-2'),
       });
@@ -528,9 +520,9 @@ describe('threads under visibility + collab', () => {
   it('POST thread on private doc as commenter collab returns 201', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -552,8 +544,8 @@ describe('threads under visibility + collab', () => {
   it('POST thread on private doc as stranger returns 404', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
       const res = await app.request(`/api/versions/${v.id}/threads`, {
         method: 'POST',
         headers: asUserJson('mock-user-2'),
@@ -648,7 +640,7 @@ describe('POST /api/versions/:vid/threads — refusals', () => {
       const res = await post(app, versionId, JSON.stringify({ anchor, body: 'hi' }));
       expect(res.status).equal(201);
       const thread = ThreadDTO.parse(await res.json());
-      const [row] = await db.select({ anchor: threads.anchor }).from(threads).where(eq(threads.id, thread.id));
+      const [row] = await readThreads({ database: db, id: thread.id });
       expect(row.anchor).deep.equal(anchor);
     });
   });
@@ -665,7 +657,7 @@ describe('POST /api/versions/:vid/threads — refusals', () => {
     await withApp(async (app) => {
       const { documentId, versionId } = await seedDocument();
       const v2Id = uuidv7();
-      await db.insert(versions).values({
+      await seedVersionRow({ database: db,
         id: v2Id,
         documentId,
         versionNumber: 2,

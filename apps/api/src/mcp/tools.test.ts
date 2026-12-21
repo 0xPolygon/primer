@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq, sql } from 'drizzle-orm';
+import { deleteDocumentTree, deleteUsersByIdPrefix, readComments, readDocuments, readEvents, readThreads, readVersions, seedCollaboratorRow, seedCollaboratorRows, seedCommentRow, seedDocumentRow, seedThreadRow, seedUserRow, seedVersionRow, setCommentCreatedAt, setDocumentCreatedAt, setDocumentDeletedAt, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
@@ -10,8 +10,6 @@ import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 
 import type {ToolDeps} from './tools.ts';
 
-import { db } from '../db/client.ts';
-import { documents, documentCollaborators, users, versions, threads, comments, events } from '../db/schema.ts';
 import { keyProvenance } from '../lib/provenance.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
@@ -19,8 +17,10 @@ import { sessionUser } from '../test/harness.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { buildMcpToolHandlers  } from './tools.ts';
 
+const db = getTestDatabase();
+
 async function seedUser(id: string): Promise<void> {
-  await db.insert(users).values({ id, email: `${id}@x.test`, displayName: id });
+  await seedUserRow({ database: db, id, email: `${id}@x.test`, displayName: id });
 }
 
 /** Insert a thread with a single comment on a version; returns their ids. */
@@ -31,12 +31,12 @@ async function seedThreadWithComment(
 ): Promise<{ threadId: string; commentId: string }> {
   const threadId = uuidv7();
   const commentId = uuidv7();
-  await db.insert(threads).values({
+  await seedThreadRow({ database: db,
     id: threadId,
     versionId,
     anchor: { type: 'text-range', selectorText: body.slice(0, 20) },
   });
-  await db.insert(comments).values({
+  await seedCommentRow({ database: db,
     id: commentId,
     threadId,
     authorId,
@@ -58,12 +58,8 @@ async function withDeps<T>(fn: (deps: ToolDeps) => Promise<T>): Promise<T> {
 }
 
 beforeEach(async () => {
-  await db.execute(sql`DELETE FROM comments`);
-  await db.execute(sql`DELETE FROM threads`);
-  await db.execute(sql`DELETE FROM versions`);
-  await db.execute(sql`DELETE FROM document_collaborators`);
-  await db.execute(sql`DELETE FROM documents`);
-  await db.execute(sql`DELETE FROM users WHERE id LIKE 'tools-%'`);
+  await deleteDocumentTree({ database: db });
+  await deleteUsersByIdPrefix({ database: db, prefixes: ['tools-'] });
 });
 
 describe('primer_whoami', () => {
@@ -310,13 +306,13 @@ describe('primer_get_version_content', () => {
 async function seedDocOwnedBy(ownerId: string): Promise<{ docId: string; versionId: string }> {
   const docId = uuidv7();
   const versionId = uuidv7();
-  await db.insert(documents).values({
+  await seedDocumentRow({ database: db,
     id: docId,
     title: 'X',
     description: null,
     uploaderId: ownerId,
   });
-  await db.insert(versions).values({
+  await seedVersionRow({ database: db,
     id: versionId,
     documentId: docId,
     versionNumber: 1,
@@ -332,7 +328,7 @@ describe('MCP tools respect visibility + collab', () => {
     await seedUser('tools-owner');
     await seedUser('tools-stranger');
     const { docId } = await seedDocOwnedBy('tools-owner');
-    await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, docId));
+    await setDocumentVisibility({ database: db, documentId: docId, visibility: 'private' });
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       const res = await handlers.primer_get_document(
@@ -348,8 +344,8 @@ describe('MCP tools respect visibility + collab', () => {
     await seedUser('tools-owner');
     await seedUser('tools-commenter');
     const { docId } = await seedDocOwnedBy('tools-owner');
-    await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, docId));
-    await db.insert(documentCollaborators).values({
+    await setDocumentVisibility({ database: db, documentId: docId, visibility: 'private' });
+    await seedCollaboratorRow({ database: db,
       id: uuidv7(), documentId: docId, userId: 'tools-commenter',
       role: 'commenter', grantedBy: 'tools-owner',
     });
@@ -367,7 +363,7 @@ describe('MCP tools respect visibility + collab', () => {
     await seedUser('tools-owner');
     await seedUser('tools-editor');
     const { docId } = await seedDocOwnedBy('tools-owner');
-    await db.insert(documentCollaborators).values({
+    await seedCollaboratorRow({ database: db,
       id: uuidv7(), documentId: docId, userId: 'tools-editor',
       role: 'editor', grantedBy: 'tools-owner',
     });
@@ -385,7 +381,7 @@ describe('MCP tools respect visibility + collab', () => {
     await seedUser('tools-owner');
     await seedUser('tools-commenter');
     const { docId } = await seedDocOwnedBy('tools-owner');
-    await db.insert(documentCollaborators).values({
+    await seedCollaboratorRow({ database: db,
       id: uuidv7(), documentId: docId, userId: 'tools-commenter',
       role: 'commenter', grantedBy: 'tools-owner',
     });
@@ -406,8 +402,8 @@ describe('MCP tools: responder role', () => {
     await seedUser('tools-owner');
     await seedUser('tools-responder');
     const { docId } = await seedDocOwnedBy('tools-owner');
-    await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, docId));
-    await db.insert(documentCollaborators).values({
+    await setDocumentVisibility({ database: db, documentId: docId, visibility: 'private' });
+    await seedCollaboratorRow({ database: db,
       id: uuidv7(), documentId: docId, userId: 'tools-responder',
       role: 'responder', grantedBy: 'tools-owner',
     });
@@ -425,7 +421,7 @@ describe('MCP tools: responder role', () => {
     await seedUser('tools-owner');
     await seedUser('tools-responder');
     const { docId } = await seedDocOwnedBy('tools-owner');
-    await db.insert(documentCollaborators).values({
+    await seedCollaboratorRow({ database: db,
       id: uuidv7(), documentId: docId, userId: 'tools-responder',
       role: 'responder', grantedBy: 'tools-owner',
     });
@@ -487,7 +483,7 @@ describe('primer_list_documents', () => {
       expect(body.nextCursor).toBeNull();
 
       // Soft-delete Alpha; it should drop out.
-      await db.update(documents).set({ deletedAt: new Date() }).where(sql`id = ${aId}`);
+      await setDocumentDeletedAt({ database: db, documentId: aId, deletedAt: new Date() });
       const res2 = await handlers.primer_list_documents({}, owner);
       const body2 = JSON.parse(res2.content[0].text);
       expect(body2.documents.map((d: { id: string }) => d.id)).toEqual([bId]);
@@ -528,7 +524,7 @@ describe('primer_list_documents', () => {
       for (const createdAt of SAME_MS) {
         const r = await handlers.primer_create_document({ title: 'Same ms', content: '<p>x</p>', format: 'html' }, owner);
         const id = JSON.parse(r.content[0].text).documentId as string;
-        await db.update(documents).set({ createdAt: sql`${createdAt}::timestamptz` }).where(eq(documents.id, id));
+        await setDocumentCreatedAt({ database: db, documentId: id, createdAt: createdAt });
         ids.push(id);
       }
 
@@ -652,7 +648,7 @@ describe('primer_find_document', () => {
       for (const createdAt of SAME_MS) {
         const r = await handlers.primer_create_document({ title: 'Needle', content: '<p>x</p>', format: 'html' }, owner);
         const id = JSON.parse(r.content[0].text).documentId as string;
-        await db.update(documents).set({ createdAt: sql`${createdAt}::timestamptz` }).where(eq(documents.id, id));
+        await setDocumentCreatedAt({ database: db, documentId: id, createdAt: createdAt });
         ids.push(id);
       }
 
@@ -813,7 +809,7 @@ describe('primer_get_all_comments', () => {
       const ids: string[] = [];
       for (const createdAt of SAME_MS) {
         const { commentId } = await seedThreadWithComment(d.versionId, 'tools-owner', 'burst');
-        await db.update(comments).set({ createdAt: sql`${createdAt}::timestamptz` }).where(eq(comments.id, commentId));
+        await setCommentCreatedAt({ database: db, commentId: commentId, createdAt: createdAt });
         ids.push(commentId);
       }
 
@@ -834,7 +830,7 @@ describe('primer_get_all_comments', () => {
       );
       const keep = await seedThreadWithComment(d1.versionId, 'tools-owner', 'keep me');
       await seedThreadWithComment(d2.versionId, 'tools-owner', 'drop me');
-      await db.update(documents).set({ deletedAt: new Date() }).where(sql`id = ${d2.documentId}`);
+      await setDocumentDeletedAt({ database: db, documentId: d2.documentId, deletedAt: new Date() });
 
       const body = JSON.parse((await handlers.primer_get_all_comments({}, owner)).content[0].text);
       expect(body.comments.map((c: { id: string }) => c.id)).toEqual([keep.commentId]);
@@ -896,8 +892,8 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
       const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
       const created = await handlers.primer_create_document({ title: 'Private Only', content: '<p>a</p>', format: 'html' }, owner);
       const { documentId } = JSON.parse(created.content[0].text);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
-      await db.insert(documentCollaborators).values({
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId, userId: 'tools-commenter', role: 'commenter', grantedBy: 'tools-owner',
       });
 
@@ -918,8 +914,8 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
       const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
       const created = await handlers.primer_create_document({ title: 'Secret Roadmap', content: '<p>x</p>', format: 'html' }, owner);
       const { documentId } = JSON.parse(created.content[0].text);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
-      await db.insert(documentCollaborators).values({
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId, userId: 'tools-commenter', role: 'commenter', grantedBy: 'tools-owner',
       });
 
@@ -939,7 +935,7 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
       const owner = sessionUser({ id: 'tools-owner', email: 'tools-owner@x.test', displayName: 'tools-owner' });
       const created = await handlers.primer_create_document({ title: 'X', content: '<p>a</p>', format: 'html' }, owner);
       const { documentId } = JSON.parse(created.content[0].text);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
 
       const res = await handlers.primer_get_document_comments({ documentId }, stranger);
       expect(res.isError).toBe(true);
@@ -956,7 +952,7 @@ describe('post-#37 tools respect visibility (canRead filter)', () => {
       // Public + private doc, each with one comment.
       const pub = JSON.parse((await handlers.primer_create_document({ title: 'Public', content: '<p>p</p>', format: 'html' }, owner)).content[0].text);
       const priv = JSON.parse((await handlers.primer_create_document({ title: 'Private', content: '<p>s</p>', format: 'html' }, owner)).content[0].text);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, priv.documentId));
+      await setDocumentVisibility({ database: db, documentId: priv.documentId, visibility: 'private' });
       const pubC = await seedThreadWithComment(pub.versionId, 'tools-owner', 'public comment');
       const privC = await seedThreadWithComment(priv.versionId, 'tools-owner', 'private comment');
 
@@ -1001,7 +997,7 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
     await seedUser('tools-ev-collab');
     await seedUser('tools-ev-outsider');
     const { docId } = await seedDocOwnedBy('tools-ev-owner');
-    await db.insert(documentCollaborators).values({
+    await seedCollaboratorRow({ database: db,
       id: uuidv7(),
       documentId: docId,
       userId: 'tools-ev-collab',
@@ -1042,11 +1038,11 @@ describe('primer_send_events / primer_get_events (issue #78)', () => {
     await seedUser('tools-ev-responder');
     await seedUser('tools-ev-commenter');
     const { docId } = await seedDocOwnedBy('tools-ev-owner4');
-    await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, docId));
-    await db.insert(documentCollaborators).values([
+    await setDocumentVisibility({ database: db, documentId: docId, visibility: 'private' });
+    await seedCollaboratorRows({ database: db, rows: [
       { id: uuidv7(), documentId: docId, userId: 'tools-ev-responder', role: 'responder', grantedBy: 'tools-ev-owner4' },
       { id: uuidv7(), documentId: docId, userId: 'tools-ev-commenter', role: 'commenter', grantedBy: 'tools-ev-owner4' },
-    ]);
+    ] });
     await withDeps(async (deps) => {
       const handlers = buildMcpToolHandlers(deps);
       const asResponder = await handlers.primer_send_events(
@@ -1179,13 +1175,13 @@ describe('primer_create_thread', () => {
       const out = JSON.parse(res.content[0].text);
       expect(out.versionNumber).toBe(2);
 
-      const [thread] = await db.select().from(threads).where(eq(threads.id, out.thread_id));
-      const [v2] = await db.select().from(versions).where(eq(versions.versionNumber, 2));
+      const [thread] = await readThreads({ database: db, id: out.thread_id });
+      const [v2] = await readVersions({ database: db, versionNumber: 2 });
       expect(thread.versionId).toBe(v2.id);
       expect(thread.anchor).toEqual({
         type: 'text-range', selectorText: 'then report', prefix: '', suffix: '', containerPath: 'body',
       });
-      const [comment] = await db.select().from(comments).where(eq(comments.id, out.comment_id));
+      const [comment] = await readComments({ database: db, id: out.comment_id });
       expect(comment).toMatchObject({ threadId: out.thread_id, authorId: 'tools-reader', body: 'Who reads the report?' });
       expect(notify).toHaveBeenCalledWith(expect.objectContaining({
         thread: { id: out.thread_id },
@@ -1211,9 +1207,9 @@ describe('primer_create_thread', () => {
         { ...reader, via },
       );
       const out = JSON.parse(res.content[0].text);
-      const [v2] = await db.select().from(versions).where(eq(versions.versionNumber, 2));
+      const [v2] = await readVersions({ database: db, versionNumber: 2 });
 
-      const recorded = await db.select().from(events).where(eq(events.type, 'thread-created'));
+      const recorded = await readEvents({ database: db, type: 'thread-created' });
       expect(recorded).toHaveLength(1);
       expect(recorded[0]).toMatchObject({
         documentId,
@@ -1226,7 +1222,7 @@ describe('primer_create_thread', () => {
       expect(JSON.stringify(recorded[0].payload)).not.toMatch(/secret|report/);
       expect(recorded[0].via).toEqual(via);
 
-      const [comment] = await db.select().from(comments).where(eq(comments.id, out.comment_id));
+      const [comment] = await readComments({ database: db, id: out.comment_id });
       expect(comment.via).toEqual(via);
     });
   });
@@ -1243,7 +1239,7 @@ describe('primer_create_thread', () => {
       const repeated = await handlers.primer_create_thread({ documentId, quote: 'e', body: 'x' }, owner);
       expect(JSON.parse(repeated.content[0].text)).toMatchObject({ code: 'bad_request', message: expect.stringContaining('times in v2') });
 
-      expect(await db.select().from(threads)).toHaveLength(0);
+      expect(await readThreads({ database: db })).toHaveLength(0);
     });
   });
 
@@ -1261,8 +1257,8 @@ describe('primer_create_thread', () => {
 
       const res = await handlers.primer_create_thread({ documentId, quote: 'Settle daily', body: 'x' }, owner);
       expect(JSON.parse(res.content[0].text)).toMatchObject({ code: 'bad_request', message: expect.stringContaining('new version') });
-      expect(await db.select().from(threads)).toHaveLength(0);
-      expect(await db.select().from(events).where(eq(events.type, 'thread-created'))).toHaveLength(0);
+      expect(await readThreads({ database: db })).toHaveLength(0);
+      expect(await readEvents({ database: db, type: 'thread-created' })).toHaveLength(0);
     });
   });
 
@@ -1275,7 +1271,7 @@ describe('primer_create_thread', () => {
         const res = await handlers.primer_create_thread({ documentId, quote: 'Settle daily', body }, owner);
         expect(JSON.parse(res.content[0].text).code).toBe('bad_request');
       }
-      expect(await db.select().from(threads)).toHaveLength(0);
+      expect(await readThreads({ database: db })).toHaveLength(0);
     });
   });
 
@@ -1287,13 +1283,13 @@ describe('primer_create_thread', () => {
       const documentId = await publish(handlers);
       const args = { documentId, quote: 'Settle daily', body: 'x' };
 
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
       expect(JSON.parse((await handlers.primer_create_thread(args, reader)).content[0].text).code).toBe('not_found');
 
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       expect(JSON.parse((await handlers.primer_create_thread(args, owner)).content[0].text).code).toBe('not_found');
 
-      expect(await db.select().from(threads)).toHaveLength(0);
+      expect(await readThreads({ database: db })).toHaveLength(0);
     });
   });
 });
@@ -1320,7 +1316,7 @@ describe('primer_create_document visibility', () => {
         const scopes: ApiTokenScope[] = ['documents:write', extra];
         const created = await handlers.primer_create_document(args, asKey(), scopes);
         const { documentId } = JSON.parse(created.content[0].text) as { documentId: string };
-        const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
+        const [row] = await readDocuments({ database: db, id: documentId });
         expect(row.visibility, extra).toBe('org');
       }
     });

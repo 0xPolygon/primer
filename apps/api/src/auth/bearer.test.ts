@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readApiTokens, seedApiTokenRow, seedUserRow } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { describe, it, expect, vi } from 'vitest';
 
@@ -11,8 +11,6 @@ import type { AppVariables } from '../app.ts';
 import type {UserResolver} from './resolver.ts';
 
 import { createApp } from '../app.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
@@ -25,6 +23,8 @@ import {
 } from './resolver.ts';
 import { createSession } from './session.ts';
 import { generateToken, TOKEN_PREFIX } from './tokens.ts';
+
+const db = getTestDatabase();
 
 interface Captured {
   user: string | null;
@@ -51,7 +51,7 @@ function makeReq(headers?: Record<string, string>) {
 }
 
 async function seedUser(id = `bearer-user-${Math.random().toString(36).slice(2, 8)}`) {
-  await db.insert(users).values({
+  await seedUserRow({ database: db,
     id,
     email: `${id}@polygon.technology`,
     displayName: id,
@@ -90,7 +90,7 @@ describe('makeBearerResolver', () => {
   it('resolves a valid token to its user and sets authMethod=bearer', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'test token',
@@ -107,7 +107,7 @@ describe('makeBearerResolver', () => {
   it('returns null for a revoked token', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'revoked token',
@@ -125,7 +125,7 @@ describe('makeBearerResolver', () => {
   it('returns null for an expired token', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'expired token',
@@ -143,7 +143,7 @@ describe('makeBearerResolver', () => {
   it('treats a non-expired token (expires_at in the future) as valid', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'future-expiry token',
@@ -162,7 +162,7 @@ describe('makeBearerResolver', () => {
     const userId = await seedUser();
     const tokenId = randomUUID();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: tokenId,
       userId,
       name: 'touch-me token',
@@ -178,7 +178,7 @@ describe('makeBearerResolver', () => {
     // fixed duration that can flake on slow CI runners.
     await vi.waitFor(
       async () => {
-        const [r] = await db.select().from(apiTokens).where(eq(apiTokens.id, tokenId));
+        const [r] = await readApiTokens({ database: db, id: tokenId });
         expect(r.lastUsedAt).not.toBeNull();
         expect(r.lastUsedAt!.getTime()).toBeGreaterThan(Date.now() - 5_000);
       },
@@ -226,7 +226,7 @@ describe('composeResolvers', () => {
 
   it('invalid bearer header + valid cookie ⇒ cookie wins, authMethod=cookie', async () => {
     const userId = `compose-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: userId,
       email: `${userId}@polygon.technology`,
       displayName: userId,
@@ -250,7 +250,7 @@ describe('composeResolvers', () => {
   it('invalid bearer never falls back to the session', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'revoked',
@@ -279,13 +279,13 @@ describe('composeResolvers', () => {
   it('bearer wins over a valid cookie when the bearer is valid (composeResolvers order)', async () => {
     // Bearer-issuing user.
     const bearerUserId = `b-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: bearerUserId,
       email: `${bearerUserId}@polygon.technology`,
       displayName: bearerUserId,
     });
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId: bearerUserId,
       name: 'compose-bearer-wins',
@@ -296,7 +296,7 @@ describe('composeResolvers', () => {
 
     // Cookie-issuing user (different identity, never used).
     const cookieUserId = `c-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: cookieUserId,
       email: `${cookieUserId}@polygon.technology`,
       displayName: cookieUserId,
@@ -325,7 +325,7 @@ describe('makeBearerResolver Authorization parsing', () => {
   it('reads the token after "Bearer " with extra spaces removed, and needs the scheme exactly as Bearer', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'test token',

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { seedCollaboratorRow, seedUserRows, setDocumentDeletedAt, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -12,12 +12,13 @@ import type { Notifier } from '../notifications/notifier.ts';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { users, documents, documentCollaborators } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { uploadFixture } from './upload.testlib.ts';
+
+const db = getTestDatabase();
 
 class NullNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -35,13 +36,10 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
       notifier: new NullNotifier(),
       userResolver: mockMultiResolver,
     }));
-    await db
-      .insert(users)
-      .values([
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -108,13 +106,13 @@ describe('GET /api/library', () => {
   it('private doc: hidden from strangers, visible with ownership=collaborator to collaborators', async () => {
     await withApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
 
       const strangerRes = await app.request('/api/library', { headers: asUser('mock-user-2') });
       const strangerBody = (await strangerRes.json()) as LibraryResponse;
       expect(strangerBody.documents.find((d) => d.id === upload.documentId)).toBeUndefined();
 
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -162,7 +160,7 @@ describe('GET /api/library', () => {
   it("recentlyDeleted returns only caller's own soft-deleted docs", async () => {
     await withApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
 
       const mine = (await (await app.request('/api/library', { headers: asUser('mock-user-1') })).json()) as LibraryResponse;
       expect(mine.recentlyDeleted.find((d) => d.id === upload.documentId)).toBeDefined();
@@ -175,7 +173,7 @@ describe('GET /api/library', () => {
   it('soft-deleted docs are excluded from `documents`', async () => {
     await withApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
       const body = (await (await app.request('/api/library', { headers: asUser('mock-user-1') })).json()) as LibraryResponse;
       expect(body.documents.find((d) => d.id === upload.documentId)).toBeUndefined();
     });
@@ -188,7 +186,7 @@ describe('GET /api/library', () => {
       const upload = await uploadFixture(app);
       const folderId1 = await makeFolder(app, 'mock-user-1', 'Research');
       await assignFolder(app, 'mock-user-1', upload.documentId, folderId1);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
 
       const body1 = (await (await app.request('/api/library', { headers: asUser('mock-user-1') })).json()) as LibraryResponse;
       expect(body1.folders.find((x) => x.id === folderId1)?.docCount).toBe(1);
@@ -198,7 +196,7 @@ describe('GET /api/library', () => {
       const up2 = await uploadFixture(app);
       const folderId2 = await makeFolder(app, 'mock-user-2', 'Reading');
       await assignFolder(app, 'mock-user-2', up2.documentId, folderId2);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, up2.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: up2.documentId, deletedAt: new Date() });
 
       const body2 = (await (await app.request('/api/library', { headers: asUser('mock-user-2') })).json()) as LibraryResponse;
       expect(body2.folders.find((x) => x.id === folderId2)?.docCount).toBe(0);

@@ -1,10 +1,11 @@
+import { seedCommentRow, seedDocumentRow, seedDocumentRows, seedDocumentViewRow, seedDocumentViewRows, seedThreadRow, seedUserRow, seedUserRows, seedVersionRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
-import { db } from '../db/client.ts';
-import { users, documents, versions, threads, comments, documentViews } from '../db/schema.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { utcDateString, buildDateSpine, leftJoinDailyCounts, buildAdoption, buildEngagement, buildOperational } from './adminStats.ts';
+
+const db = getTestDatabase();
 
 const MS_PER_DAY = 86_400_000;
 const daysAgo = (n: number) => new Date(Date.now() - n * MS_PER_DAY);
@@ -71,28 +72,28 @@ describe('buildAdoption', () => {
     const versionId = uuidv7();
     const threadId = uuidv7();
 
-    await db.insert(users).values({ id: userId, email: 'a@p.t', displayName: 'A' });
-    await db.insert(documents).values({
+    await seedUserRow({ database: db, id: userId, email: 'a@p.t', displayName: 'A' });
+    await seedDocumentRow({ database: db,
       id: docId, title: 'D', uploaderId: userId, createdAt: daysAgo(2),
     });
-    await db.insert(documents).values({
+    await seedDocumentRow({ database: db,
       id: uuidv7(), title: 'gone', uploaderId: userId, createdAt: daysAgo(2),
       deletedAt: daysAgo(1),
     });
-    await db.insert(versions).values({
+    await seedVersionRow({ database: db,
       id: versionId, documentId: docId, versionNumber: 1,
       storageKey: `v1/${versionId}.html`, sizeBytes: 100, versionNote: null,
       createdAt: daysAgo(2),
     });
-    await db.insert(threads).values({
+    await seedThreadRow({ database: db,
       id: threadId, versionId,
       anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
       createdAt: daysAgo(2),
     });
-    await db.insert(comments).values({
+    await seedCommentRow({ database: db,
       id: uuidv7(), threadId, authorId: userId, body: 'live', createdAt: daysAgo(2),
     });
-    await db.insert(comments).values({
+    await seedCommentRow({ database: db,
       id: uuidv7(), threadId, authorId: userId, body: 'gone',
       createdAt: daysAgo(2), deletedAt: daysAgo(1),
     });
@@ -113,24 +114,24 @@ describe('buildAdoption', () => {
     const threadId = uuidv7();
     const when = daysAgo(3);
 
-    await db.insert(users).values({ id: userId, email: 'b@p.t', displayName: 'B' });
-    await db.insert(documents).values({
+    await seedUserRow({ database: db, id: userId, email: 'b@p.t', displayName: 'B' });
+    await seedDocumentRow({ database: db,
       id: docId, title: 'D', uploaderId: userId, createdAt: when,
     });
-    await db.insert(versions).values({
+    await seedVersionRow({ database: db,
       id: versionId, documentId: docId, versionNumber: 1,
       storageKey: `v1/${versionId}.html`, sizeBytes: 0, versionNote: null,
       createdAt: when,
     });
-    await db.insert(threads).values({
+    await seedThreadRow({ database: db,
       id: threadId, versionId,
       anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
       createdAt: when,
     });
-    await db.insert(comments).values({
+    await seedCommentRow({ database: db,
       id: uuidv7(), threadId, authorId: userId, body: 'x', createdAt: when,
     });
-    await db.insert(documentViews).values({ userId, documentId: docId, viewedAt: when });
+    await seedDocumentViewRow({ database: db, userId, documentId: docId, viewedAt: when });
 
     const res = await buildAdoption(getTestDatabase().adminStats);
     const targetDate = when.toISOString().slice(0, 10);
@@ -143,11 +144,11 @@ describe('buildAdoption', () => {
 
   it('cumulativeUsers is monotonic non-decreasing and seeded by pre-window users', async () => {
     // Seed: one user created 60 days ago (pre-window), one created today.
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: `pre-${uuidv7()}`, email: 'p@p.t', displayName: 'P',
       createdAt: daysAgo(60),
     });
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: `cur-${uuidv7()}`, email: 'c@p.t', displayName: 'C',
     });
 
@@ -179,23 +180,23 @@ describe('buildEngagement', () => {
     const aliveTitle = `Alive-${aliveDoc}`;
     const deadTitle = `Dead-${deadDoc}`;
 
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: u1, email: '1@p.t', displayName: '1' },
       { id: u2, email: '2@p.t', displayName: '2' },
       { id: u3, email: '3@p.t', displayName: '3' },
-    ]);
-    await db.insert(documents).values({ id: aliveDoc, title: aliveTitle, uploaderId: u1 });
-    await db.insert(documents).values({ id: deadDoc,  title: deadTitle,  uploaderId: u1, deletedAt: new Date() });
+    ] });
+    await seedDocumentRow({ database: db, id: aliveDoc, title: aliveTitle, uploaderId: u1 });
+    await seedDocumentRow({ database: db, id: deadDoc,  title: deadTitle,  uploaderId: u1, deletedAt: new Date() });
 
     // Alive doc: three distinct viewers. Dead doc: three viewers but soft-deleted.
-    await db.insert(documentViews).values([
+    await seedDocumentViewRows({ database: db, rows: [
       { userId: u1, documentId: aliveDoc },
       { userId: u2, documentId: aliveDoc },
       { userId: u3, documentId: aliveDoc },
       { userId: u1, documentId: deadDoc },
       { userId: u2, documentId: deadDoc },
       { userId: u3, documentId: deadDoc },
-    ]);
+    ] });
 
     const res = await buildEngagement(getTestDatabase().adminStats);
     const found = res.topDocumentsByViewers.find((d) => d.title === aliveTitle);
@@ -212,23 +213,23 @@ describe('buildEngagement', () => {
     const versionId = uuidv7();
     const threadId = uuidv7();
 
-    await db.insert(users).values({ id: userId, email: 'c@p.t', displayName });
-    await db.insert(documents).values({ id: docId, title: 'D', uploaderId: userId });
-    await db.insert(versions).values({
+    await seedUserRow({ database: db, id: userId, email: 'c@p.t', displayName });
+    await seedDocumentRow({ database: db, id: docId, title: 'D', uploaderId: userId });
+    await seedVersionRow({ database: db,
       id: versionId, documentId: docId, versionNumber: 1,
       storageKey: `v1/${versionId}.html`, sizeBytes: 0, versionNote: null,
     });
-    await db.insert(threads).values({
+    await seedThreadRow({ database: db,
       id: threadId, versionId,
       anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
     });
 
     // 1 alive in-window comment, 1 deleted in-window comment, 1 old comment.
-    await db.insert(comments).values({ id: uuidv7(), threadId, authorId: userId, body: 'kept' });
-    await db.insert(comments).values({
+    await seedCommentRow({ database: db, id: uuidv7(), threadId, authorId: userId, body: 'kept' });
+    await seedCommentRow({ database: db,
       id: uuidv7(), threadId, authorId: userId, body: 'gone', deletedAt: new Date(),
     });
-    await db.insert(comments).values({
+    await seedCommentRow({ database: db,
       id: uuidv7(), threadId, authorId: userId, body: 'too old',
       createdAt: daysAgo(60),
     });
@@ -245,18 +246,18 @@ describe('buildEngagement', () => {
     const docNoViews = uuidv7();
     const docTwoViews = uuidv7();
 
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: u1, email: '1@p.t', displayName: '1' },
       { id: u2, email: '2@p.t', displayName: '2' },
-    ]);
-    await db.insert(documents).values([
+    ] });
+    await seedDocumentRows({ database: db, rows: [
       { id: docNoViews, title: 'No Views', uploaderId: u1 },
       { id: docTwoViews, title: 'Two Views', uploaderId: u1 },
-    ]);
-    await db.insert(documentViews).values([
+    ] });
+    await seedDocumentViewRows({ database: db, rows: [
       { userId: u1, documentId: docTwoViews },
       { userId: u2, documentId: docTwoViews },
-    ]);
+    ] });
 
     const res = await buildEngagement(getTestDatabase().adminStats);
     const zero = res.viewersPerDocHistogram.find((b) => b.bucket === '0')!;
@@ -277,17 +278,17 @@ describe('buildOperational', () => {
   it('storageBytesPerDay is monotonic non-decreasing and seeded by pre-window versions', async () => {
     const userId = `t-${uuidv7()}`;
     const docId = uuidv7();
-    await db.insert(users).values({ id: userId, email: 's@p.t', displayName: 'S' });
-    await db.insert(documents).values({ id: docId, title: 'S', uploaderId: userId });
+    await seedUserRow({ database: db, id: userId, email: 's@p.t', displayName: 'S' });
+    await seedDocumentRow({ database: db, id: docId, title: 'S', uploaderId: userId });
 
     const preVersionId = uuidv7();
-    await db.insert(versions).values({
+    await seedVersionRow({ database: db,
       id: preVersionId, documentId: docId, versionNumber: 1,
       storageKey: `v1/${preVersionId}.html`, sizeBytes: 1_000_000, versionNote: null,
       createdAt: daysAgo(60),
     });
     const inWindowVersionId = uuidv7();
-    await db.insert(versions).values({
+    await seedVersionRow({ database: db,
       id: inWindowVersionId, documentId: docId, versionNumber: 2,
       storageKey: `v1/${inWindowVersionId}.html`, sizeBytes: 500_000, versionNote: null,
       createdAt: daysAgo(5),
@@ -305,15 +306,15 @@ describe('buildOperational', () => {
     const userId = `t-${uuidv7()}`;
     const docId = uuidv7();
     const versionId = uuidv7();
-    await db.insert(users).values({ id: userId, email: 't@p.t', displayName: 'T' });
-    await db.insert(documents).values({ id: docId, title: 'T', uploaderId: userId });
-    await db.insert(versions).values({
+    await seedUserRow({ database: db, id: userId, email: 't@p.t', displayName: 'T' });
+    await seedDocumentRow({ database: db, id: docId, title: 'T', uploaderId: userId });
+    await seedVersionRow({ database: db,
       id: versionId, documentId: docId, versionNumber: 1,
       storageKey: `v1/${versionId}.html`, sizeBytes: 0, versionNote: null,
     });
     const threadOpenedDay = daysAgo(5);
     const threadResolvedDay = daysAgo(2);
-    await db.insert(threads).values({
+    await seedThreadRow({ database: db,
       id: uuidv7(), versionId,
       anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
       createdAt: threadOpenedDay,
@@ -336,20 +337,20 @@ describe('buildOperational', () => {
     const userId = `t-${uuidv7()}`;
     const docId = uuidv7();
     const versionId = uuidv7();
-    await db.insert(users).values({ id: userId, email: 'a@p.t', displayName: 'A' });
-    await db.insert(documents).values({ id: docId, title: 'A', uploaderId: userId });
-    await db.insert(versions).values({
+    await seedUserRow({ database: db, id: userId, email: 'a@p.t', displayName: 'A' });
+    await seedDocumentRow({ database: db, id: docId, title: 'A', uploaderId: userId });
+    await seedVersionRow({ database: db,
       id: versionId, documentId: docId, versionNumber: 1,
       storageKey: `v1/${versionId}.html`, sizeBytes: 0, versionNote: null,
     });
     // Aged & unresolved → counts.
-    await db.insert(threads).values({
+    await seedThreadRow({ database: db,
       id: uuidv7(), versionId,
       anchor: { type: 'text-range', selectorText: 'a', prefix: '', suffix: '', containerPath: 'body' },
       createdAt: daysAgo(20),
     });
     // Aged & resolved → does NOT count.
-    await db.insert(threads).values({
+    await seedThreadRow({ database: db,
       id: uuidv7(), versionId,
       anchor: { type: 'text-range', selectorText: 'b', prefix: '', suffix: '', containerPath: 'body' },
       createdAt: daysAgo(20),
@@ -357,7 +358,7 @@ describe('buildOperational', () => {
       resolvedBy: userId,
     });
     // Young & unresolved → does NOT count.
-    await db.insert(threads).values({
+    await seedThreadRow({ database: db,
       id: uuidv7(), versionId,
       anchor: { type: 'text-range', selectorText: 'c', prefix: '', suffix: '', containerPath: 'body' },
       createdAt: daysAgo(5),

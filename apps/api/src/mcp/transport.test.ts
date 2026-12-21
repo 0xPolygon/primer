@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { deleteOAuthAccessTokens, deleteOAuthClients, seedOAuthAccessTokenRow, seedUserRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach } from 'vitest';
 
@@ -13,12 +14,12 @@ import { makeOAuthBearerResolver } from '../auth/oauth/bearer.ts';
 import { createClient } from '../auth/oauth/clients.ts';
 import { createGrant } from '../auth/oauth/grants.ts';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
-import { db } from '../db/client.ts';
-import { oauthAccessTokens, oauthClients, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-mcp-transport-'));
@@ -37,7 +38,7 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
 
 async function seedAccessToken(): Promise<{ token: string; userId: string }> {
   const userId = `mcp-${Math.random().toString(36).slice(2, 8)}`;
-  await db.insert(users).values({ id: userId, email: `${userId}@x.test`, displayName: userId });
+  await seedUserRow({ database: db, id: userId, email: `${userId}@x.test`, displayName: userId });
   const client = await createClient({
     clients: getTestDatabase().oauth.clients,
     clientName: 'test',
@@ -46,7 +47,7 @@ async function seedAccessToken(): Promise<{ token: string; userId: string }> {
   });
   const grant = await createGrant({ grants: getTestDatabase().oauth.grants, userId, clientId: client.clientId, label: 'test', scopes: FULL_ACCESS, resourcePath: '/mcp' });
   const { token, tokenHash } = generateAccessToken();
-  await db.insert(oauthAccessTokens).values({
+  await seedOAuthAccessTokenRow({ database: db,
     id: uuidv7(),
     tokenHash,
     userId,
@@ -59,8 +60,8 @@ async function seedAccessToken(): Promise<{ token: string; userId: string }> {
 }
 
 beforeEach(async () => {
-  await db.delete(oauthAccessTokens);
-  await db.delete(oauthClients);
+  await deleteOAuthAccessTokens({ database: db });
+  await deleteOAuthClients({ database: db });
 });
 
 describe('POST /mcp', () => {

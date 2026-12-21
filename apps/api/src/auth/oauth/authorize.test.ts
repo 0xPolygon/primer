@@ -1,31 +1,26 @@
-import { sql } from 'drizzle-orm';
+
+import { deleteOAuthAuthorizationCodes, deleteOAuthClients, deleteOAuthGrants, deleteSessions, deleteUsersByIdPrefix, readOAuthAuthorizationCodes, readOAuthGrants, seedOAuthGrantRow, seedSessionRow, seedUserRow } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import { expandBundles } from '@polygonlabs/primer-api-types';
 
-import { db } from '../../db/client.ts';
-import {
-  oauthAuthorizationCodes,
-  oauthClients,
-  oauthGrants,
-  sessions,
-  users,
-} from '../../db/schema.ts';
 import { getTestDatabase } from '../../testing/database.ts';
 import { csrfMiddleware } from '../csrf.ts';
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
 import { createClient } from './clients.ts';
 import { PLATFORM_ENV, withHostedPlatform } from './testlib.ts';
 
+const db = getTestDatabase();
+
 const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 
 async function seedUserAndSession(): Promise<{ userId: string; sid: string }> {
   const userId = `u-${Math.random().toString(36).slice(2, 8)}`;
-  await db.insert(users).values({ id: userId, email: `${userId}@x.test`, displayName: userId });
+  await seedUserRow({ database: db, id: userId, email: `${userId}@x.test`, displayName: userId });
   const sid = `s-${Math.random().toString(36).slice(2, 24)}`;
-  await db.insert(sessions).values({
+  await seedSessionRow({ database: db,
     id: sid,
     userId,
     expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
@@ -41,11 +36,11 @@ function makeApp(): Hono {
 }
 
 beforeEach(async () => {
-  await db.delete(oauthAuthorizationCodes);
-  await db.delete(oauthGrants);
-  await db.delete(oauthClients);
-  await db.delete(sessions);
-  await db.execute(sql`DELETE FROM users WHERE id LIKE 'u-%' OR id LIKE 'mcp-%'`);
+  await deleteOAuthAuthorizationCodes({ database: db });
+  await deleteOAuthGrants({ database: db });
+  await deleteOAuthClients({ database: db });
+  await deleteSessions({ database: db });
+  await deleteUsersByIdPrefix({ database: db, prefixes: ['u-', 'mcp-'] });
 });
 
 function authorizeUrl(clientId: string, extra: Record<string, string> = {}): string {
@@ -116,7 +111,7 @@ describe('GET /oauth/authorize', () => {
       redirectUris: [REDIRECT_URI],
       grantTypes: ['authorization_code', 'refresh_token'],
     });
-    await db.insert(oauthGrants).values({
+    await seedOAuthGrantRow({ database: db,
       id: uuidv7(),
       userId,
       clientId: client.clientId,
@@ -131,8 +126,7 @@ describe('GET /oauth/authorize', () => {
     expect(loc.searchParams.get('code')).toBeTruthy();
     expect(loc.searchParams.get('state')).toBe('xyz');
 
-    const codes = await db.execute(sql`SELECT COUNT(*)::int AS n FROM oauth_authorization_codes`);
-    expect((codes as unknown as { n: number }[])[0].n).toBe(1);
+    expect(await readOAuthAuthorizationCodes({ database: db })).toHaveLength(1);
   });
 
   it('renders an error page for an unknown redirect_uri (no redirect)', async () => {
@@ -184,7 +178,7 @@ describe('GET /oauth/authorize', () => {
       redirectUris: ['http://127.0.0.1/callback'],
       grantTypes: ['authorization_code', 'refresh_token'],
     });
-    await db.insert(oauthGrants).values({
+    await seedOAuthGrantRow({ database: db,
       id: uuidv7(),
       userId,
       clientId: client.clientId,
@@ -209,7 +203,7 @@ describe('GET /oauth/authorize', () => {
       redirectUris: [REDIRECT_URI, 'http://127.0.0.1/callback'],
       grantTypes: ['authorization_code', 'refresh_token'],
     });
-    await db.insert(oauthGrants).values({
+    await seedOAuthGrantRow({ database: db,
       id: uuidv7(),
       userId,
       clientId: client.clientId,
@@ -250,11 +244,7 @@ describe('POST /oauth/consent', () => {
     expect(loc.searchParams.get('code')).toBeTruthy();
     expect(loc.searchParams.get('state')).toBe('xyz');
 
-    const grants = (await db.execute(sql`SELECT user_id AS "userId", label, scopes FROM oauth_consents`)) as unknown as {
-      userId: string;
-      label: string;
-      scopes: string[];
-    }[];
+    const grants = (await readOAuthGrants({ database: db })).map(({ userId, label, scopes }) => ({ userId, label, scopes }));
     expect(grants).toEqual([{ userId, label: 'My <laptop>', scopes: ['documents:read', 'users:read'] }]);
   });
 
@@ -265,8 +255,7 @@ describe('POST /oauth/consent', () => {
     const res = await submit(sid, [['csrf', csrf], ['decision', 'deny']]);
     expect(res.status).toBe(302);
     expect(new URL(res.headers.get('location') ?? '', 'http://x').searchParams.get('error')).toBe('access_denied');
-    const n = (await db.execute(sql`SELECT COUNT(*)::int AS n FROM oauth_consents`)) as unknown as { n: number }[];
-    expect(n[0].n).toBe(0);
+    expect(await readOAuthGrants({ database: db })).toHaveLength(0);
   });
 
   it('consent transaction is single-use and session-bound', async () => {
@@ -289,7 +278,7 @@ describe('POST /oauth/consent', () => {
     const bogus = await openConsent(client.clientId, sid, { scope: 'read write' });
     const added = await submit(sid, [['csrf', bogus], ['decision', 'allow'], ['scope', 'read'], ['scope', 'decide']]);
     expect(added.status).toBe(400);
-    const grants = (await db.execute(sql`SELECT scopes FROM oauth_consents`)) as unknown as { scopes: string[] }[];
+    const grants = await readOAuthGrants({ database: db });
     expect(grants.map((g) => g.scopes)).toEqual([['documents:read', 'users:read']]);
   });
 
@@ -297,7 +286,7 @@ describe('POST /oauth/consent', () => {
     const { sid } = await seedUserAndSession();
     const client = await claudeClient();
     const grantIds = async () =>
-      ((await db.execute(sql`SELECT id, scopes FROM oauth_consents`)) as unknown as { id: string; scopes: string[] }[]);
+      (await readOAuthGrants({ database: db })).map(({ id, scopes }) => ({ id, scopes }));
     const approve = async (scopes: string[]) => {
       const csrf = await openConsent(client.clientId, sid, { scope: 'read write share share_external' });
       const res = await submit(sid, [['csrf', csrf], ['decision', 'allow'], ...scopes.map((b): [string, string] => ['scope', b])]);
@@ -341,13 +330,13 @@ describe('POST /oauth/consent', () => {
     const csrf = await openConsent(client.clientId, sid, { scope: 'primer' });
     const ticked = ['read', 'write', 'share', 'delete'].map((b): [string, string] => ['scope', b]);
     expect((await submit(sid, [['csrf', csrf], ['decision', 'allow'], ...ticked])).status).toBe(302);
-    await db.execute(sql`DELETE FROM oauth_authorization_codes`);
+    await deleteOAuthAuthorizationCodes({ database: db });
 
     const again = await makeApp().request(authorizeUrl(client.clientId, { scope: 'primer' }), {
       headers: { cookie: `primer_sid=${sid}` },
     });
     expect(again.status).toBe(302);
-    const [code] = (await db.execute(sql`SELECT scopes FROM oauth_authorization_codes`)) as unknown as { scopes: string[] }[];
+    const [code] = await readOAuthAuthorizationCodes({ database: db });
     expect(code.scopes).toContain('documents:delete');
   });
 });
@@ -373,7 +362,7 @@ describe('two approvals for an unverified client', () => {
   }
 
   const grantCount = async () =>
-    ((await db.execute(sql`SELECT COUNT(*)::int AS n FROM oauth_consents`)) as unknown as { n: number }[])[0].n;
+    (await readOAuthGrants({ database: db })).length;
 
   it('step 1 shows the client, its host, the warning and the account, with an unticked box and no permissions', async () => {
     const { userId, sid } = await seedUserAndSession();
@@ -479,7 +468,7 @@ describe('a hosted platform instance is a known client', () => {
   it('skips the page when a grant already covers the request', async () => {
     const { userId, sid } = await seedUserAndSession();
     const client = await instanceClient();
-    await db.insert(oauthGrants).values({
+    await seedOAuthGrantRow({ database: db,
       id: uuidv7(),
       userId,
       clientId: client.clientId,
@@ -516,7 +505,7 @@ describe('a hosted platform instance is a known client', () => {
     expect(res.status).toBe(400);
     expect(res.headers.get('location')).toBeNull();
     expect(await res.text()).toContain('redirect_uri not registered');
-    expect(await db.select().from(oauthGrants)).toHaveLength(0);
+    expect(await readOAuthGrants({ database: db })).toHaveLength(0);
   });
 
   describe('once the platform is no longer configured', () => {

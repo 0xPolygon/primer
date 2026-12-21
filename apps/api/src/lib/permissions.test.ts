@@ -98,22 +98,20 @@ describe('canWriteEvents', () => {
   });
 });
 
+import { seedCollaboratorRow, seedCollaboratorRows, seedDocumentRow, seedUserRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 
-import { db } from '../db/client.ts';
-import { documents, users, documentCollaborators } from '../db/schema.ts';
 import { getTestDatabase } from '../testing/database.ts';
 
+const db = getTestDatabase();
+
 async function seedUser(id: string): Promise<void> {
-  await db
-    .insert(users)
-    .values({ id, email: `${id}@x.test`, displayName: id })
-    .onConflictDoNothing();
+  await seedUserRow({ database: db, onConflict: 'ignore', id, email: `${id}@x.test`, displayName: id });
 }
 
 async function seedDoc(ownerId: string): Promise<string> {
   const docId = uuidv7();
-  await db.insert(documents).values({
+  await seedDocumentRow({ database: db,
     id: docId,
     title: 't',
     description: null,
@@ -135,7 +133,7 @@ describe('loadCollaboratorRole', () => {
     await seedUser('perm-owner');
     await seedUser('perm-editor');
     const docId = await seedDoc('perm-owner');
-    await db.insert(documentCollaborators).values({
+    await seedCollaboratorRow({ database: db,
       id: uuidv7(),
       documentId: docId,
       userId: 'perm-editor',
@@ -150,7 +148,7 @@ describe('loadCollaboratorRole', () => {
     await seedUser('perm-owner');
     await seedUser('perm-responder');
     const docId = await seedDoc('perm-owner');
-    await db.insert(documentCollaborators).values({
+    await seedCollaboratorRow({ database: db,
       id: uuidv7(),
       documentId: docId,
       userId: 'perm-responder',
@@ -169,10 +167,10 @@ describe('loadCollaboratorRoles (bulk)', () => {
     const docA = await seedDoc('perm-owner');
     const docB = await seedDoc('perm-owner');
     const docC = await seedDoc('perm-owner');
-    await db.insert(documentCollaborators).values([
+    await seedCollaboratorRows({ database: db, rows: [
       { id: uuidv7(), documentId: docA, userId: 'perm-both', role: 'editor', grantedBy: 'perm-owner' },
       { id: uuidv7(), documentId: docB, userId: 'perm-both', role: 'commenter', grantedBy: 'perm-owner' },
-    ]);
+    ] });
     const roles = await loadCollaboratorRoles(getTestDatabase().collaborators, [docA, docB, docC], 'perm-both');
     expect(roles.get(docA)).toBe('editor');
     expect(roles.get(docB)).toBe('commenter');

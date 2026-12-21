@@ -1,8 +1,7 @@
-import { eq } from 'drizzle-orm';
+
+import { readSessions, seedSessionRow, seedUserRow } from '@primer/db/testing';
 import { describe, it, expect } from 'vitest';
 
-import { db } from '../db/client.ts';
-import { sessions, users } from '../db/schema.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import {
   createSession,
@@ -10,8 +9,10 @@ import {
   SESSION_TTL_MS,
 } from './session.ts';
 
+const db = getTestDatabase();
+
 async function seedUser(id = `u-${Math.random().toString(36).slice(2, 10)}`) {
-  await db.insert(users).values({
+  await seedUserRow({ database: db,
     id,
     email: `${id}@polygon.technology`,
     displayName: id,
@@ -27,10 +28,7 @@ describe('createSession', () => {
     expect(result.expiresAt.getTime()).toBeGreaterThan(Date.now() + SESSION_TTL_MS - 5_000);
     expect(result.expiresAt.getTime()).toBeLessThan(Date.now() + SESSION_TTL_MS + 5_000);
 
-    const [row] = await db
-      .select()
-      .from(sessions)
-      .where(eq(sessions.id, result.id));
+    const [row] = await readSessions({ database: db, id: result.id });
     expect(row.userId).toBe(userId);
     expect(row.userAgent).toBe('vitest');
   });
@@ -38,7 +36,7 @@ describe('createSession', () => {
   it('accepts null userAgent', async () => {
     const userId = await seedUser();
     const result = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
-    const [row] = await db.select().from(sessions).where(eq(sessions.id, result.id));
+    const [row] = await readSessions({ database: db, id: result.id });
     expect(row.userAgent).toBeNull();
   });
 });
@@ -62,7 +60,7 @@ describe('lookupSession', () => {
   it('returns null for an expired session', async () => {
     const userId = await seedUser();
     const expiredId = 'a'.repeat(64);
-    await db.insert(sessions).values({
+    await seedSessionRow({ database: db,
       id: expiredId,
       userId,
       expiresAt: new Date(Date.now() - 60_000),
@@ -93,11 +91,11 @@ describe('refreshSessionIfStale', () => {
   it('does NOT update when expiresAt is more than 7 days out', async () => {
     const userId = await seedUser();
     const { id } = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
-    const [before] = await db.select().from(sessions).where(eq(sessions.id, id));
+    const [before] = await readSessions({ database: db, id: id });
 
     await refreshSessionIfStale({ sessions: getTestDatabase().sessions, sessionId: id });
 
-    const [after] = await db.select().from(sessions).where(eq(sessions.id, id));
+    const [after] = await readSessions({ database: db, id: id });
     expect(after.expiresAt.getTime()).toBe(before.expiresAt.getTime());
   });
 
@@ -105,7 +103,7 @@ describe('refreshSessionIfStale', () => {
     const userId = await seedUser();
     const id = 'b'.repeat(64);
     const soonExpiry = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000); // 6 days out
-    await db.insert(sessions).values({
+    await seedSessionRow({ database: db,
       id,
       userId,
       expiresAt: soonExpiry,
@@ -115,7 +113,7 @@ describe('refreshSessionIfStale', () => {
 
     await refreshSessionIfStale({ sessions: getTestDatabase().sessions, sessionId: id });
 
-    const [after] = await db.select().from(sessions).where(eq(sessions.id, id));
+    const [after] = await readSessions({ database: db, id: id });
     expect(after.expiresAt.getTime()).toBeGreaterThan(soonExpiry.getTime() + 60_000);
     expect(after.lastSeenAt.getTime()).toBeGreaterThan(Date.now() - 5_000);
   });

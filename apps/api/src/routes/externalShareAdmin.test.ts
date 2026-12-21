@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { seedExternalViewRows, seedUserRows } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
@@ -10,12 +11,13 @@ import type { ExternalShareResponse, ExternalShareViewsResponse } from '@polygon
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { users, externalViews } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-extadmin-'));
@@ -25,10 +27,10 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
     }));
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-    ]).onConflictDoNothing();
+    ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -191,11 +193,11 @@ describe('external share admin routes', () => {
       const { recipient: bob } = (await addB.json()) as { recipient: { id: string } };
       // Insert audit rows directly with controlled timestamps (oldest first).
       const base = Date.parse('2026-07-08T10:00:00Z');
-      await db.insert(externalViews).values([
+      await seedExternalViewRows({ database: db, rows: [
         { id: uuidv7(), recipientId: alice.id, versionId, viewedAt: new Date(base) },
         { id: uuidv7(), recipientId: bob.id, versionId, viewedAt: new Date(base + 60_000) },
         { id: uuidv7(), recipientId: alice.id, versionId, viewedAt: new Date(base + 120_000) },
-      ]);
+      ] });
       return { documentId, versionId, alice, bob };
     }
 

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { seedApiTokenRow, seedOAuthAccessTokenRow, seedOAuthClientRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 
 import type { ApiTokenScope, ConsentScope } from '@polygonlabs/primer-api-types';
@@ -17,12 +18,12 @@ import { createGrant } from '../auth/oauth/grants.ts';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { generateToken } from '../auth/tokens.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, oauthAccessTokens, oauthClients } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 export type App = ReturnType<typeof createApp>;
 
@@ -51,13 +52,13 @@ export async function seedKey(
 ): Promise<{ id: string; token: string }> {
   const { token, tokenHash, tokenPrefix } = generateToken();
   const id = uuidv7();
-  await db.insert(apiTokens).values({ id, userId, name, tokenHash, tokenPrefix, scopes: [...scopes] });
+  await seedApiTokenRow({ database: db, id, userId, name, tokenHash, tokenPrefix, scopes: [...scopes] });
   return { id, token };
 }
 
 async function seedClient(name: string): Promise<string> {
   const clientId = `client-${uuidv7()}`;
-  await db.insert(oauthClients).values({
+  await seedOAuthClientRow({ database: db,
     id: uuidv7(),
     clientId,
     clientName: name,
@@ -74,7 +75,7 @@ async function seedAccessToken(
   scopes: readonly string[],
 ): Promise<string> {
   const { token, tokenHash } = generateAccessToken();
-  await db.insert(oauthAccessTokens).values({
+  await seedOAuthAccessTokenRow({ database: db,
     id: uuidv7(),
     tokenHash,
     userId,

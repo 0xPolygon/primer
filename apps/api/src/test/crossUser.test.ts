@@ -2,19 +2,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readVersions, seedCollaboratorRow, seedCollaboratorRows, seedUserRows, setDocumentDeletedAt, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { documents, documentCollaborators, users, versions } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { asUser, asUserJson } from './harness.ts';
+
+const db = getTestDatabase();
 
 async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-multi-'));
@@ -25,10 +26,10 @@ async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Pr
       userResolver: mockMultiResolver,
     }));
     // Seed the two users we'll use.
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-    ]).onConflictDoNothing();
+    ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -77,7 +78,7 @@ describe('cross-user ownership boundaries (multi-user)', () => {
   it('POST /api/documents/:id/restore by non-uploader → 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
       const res = await app.request(`/api/documents/${upload.documentId}/restore`, {
         method: 'POST',
         headers: asUser('mock-user-2'),
@@ -89,7 +90,7 @@ describe('cross-user ownership boundaries (multi-user)', () => {
   it('PATCH /api/versions/:vid by non-uploader → 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
       const res = await app.request(`/api/versions/${v.id}`, {
         method: 'PATCH',
         headers: asUserJson('mock-user-2'),
@@ -111,10 +112,7 @@ describe('cross-user ownership boundaries (multi-user)', () => {
   it('POST /api/threads/:tid/resolve by non-owner → 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db
-        .select({ id: versions.id })
-        .from(versions)
-        .where(eq(versions.documentId, upload.documentId));
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
       const createRes = await app.request(`/api/versions/${v.id}/threads`, {
         method: 'POST',
         headers: asUserJson('mock-user-1'),
@@ -143,10 +141,7 @@ describe('cross-user ownership boundaries (multi-user)', () => {
   it('POST /api/threads/:tid/reopen by non-owner → 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db
-        .select({ id: versions.id })
-        .from(versions)
-        .where(eq(versions.documentId, upload.documentId));
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
       const createRes = await app.request(`/api/versions/${v.id}/threads`, {
         method: 'POST',
         headers: asUserJson('mock-user-1'),
@@ -186,11 +181,11 @@ describe('collaborators × visibility — end-to-end', () => {
       // owner = mock-user-1 uploads
       const upload = await uploadFixture(app);
       // add mock-user-2 as editor, seed a third user as commenter, leave a fourth as stranger
-      await db.insert(users).values([
+      await seedUserRows({ database: db, rows: [
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'User Three' },
         { id: 'mock-user-4', email: 'four@p.t', displayName: 'User Four' },
-      ]).onConflictDoNothing();
-      await db.insert(documentCollaborators).values([
+      ], onConflict: 'ignore' });
+      await seedCollaboratorRows({ database: db, rows: [
         {
           id: uuidv7(),
           documentId: upload.documentId,
@@ -205,10 +200,8 @@ describe('collaborators × visibility — end-to-end', () => {
           role: 'commenter',
           grantedBy: 'mock-user-1',
         },
-      ]);
-      await db.update(documents)
-        .set({ visibility: 'private' })
-        .where(eq(documents.id, upload.documentId));
+      ] });
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
 
       // editor: can read + add version
       const readAsEditor = await app.request(`/api/documents/${upload.documentId}`, {
@@ -260,20 +253,15 @@ describe('collaborators × visibility — end-to-end', () => {
   it('responder can comment on a private doc but cannot add a version', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db
-        .select({ id: versions.id })
-        .from(versions)
-        .where(eq(versions.documentId, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
         role: 'responder',
         grantedBy: 'mock-user-1',
       });
-      await db.update(documents)
-        .set({ visibility: 'private' })
-        .where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
 
       const comment = await app.request(`/api/versions/${v.id}/threads`, {
         method: 'POST',
@@ -299,9 +287,9 @@ describe('collaborators × visibility — end-to-end', () => {
   it('GET /api/documents/:id reports the viewer effective role as myRole', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(users).values([
+      await seedUserRows({ database: db, rows: [
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'User Three' },
-      ]).onConflictDoNothing();
+      ], onConflict: 'ignore' });
 
       // org visibility: a non-collaborator can read but is a stranger
       const asStranger = await app.request(`/api/documents/${upload.documentId}`, {
@@ -310,7 +298,7 @@ describe('collaborators × visibility — end-to-end', () => {
       expect(asStranger.status).toBe(200);
       expect(((await asStranger.json()) as { myRole?: string }).myRole).toBe('stranger');
 
-      await db.insert(documentCollaborators).values([
+      await seedCollaboratorRows({ database: db, rows: [
         {
           id: uuidv7(),
           documentId: upload.documentId,
@@ -325,10 +313,8 @@ describe('collaborators × visibility — end-to-end', () => {
           role: 'commenter',
           grantedBy: 'mock-user-1',
         },
-      ]);
-      await db.update(documents)
-        .set({ visibility: 'private' })
-        .where(eq(documents.id, upload.documentId));
+      ] });
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
 
       const asOwner = await app.request(`/api/documents/${upload.documentId}`, {
         headers: asUser('mock-user-1'),

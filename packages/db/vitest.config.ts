@@ -18,6 +18,9 @@ export default defineConfig({
     environment: 'node',
     include: ['test/**/*.test.ts'],
     coverage: { enabled: false },
+    // Test files share one database and the setup truncates between tests, so
+    // concurrent files would wipe each other's rows.
+    fileParallelism: false,
     env: {
       DATABASE_URL: testDatabaseUrl(),
     },

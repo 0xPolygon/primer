@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Provenance } from '@polygonlabs/primer-api-types';
@@ -71,7 +71,7 @@ afterAll(async () => {
 
 async function storedOfType(type: string): Promise<number> {
   const { db } = internalsOf(database);
-  const rows = await db.select({ id: events.id }).from(events).where(eq(events.type, type));
+  const rows = await db.select({ id: events.id }).from(events).where(and(eq(events.type, type), eq(events.documentId, documentId)));
   return rows.length;
 }
 

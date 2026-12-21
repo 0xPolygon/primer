@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq, like, sql } from 'drizzle-orm';
+import { deleteApiTokens, deleteOAuthClients, deleteOAuthGrants, deleteSessions, deleteUsersByIdPrefix, readApiTokens, readOAuthGrants, seedOAuthGrantRow, seedSessionRow, seedUserRow } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -16,8 +16,6 @@ import { registerOAuthAuthorizationRoutes } from '../auth/oauth/authorize.ts';
 import { createClient } from '../auth/oauth/clients.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { generateToken } from '../auth/tokens.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, oauthGrants, sessions, users } from '../db/schema.ts';
 import { provision } from '../jobs/provision.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { createServiceAccount } from '../routes/serviceAccounts.testlib.ts';
@@ -25,6 +23,8 @@ import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { asUserJson } from './harness.ts';
+
+const db = getTestDatabase();
 
 /**
  * D11: for a principal flagged users.is_service_account, no single key or grant holds full access,
@@ -54,9 +54,7 @@ const newId = () => `fa-${Math.random().toString(36).slice(2, 10)}`;
 
 async function seedUser(flagged: boolean): Promise<string> {
   const id = newId();
-  await db
-    .insert(users)
-    .values({ id, email: `${id}@polygon.technology`, displayName: id, isServiceAccount: flagged });
+  await seedUserRow({ database: db, id, email: `${id}@polygon.technology`, displayName: id, isServiceAccount: flagged });
   return id;
 }
 
@@ -132,7 +130,7 @@ const provisionJob: MintPath = {
     } catch {
       return false;
     }
-    return (await db.select().from(apiTokens).where(eq(apiTokens.userId, id))).length === 1;
+    return (await readApiTokens({ database: db, userId: id })).length === 1;
   },
 };
 
@@ -146,7 +144,7 @@ function oauthApp(): Hono {
 async function seedSignedIn(flagged: boolean): Promise<{ userId: string; cookie: string; clientId: string }> {
   const userId = await seedUser(flagged);
   const sid = `s-${Math.random().toString(36).slice(2, 26)}`;
-  await db.insert(sessions).values({ id: sid, userId, expiresAt: new Date(Date.now() + 24 * 3600 * 1000) });
+  await seedSessionRow({ database: db, id: sid, userId, expiresAt: new Date(Date.now() + 24 * 3600 * 1000) });
   const client = await createClient({
     clients: getTestDatabase().oauth.clients,
     clientName: 'Claude',
@@ -168,7 +166,7 @@ const authorizeUrl = (clientId: string) =>
   })}`;
 
 const grantCount = async (userId: string) =>
-  (await db.select().from(oauthGrants).where(eq(oauthGrants.userId, userId))).length;
+  (await readOAuthGrants({ database: db, userId: userId })).length;
 
 const consentPage: MintPath = {
   name: 'POST /oauth/consent',
@@ -200,7 +198,7 @@ const heldGrant: MintPath = {
   servesPeople: true,
   attempt: async (form, flagged) => {
     const { userId, cookie, clientId } = await seedSignedIn(flagged);
-    await db.insert(oauthGrants).values({
+    await seedOAuthGrantRow({ database: db,
       id: uuidv7(),
       userId,
       clientId,
@@ -218,13 +216,12 @@ const heldGrant: MintPath = {
 const PATHS = [adminRoute, personalRoute, provisionJob, consentPage, heldGrant];
 
 beforeEach(async () => {
-  await db.delete(apiTokens);
-  await db.delete(oauthGrants);
-  await db.delete(sessions);
-  await db.delete(users).where(like(users.id, 'fa-%'));
-  await db.delete(users).where(like(users.id, 'service-bot-%'));
-  await db.execute(sql`DELETE FROM oauth_clients`);
-  await db.insert(users).values({ id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID });
+  await deleteApiTokens({ database: db });
+  await deleteOAuthGrants({ database: db });
+  await deleteSessions({ database: db });
+  await deleteUsersByIdPrefix({ database: db, prefixes: ['fa-', 'service-bot-'] });
+  await deleteOAuthClients({ database: db });
+  await seedUserRow({ database: db, id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID });
 });
 
 describe('no single key or grant of a service account holds full access (D11)', () => {

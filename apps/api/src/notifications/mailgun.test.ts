@@ -1,12 +1,13 @@
-import { sql } from 'drizzle-orm';
+
+import { seedUserRow, seedUserRows } from '@primer/db/testing';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import type { NotifyCommentArgs, NotifyCollaboratorAddedArgs } from './notifier.ts';
 
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { MailgunNotifier } from './mailgun.ts';
+
+const db = getTestDatabase();
 
 const NOW = new Date('2026-05-20T12:00:00Z');
 
@@ -39,17 +40,11 @@ describe('MailgunNotifier.notifyComment', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
-    await db
-      .insert(users)
-      .values([
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'Alice Tester' },
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'User Three' },
-      ])
-      .onConflictDoUpdate({
-        target: users.id,
-        set: { email: sql`excluded.email`, displayName: sql`excluded.display_name` },
-      });
+      ], onConflict: 'overwrite' });
     fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ id: 'mg-id', message: 'Queued. Thank you.' }), { status: 200 }),
     );
@@ -60,13 +55,7 @@ describe('MailgunNotifier.notifyComment', () => {
     vi.unstubAllGlobals();
     // Restore mock-user-1 to its canonical seed values so subsequent test files
     // that rely on the original email/displayName are not affected.
-    await db
-      .insert(users)
-      .values([{ id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock User' }])
-      .onConflictDoUpdate({
-        target: users.id,
-        set: { email: sql`excluded.email`, displayName: sql`excluded.display_name` },
-      });
+    await seedUserRows({ database: db, rows: [{ id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock User' }], onConflict: 'overwrite' });
   });
 
   it('POSTs to api.mailgun.net with Basic auth and a form-encoded body', async () => {
@@ -166,15 +155,12 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('never emails a service account, whatever its role in the thread', async () => {
-    await db
-      .insert(users)
-      .values({
+    await seedUserRow({ database: db, onConflict: 'ignore',
         id: 'service-glean',
         email: 'service-glean@service-accounts.invalid',
         displayName: 'Glean',
         isServiceAccount: true,
-      })
-      .onConflictDoNothing();
+      });
     const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(
       args({
@@ -188,15 +174,12 @@ describe('MailgunNotifier.notifyComment', () => {
   });
 
   it('still names a service account as the actor', async () => {
-    await db
-      .insert(users)
-      .values({
+    await seedUserRow({ database: db, onConflict: 'ignore',
         id: 'service-glean',
         email: 'service-glean@service-accounts.invalid',
         displayName: 'Glean',
         isServiceAccount: true,
-      })
-      .onConflictDoNothing();
+      });
     const n = new MailgunNotifier({ db: getTestDatabase(), apiKey: 'k', domain: 'd.x', fromAddress: 'p@d.x', appBaseUrl: 'https://p.x' });
     await n.notifyComment(args({ actorUserId: 'service-glean', mentionedUserIds: ['mock-user-2'] }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -315,17 +298,11 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
-    await db
-      .insert(users)
-      .values([
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'Alice Tester' },
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'User Three' },
-      ])
-      .onConflictDoUpdate({
-        target: users.id,
-        set: { email: sql`excluded.email`, displayName: sql`excluded.display_name` },
-      });
+      ], onConflict: 'overwrite' });
     fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ id: 'mg-id', message: 'Queued. Thank you.' }), { status: 200 }),
     );
@@ -334,13 +311,7 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
 
   afterEach(async () => {
     vi.unstubAllGlobals();
-    await db
-      .insert(users)
-      .values([{ id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock User' }])
-      .onConflictDoUpdate({
-        target: users.id,
-        set: { email: sql`excluded.email`, displayName: sql`excluded.display_name` },
-      });
+    await seedUserRows({ database: db, rows: [{ id: 'mock-user-1', email: 'mock@polygon.technology', displayName: 'Mock User' }], onConflict: 'overwrite' });
   });
 
   it('POSTs a single email to the added user with subject and body', async () => {
@@ -408,15 +379,12 @@ describe('MailgunNotifier.notifyCollaboratorAdded', () => {
   });
 
   it('does not email a service account added as a collaborator', async () => {
-    await db
-      .insert(users)
-      .values({
+    await seedUserRow({ database: db, onConflict: 'ignore',
         id: 'service-claude',
         email: 'claude-service@polygon.technology',
         displayName: 'Claude',
         isServiceAccount: true,
-      })
-      .onConflictDoNothing();
+      });
     const n = new MailgunNotifier({
       db: getTestDatabase(),
       apiKey: 'sk-test',
@@ -467,9 +435,9 @@ describe('MailgunNotifier external emails', () => {
   });
 
   it('notifyExternalFirstView emails the sharer with viewer email and doc link', async () => {
-    await db.insert(users).values({
+    await seedUserRow({ database: db, onConflict: 'ignore',
       id: 'sharer-1', email: 'sharer@polygon.technology', displayName: 'Sharer',
-    }).onConflictDoNothing();
+    });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
     await new MailgunNotifier({ ...cfg, db: getTestDatabase() }).notifyExternalFirstView({
       sharerUserId: 'sharer-1', viewerEmail: 'client@example.com',
@@ -482,10 +450,10 @@ describe('MailgunNotifier external emails', () => {
   });
 
   it('notifyExternalFirstView does not email a service account that shared', async () => {
-    await db.insert(users).values({
+    await seedUserRow({ database: db, onConflict: 'ignore',
       id: 'service-glean', email: 'service-glean@service-accounts.invalid', displayName: 'Glean',
       isServiceAccount: true,
-    }).onConflictDoNothing();
+    });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
     await new MailgunNotifier({ ...cfg, db: getTestDatabase() }).notifyExternalFirstView({
       sharerUserId: 'service-glean', viewerEmail: 'client@example.com',

@@ -1,19 +1,20 @@
+import { deleteOAuthAccessTokens, deleteOAuthClients, seedOAuthAccessTokenRow, seedUserRow } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import type { AppVariables } from '../../app.ts';
 
-import { db } from '../../db/client.ts';
-import { oauthAccessTokens, oauthClients, users } from '../../db/schema.ts';
 import { getTestDatabase } from '../../testing/database.ts';
 import { makeOAuthBearerResolver } from './bearer.ts';
 import { createClient } from './clients.ts';
 import { createGrant } from './grants.ts';
 import { generateAccessToken } from './tokens.ts';
 
+const db = getTestDatabase();
+
 async function seedUser(id: string): Promise<void> {
-  await db.insert(users).values({ id, email: `${id}@x.test`, displayName: id });
+  await seedUserRow({ database: db, id, email: `${id}@x.test`, displayName: id });
 }
 
 async function withApp<T>(fn: (app: Hono<{ Variables: AppVariables }>) => Promise<T>): Promise<T> {
@@ -32,8 +33,8 @@ async function withApp<T>(fn: (app: Hono<{ Variables: AppVariables }>) => Promis
 }
 
 beforeEach(async () => {
-  await db.delete(oauthAccessTokens);
-  await db.delete(oauthClients);
+  await deleteOAuthAccessTokens({ database: db });
+  await deleteOAuthClients({ database: db });
 });
 
 describe('makeOAuthBearerResolver', () => {
@@ -55,7 +56,7 @@ describe('makeOAuthBearerResolver', () => {
     });
     const seed = async (scopes: string[], grantId: string = grant.id) => {
       const { token, tokenHash } = generateAccessToken();
-      await db.insert(oauthAccessTokens).values({
+      await seedOAuthAccessTokenRow({ database: db,
         id: uuidv7(),
         tokenHash,
         userId: 'user-1',
@@ -107,7 +108,7 @@ describe('makeOAuthBearerResolver', () => {
       grantTypes: ['authorization_code'],
     });
     const { token, tokenHash } = generateAccessToken();
-    await db.insert(oauthAccessTokens).values({
+    await seedOAuthAccessTokenRow({ database: db,
       id: uuidv7(),
       tokenHash,
       userId: 'user-2',
@@ -141,7 +142,7 @@ describe('makeOAuthBearerResolver Authorization parsing', () => {
       resourcePath: '/mcp',
     });
     const { token, tokenHash } = generateAccessToken();
-    await db.insert(oauthAccessTokens).values({
+    await seedOAuthAccessTokenRow({ database: db,
       id: uuidv7(),
       tokenHash,
       userId: 'user-parse',

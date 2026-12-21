@@ -235,3 +235,17 @@ describe('library.listDocuments', () => {
     ]);
   });
 });
+
+describe('library.listRecentlyDeleted', () => {
+  // Defect caught: deleted_at returned as the driver's text instead of the
+  // instant it names, so the route's ISO output breaks or the instant shifts.
+  it('returns deletedAt as a Date holding the deletion instant', async () => {
+    const { documentId } = await seedDocument({ uploader: owner, visibility: 'org', createdAt: '2026-03-01T00:00:00Z' });
+    const deletedAt = new Date(Date.now() - 3_600_000);
+    await internalsOf(database).db.update(documents).set({ deletedAt }).where(eq(documents.id, documentId));
+
+    const rows = await database.library.listRecentlyDeleted({ userId: ownerId });
+
+    expect(rows.filter((r) => r.id === documentId).map((r) => r.deletedAt.getTime())).deep.equal([deletedAt.getTime()]);
+  });
+});

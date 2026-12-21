@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
-import { inArray, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { Provenance } from '@polygonlabs/primer-api-types';
@@ -9,7 +9,7 @@ import type { Database } from '../src/create.ts';
 
 import { createDatabase } from '../src/create.ts';
 import { internalsOf } from '../src/internal.ts';
-import { documents, externalRecipients, externalShares, externalViews, users } from '../src/schema.ts';
+import { documents, externalOtps, externalRecipients, externalShares, externalViews, users } from '../src/schema.ts';
 
 // The share reads that decode computed columns (a count and a latest view
 // time), on real rows.
@@ -141,5 +141,31 @@ describe('externalShares.listViews', () => {
     expect(views.map((v) => ({ id: v.id, email: v.email, versionNumber: v.versionNumber, viewedAt: v.viewedAt.toISOString() }))).toEqual([
       { id: newest, email: 'b@example.test', versionNumber: 1, viewedAt: '2026-03-04T05:06:07.999Z' },
     ]);
+  });
+});
+
+describe('externalShares.issueOtp', () => {
+  // Defect caught: the earlier codes marked consumed and the new one stored in
+  // separate transactions, so a failed store leaves the recipient without a
+  // usable code.
+  it('leaves the earlier code usable when the new one cannot be stored', async () => {
+    const { shareId } = await seedShare();
+    const recipientId = await seedRecipient({
+      shareId,
+      email: 'otp@example.test',
+      createdAt: '2026-03-01T00:00:00Z',
+      revoked: false,
+    });
+    const codeId = randomUUID();
+    const expiresAt = new Date(Date.now() + 600_000);
+    await database.externalShares.issueOtp({ id: codeId, recipientId, codeHash: 'first', consumedAt: new Date(), expiresAt });
+
+    // The same id again: the insert fails after the update has marked the earlier code consumed.
+    await expect(
+      database.externalShares.issueOtp({ id: codeId, recipientId, codeHash: 'second', consumedAt: new Date(), expiresAt }),
+    ).rejects.toThrow();
+
+    const rows = await internalsOf(database).db.select().from(externalOtps).where(eq(externalOtps.id, codeId));
+    expect(rows.map((r) => [r.codeHash, r.consumedAt])).deep.equal([['first', null]]);
   });
 });

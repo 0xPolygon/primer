@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readDocumentViews, readDocuments, readVersions, seedCollaboratorRow, seedDocumentRow, seedExternalShareRow, seedUserRow, seedUserRows, seedVersionRow, seedVersionRows, setDocumentDeletedAt, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
@@ -15,14 +15,15 @@ import type {App} from '../test/credentials.ts';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { documents, documentViews, versions, users, documentCollaborators, externalShares } from '../db/schema.ts';
 import { generateShareToken } from '../external/tokens.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp  } from '../test/credentials.ts';
 import { CSRF_HEADERS, asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function uploadFixture(app: ReturnType<typeof createApp>): Promise<UploadResponse> {
   const fd = new FormData();
@@ -77,20 +78,14 @@ describe('GET /api/documents/:docId — view tracking', () => {
 
       const r1 = await app.request(`/api/documents/${upload.documentId}`);
       expect(r1.status).toBe(200);
-      const rows1 = await db
-        .select()
-        .from(documentViews)
-        .where(eq(documentViews.documentId, upload.documentId));
+      const rows1 = await readDocumentViews({ database: db, documentId: upload.documentId });
       expect(rows1).toHaveLength(1);
       const firstViewedAt = rows1[0].viewedAt;
 
       await new Promise((r) => setTimeout(r, 50));
       const r2 = await app.request(`/api/documents/${upload.documentId}`);
       expect(r2.status).toBe(200);
-      const rows2 = await db
-        .select()
-        .from(documentViews)
-        .where(eq(documentViews.documentId, upload.documentId));
+      const rows2 = await readDocumentViews({ database: db, documentId: upload.documentId });
       expect(rows2).toHaveLength(1);
       expect(rows2[0].viewedAt.getTime()).toBeGreaterThan(firstViewedAt.getTime());
     } finally {
@@ -107,10 +102,7 @@ describe('GET /api/documents/:docId — soft-delete visibility', () => {
       const upload = await uploadFixture(app);
 
       // Soft-delete via direct DB write.
-      await db
-        .update(documents)
-        .set({ deletedAt: new Date() })
-        .where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
 
       const res = await app.request(`/api/documents/${upload.documentId}`);
       expect(res.status).toBe(404);
@@ -127,17 +119,11 @@ describe('GET /api/documents/:docId — soft-delete visibility', () => {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
-      await db
-        .update(documents)
-        .set({ deletedAt: new Date() })
-        .where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
 
       await app.request(`/api/documents/${upload.documentId}`);
 
-      const rows = await db
-        .select()
-        .from(documentViews)
-        .where(eq(documentViews.documentId, upload.documentId));
+      const rows = await readDocumentViews({ database: db, documentId: upload.documentId });
       expect(rows).toHaveLength(0);
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -232,19 +218,16 @@ describe('PATCH /api/documents/:docId', () => {
     try {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const otherUserId = 'other-user-patch';
-      await db
-        .insert(users)
-        .values({ id: otherUserId, email: 'op@p.t', displayName: 'OtherP' })
-        .onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'op@p.t', displayName: 'OtherP' });
       const docId = uuidv7();
       const versionId = uuidv7();
-      await db.insert(documents).values({
+      await seedDocumentRow({ database: db,
         id: docId,
         title: 'Theirs',
         description: null,
         uploaderId: otherUserId,
       });
-      await db.insert(versions).values({
+      await seedVersionRow({ database: db,
         id: versionId,
         documentId: docId,
         versionNumber: 1,
@@ -269,10 +252,7 @@ describe('PATCH /api/documents/:docId', () => {
     try {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
-      await db
-        .update(documents)
-        .set({ deletedAt: new Date() })
-        .where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
 
       const res = await app.request(`/api/documents/${upload.documentId}`, {
         method: 'PATCH',
@@ -299,10 +279,7 @@ describe('DELETE /api/documents/:docId', () => {
       expect(out.id).toBe(upload.documentId);
       expect(typeof out.deletedAt).toBe('string');
 
-      const [row] = await db
-        .select({ deletedAt: documents.deletedAt })
-        .from(documents)
-        .where(eq(documents.id, upload.documentId));
+      const [row] = await readDocuments({ database: db, id: upload.documentId });
       expect(row.deletedAt).not.toBeNull();
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -328,9 +305,9 @@ describe('DELETE /api/documents/:docId', () => {
     try {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const otherUserId = 'other-user-delete';
-      await db.insert(users).values({ id: otherUserId, email: 'od@p.t', displayName: 'OtherD' }).onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'od@p.t', displayName: 'OtherD' });
       const docId = uuidv7();
-      await db.insert(documents).values({
+      await seedDocumentRow({ database: db,
         id: docId,
         title: 'Theirs',
         description: null,
@@ -374,10 +351,7 @@ describe('POST /api/documents/:docId/versions', () => {
       expect(out.versionNumber).toBe(2);
       expect(out.url).toBe(`/d/${upload.documentId}`);
 
-      const allVersions = await db
-        .select()
-        .from(versions)
-        .where(eq(versions.documentId, upload.documentId));
+      const allVersions = await readVersions({ database: db, documentId: upload.documentId });
       expect(allVersions).toHaveLength(2);
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -389,7 +363,7 @@ describe('POST /api/documents/:docId/versions', () => {
     try {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
 
       const fd = buildVersionFormData('<html><body></body></html>');
       const res = await app.request(`/api/documents/${upload.documentId}/versions`, {
@@ -408,16 +382,16 @@ describe('POST /api/documents/:docId/versions', () => {
     try {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const otherUserId = 'other-user-addver';
-      await db.insert(users).values({ id: otherUserId, email: 'oa@p.t', displayName: 'OtherA' }).onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'oa@p.t', displayName: 'OtherA' });
       const docId = uuidv7();
       const versionId = uuidv7();
-      await db.insert(documents).values({
+      await seedDocumentRow({ database: db,
         id: docId,
         title: 'Theirs',
         description: null,
         uploaderId: otherUserId,
       });
-      await db.insert(versions).values({
+      await seedVersionRow({ database: db,
         id: versionId,
         documentId: docId,
         versionNumber: 1,
@@ -479,10 +453,7 @@ describe('POST /api/documents/:docId/versions', () => {
       const out = (await res.json()) as AddVersionResponse;
       expect(out.versionNumber).toBe(2);
 
-      const versionRows = await db
-        .select()
-        .from(versions)
-        .where(eq(versions.id, out.versionId));
+      const versionRows = await readVersions({ database: db, id: out.versionId });
       expect(versionRows).toHaveLength(1);
 
       const stream = await storage.get(versionRows[0].storageKey);
@@ -517,7 +488,7 @@ describe('GET /api/documents/:docId/versions', () => {
       // the POST endpoint.
       const v2Id = uuidv7();
       const v3Id = uuidv7();
-      await db.insert(versions).values([
+      await seedVersionRows({ database: db, rows: [
         {
           id: v2Id,
           documentId: upload.documentId,
@@ -534,7 +505,7 @@ describe('GET /api/documents/:docId/versions', () => {
           sizeBytes: 200,
           versionNote: null,
         },
-      ]);
+      ] });
 
       const res = await app.request(`/api/documents/${upload.documentId}/versions`);
       expect(res.status).toBe(200);
@@ -552,7 +523,7 @@ describe('GET /api/documents/:docId/versions', () => {
     try {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
 
       const res = await app.request(`/api/documents/${upload.documentId}/versions`);
       expect(res.status).toBe(404);
@@ -585,18 +556,12 @@ describe('POST /api/documents/:docId/restore', () => {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const upload = await uploadFixture(app);
 
-      await db
-        .update(documents)
-        .set({ deletedAt: new Date() })
-        .where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
 
       const res = await app.request(`/api/documents/${upload.documentId}/restore`, { method: 'POST', headers: CSRF_HEADERS });
       expect(res.status).toBe(200);
 
-      const [row] = await db
-        .select({ deletedAt: documents.deletedAt })
-        .from(documents)
-        .where(eq(documents.id, upload.documentId));
+      const [row] = await readDocuments({ database: db, id: upload.documentId });
       expect(row.deletedAt).toBeNull();
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -610,10 +575,7 @@ describe('POST /api/documents/:docId/restore', () => {
       const upload = await uploadFixture(app);
 
       const thirtyOneDaysAgo = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
-      await db
-        .update(documents)
-        .set({ deletedAt: thirtyOneDaysAgo })
-        .where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: thirtyOneDaysAgo });
 
       const res = await app.request(`/api/documents/${upload.documentId}/restore`, { method: 'POST', headers: CSRF_HEADERS });
       expect(res.status).toBe(409);
@@ -641,9 +603,9 @@ describe('POST /api/documents/:docId/restore', () => {
     try {
       const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
       const otherUserId = 'other-user-restore';
-      await db.insert(users).values({ id: otherUserId, email: 'or@p.t', displayName: 'OtherR' }).onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'or@p.t', displayName: 'OtherR' });
       const docId = uuidv7();
-      await db.insert(documents).values({
+      await seedDocumentRow({ database: db,
         id: docId,
         title: 'Theirs',
         description: null,
@@ -667,10 +629,10 @@ async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Pr
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
     }));
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-    ]).onConflictDoNothing();
+    ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -681,9 +643,7 @@ describe('doc access under visibility + collaborators', () => {
   it('GET private doc as non-collab returns 404', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);          // owned by mock-user-1
-      await db.update(documents)
-        .set({ visibility: 'private' })
-        .where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
       const res = await app.request(
         `/api/documents/${upload.documentId}`,
         { headers: asUser('mock-user-2') },
@@ -695,10 +655,8 @@ describe('doc access under visibility + collaborators', () => {
   it('GET private doc as commenter collab returns 200', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents)
-        .set({ visibility: 'private' })
-        .where(eq(documents.id, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -716,7 +674,7 @@ describe('doc access under visibility + collaborators', () => {
   it('POST version as editor collab returns 201', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -737,7 +695,7 @@ describe('doc access under visibility + collaborators', () => {
   it('POST version as commenter collab returns 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -758,10 +716,8 @@ describe('doc access under visibility + collaborators', () => {
   it('GET private doc as responder returns 200 with myRole responder', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents)
-        .set({ visibility: 'private' })
-        .where(eq(documents.id, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -780,7 +736,7 @@ describe('doc access under visibility + collaborators', () => {
   it('POST version as responder collab returns 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -801,7 +757,7 @@ describe('doc access under visibility + collaborators', () => {
   it('PATCH title as responder returns 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -820,7 +776,7 @@ describe('doc access under visibility + collaborators', () => {
   it('DELETE as editor collab returns 403 (manage is owner-only)', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -848,10 +804,7 @@ describe('PATCH /api/documents/:docId visibility', () => {
       expect(res.status).toBe(200);
       const patchBody = (await res.json()) as { visibility: 'org' | 'private' };
       expect(patchBody.visibility).toBe('private');
-      const [row] = await db
-        .select({ visibility: documents.visibility })
-        .from(documents)
-        .where(eq(documents.id, upload.documentId));
+      const [row] = await readDocuments({ database: db, id: upload.documentId });
       expect(row.visibility).toBe('private');
     });
   });
@@ -859,7 +812,7 @@ describe('PATCH /api/documents/:docId visibility', () => {
   it('editor collab CANNOT flip visibility (canManage owner-only)', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -878,7 +831,7 @@ describe('PATCH /api/documents/:docId visibility', () => {
   it('mixed body (title + visibility) requires canManage', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -924,7 +877,7 @@ describe('GET /api/documents/:docId — externallyShared flag', () => {
       const before = await app.request(`/api/documents/${documentId}`, { headers: asUser('mock-user-1') });
       expect(((await before.json()) as { document: { externallyShared: boolean } }).document.externallyShared).toBe(false);
 
-      await db.insert(externalShares).values({
+      await seedExternalShareRow({ database: db,
         id: uuidv7(), documentId, shareToken: generateShareToken(), createdBy: 'mock-user-1',
       });
 
@@ -944,7 +897,7 @@ async function uploadWith(app: App, headers: Record<string, string>, visibility?
 }
 
 async function visibilityOf(documentId: string): Promise<string> {
-  const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
+  const [row] = await readDocuments({ database: db, id: documentId });
   return row.visibility;
 }
 
@@ -1026,12 +979,12 @@ describe('restore with an external share', () => {
       const refused = await restore(deleteOnly.token);
       expect(refused.status).toBe(403);
       expect(await refused.json()).toMatchObject({ error: 'insufficient_scope', scope: 'share_external' });
-      const [still] = await db.select({ deletedAt: documents.deletedAt }).from(documents).where(eq(documents.id, documentId));
+      const [still] = await readDocuments({ database: db, id: documentId });
       expect(still.deletedAt).not.toBeNull();
 
       const both = await seedKey('mock-user-1', 'cleanup', ['documents:delete', 'documents:share_external']);
       expect((await restore(both.token)).status).toBe(200);
-      const [back] = await db.select({ deletedAt: documents.deletedAt }).from(documents).where(eq(documents.id, documentId));
+      const [back] = await readDocuments({ database: db, id: documentId });
       expect(back.deletedAt).toBeNull();
     });
   });
@@ -1129,7 +1082,7 @@ describe('POST /api/documents/:docId/versions — form refusals keep their exact
     const res = await postForm(fd);
     expect(res.status).toBe(201);
     const out = AddVersionResponse.parse(await res.json());
-    const [row] = await db.select({ versionNote: versions.versionNote }).from(versions).where(eq(versions.id, out.versionId));
+    const [row] = await readVersions({ database: db, id: out.versionId });
     expect(row?.versionNote).toBeNull();
   });
 });

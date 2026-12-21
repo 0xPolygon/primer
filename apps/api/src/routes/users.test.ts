@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { seedCollaboratorRow, seedUserRows } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -9,13 +10,14 @@ import type { MentionableUsersResponse, UserSearchResponse } from '@polygonlabs/
 
 import { createApp } from '../app.ts';
 import { mockResolver, mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { documentCollaborators, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { asUser } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { uploadFixture } from './upload.testlib.ts';
+
+const db = getTestDatabase();
 
 async function withApp<T>(
   fn: (app: ReturnType<typeof createApp>) => Promise<T>,
@@ -44,14 +46,11 @@ async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Pr
     }));
     // mock-user-1 is preserved by testing/setup.ts with canonical name "Mock User".
     // Skip it here; seed the others fresh (setup truncates non-mock users).
-    await db
-      .insert(users)
-      .values([
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'Bob Two' },
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'Charlie Three' },
         { id: 'mock-user-4', email: 'four@p.t', displayName: 'Bobby Four' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -78,13 +77,10 @@ const SERVICE_ACCOUNT_ROWS = [
 describe('GET /api/users/mentionable', () => {
   it('returns all users except the caller', async () => {
     await withApp(async (app) => {
-      await db
-        .insert(users)
-        .values([
+      await seedUserRows({ database: db, rows: [
           { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
           { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-        ])
-        .onConflictDoNothing();
+        ], onConflict: 'ignore' });
       const res = await app.request('/api/users/mentionable');
       expect(res.status).toBe(200);
       const body = (await res.json()) as MentionableUsersResponse;
@@ -96,13 +92,10 @@ describe('GET /api/users/mentionable', () => {
 
   it('returns each user with id, displayName, email', async () => {
     await withApp(async (app) => {
-      await db
-        .insert(users)
-        .values([
+      await seedUserRows({ database: db, rows: [
           { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
           { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-        ])
-        .onConflictDoNothing();
+        ], onConflict: 'ignore' });
       const res = await app.request('/api/users/mentionable');
       const body = (await res.json()) as MentionableUsersResponse;
       const u = body.users.find((x) => x.id === 'mock-user-2');
@@ -112,13 +105,10 @@ describe('GET /api/users/mentionable', () => {
 
   it('excludes every service account', async () => {
     await withApp(async (app) => {
-      await db
-        .insert(users)
-        .values([
+      await seedUserRows({ database: db, rows: [
           { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
           ...SERVICE_ACCOUNT_ROWS,
-        ])
-        .onConflictDoNothing();
+        ], onConflict: 'ignore' });
       const res = await app.request('/api/users/mentionable');
       const body = (await res.json()) as MentionableUsersResponse;
       const ids = body.users.map((u) => u.id);
@@ -130,13 +120,10 @@ describe('GET /api/users/mentionable', () => {
 
   it('reflects X-Mock-User-Id (caller filter follows the header)', async () => {
     await withApp(async (app) => {
-      await db
-        .insert(users)
-        .values([
+      await seedUserRows({ database: db, rows: [
           { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
           { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-        ])
-        .onConflictDoNothing();
+        ], onConflict: 'ignore' });
       const res = await app.request('/api/users/mentionable', {
         headers: { 'x-mock-user-id': 'mock-user-2' },
       });
@@ -171,7 +158,7 @@ describe('GET /api/users (typeahead)', () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app); // owned by mock-user-1 (Alice Owner)
       // Add mock-user-2 (Bob Two) as an existing collaborator.
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -192,13 +179,10 @@ describe('GET /api/users (typeahead)', () => {
 
   it('excludes every service account from search results', async () => {
     await withMultiUserApp(async (app) => {
-      await db
-        .insert(users)
-        .values([
+      await seedUserRows({ database: db, rows: [
           ...SERVICE_ACCOUNT_ROWS,
           { id: 'human-clara', email: 'clara@p.t', displayName: 'Clara' },
-        ])
-        .onConflictDoNothing();
+        ], onConflict: 'ignore' });
       const cla = await app.request('/api/users?q=Cla', { headers: asUser('mock-user-1') });
       expect(cla.status).toBe(200);
       const claBody = (await cla.json()) as UserSearchResponse;
@@ -218,7 +202,7 @@ describe('GET /api/users (typeahead)', () => {
         email: `zed-${i}@p.t`,
         displayName: `Zed User ${String(i).padStart(2, '0')}`,
       }));
-      await db.insert(users).values(inserts).onConflictDoNothing();
+      await seedUserRows({ database: db, rows: inserts, onConflict: 'ignore' });
       const res = await app.request('/api/users?q=Zed', { headers: asUser('mock-user-1') });
       expect(res.status).toBe(200);
       const body = (await res.json()) as UserSearchResponse;

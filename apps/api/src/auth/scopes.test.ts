@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { deleteApiTokens, seedUserRows } from '@primer/db/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import type { ApiTokenScope, CreateTokenResponse } from '@polygonlabs/primer-api-types';
@@ -15,8 +16,6 @@ import {
 } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
 import { TOOL_NAMES, TOOL_SCOPES, toolsForScopes } from '../mcp/tools.ts';
 import { PUBLIC_PATHS } from '../middleware/auth.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
@@ -29,6 +28,8 @@ import { getTestDatabase } from '../testing/database.ts';
 import { composeResolvers, makeBearerResolver } from './bearer.ts';
 import { mockMultiResolver } from './resolver.ts';
 import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseStoredScopes } from './scopes.ts';
+
+const db = getTestDatabase();
 
 const ADMIN_ID = 'admin-user';
 const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;
@@ -98,10 +99,8 @@ async function mcpToolsList(app: App, token: string): Promise<string[]> {
 }
 
 beforeEach(async () => {
-  await db.delete(apiTokens);
-  await db
-    .insert(users)
-    .values([
+  await deleteApiTokens({ database: db });
+  await seedUserRows({ database: db, rows: [
       // The Claude service account, as migrations 0011 and 0015 seed it.
       {
         id: SERVICE_ACCOUNT_ID,
@@ -111,8 +110,7 @@ beforeEach(async () => {
       },
       { id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID },
       { id: HUMAN_ID, email: `${HUMAN_ID}@polygon.technology`, displayName: 'Human' },
-    ])
-    .onConflictDoNothing();
+    ], onConflict: 'ignore' });
 });
 
 describe('route scope table', () => {

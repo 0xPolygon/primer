@@ -2,20 +2,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readSessions, readUsers, seedUserRow, setSessionExpiresAt } from '@primer/db/testing';
 import { describe, it, expect } from 'vitest';
 
 import { createApp } from '../app.ts';
 import { makeMockOktaAdapter } from '../auth/okta.ts';
 import { mockResolver, makeOktaResolver } from '../auth/resolver.ts';
 import { createSession } from '../auth/session.ts';
-import { db } from '../db/client.ts';
-import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { decodeState } from './auth.ts';
+
+const db = getTestDatabase();
 
 async function withAppForAuth<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-'));
@@ -124,15 +124,12 @@ describe('GET /auth/callback', () => {
       expect(setCookies).toContain('primer_auth_state=;');  // cleared
 
       // The mock adapter's default claims:
-      const [user] = await db.select().from(users).where(eq(users.id, 'okta-sub-123'));
+      const [user] = await readUsers({ database: db, id: 'okta-sub-123' });
       expect(user).toBeDefined();
       expect(user.email).toBe('alice@polygon.technology');
       expect(user.displayName).toBe('Alice Tester');
 
-      const sids = await db
-        .select()
-        .from(sessions)
-        .where(eq(sessions.userId, 'okta-sub-123'));
+      const sids = await readSessions({ database: db, userId: 'okta-sub-123' });
       expect(sids.length).toBeGreaterThan(0);
     });
   });
@@ -140,11 +137,11 @@ describe('GET /auth/callback', () => {
   it('upserts user on subsequent login (name change propagates)', async () => {
     await withAppForAuth(async (app) => {
       // Pre-seed the user with an old name.
-      await db.insert(users).values({
+      await seedUserRow({ database: db, onConflict: 'ignore',
         id: 'okta-sub-123',
         email: 'alice@polygon.technology',
         displayName: 'Alice Old Name',
-      }).onConflictDoNothing();
+      });
 
       const loginRes = await app.request('/auth/login', { redirect: 'manual' });
       const cookieValue = (loginRes.headers.get('set-cookie') ?? '').split(';')[0]!;
@@ -153,7 +150,7 @@ describe('GET /auth/callback', () => {
         headers: { cookie: cookieValue },
       });
 
-      const [updated] = await db.select().from(users).where(eq(users.id, 'okta-sub-123'));
+      const [updated] = await readUsers({ database: db, id: 'okta-sub-123' });
       expect(updated.displayName).toBe('Alice Tester');   // upserted from claims
     });
   });
@@ -165,7 +162,7 @@ async function withAuthenticatedApp<T>(
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-logout-'));
   try {
     const userId = `logout-user-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: userId,
       email: `${userId}@p.t`,
       displayName: userId,
@@ -201,14 +198,14 @@ describe('POST /auth/logout', () => {
       expect(setCookies).toContain('primer_sid=;');
       expect(setCookies).toContain('Max-Age=0');
 
-      const rows = await db.select().from(sessions).where(eq(sessions.id, sid));
+      const rows = await readSessions({ database: db, id: sid });
       expect(rows).toHaveLength(0);
     });
   });
 
   it('a session due to slide is cleared, not sent again', async () => {
     await withAuthenticatedApp(async (app, { sid }) => {
-      await db.update(sessions).set({ expiresAt: new Date(Date.now() + 24 * 3600_000) }).where(eq(sessions.id, sid));
+      await setSessionExpiresAt({ database: db, sessionId: sid, expiresAt: new Date(Date.now() + 24 * 3600_000) });
       const res = await app.request('/auth/logout', {
         method: 'POST',
         headers: { cookie: `primer_sid=${sid}`, 'x-primer-csrf': '1' },

@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+
+import { readComments, seedCommentRow, seedDocumentRow, seedThreadRow, seedUserRow, seedVersionRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { z } from 'zod';
@@ -9,12 +10,12 @@ import { EventRowDTO } from '@polygonlabs/primer-api-types';
 
 import type {App} from '../test/credentials.ts';
 
-import { db } from '../db/client.ts';
-import { comments, documents, threads, users, versions } from '../db/schema.ts';
 import { MailgunNotifier } from '../notifications/mailgun.ts';
 import { bearer, seedKey, withCredentialApp  } from '../test/credentials.ts';
 import { asUserJson } from '../test/harness.ts';
 import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 const OWNER = 'mock-user-1'; // "Mock User"
 const READER = 'agent-header-reader';
@@ -23,11 +24,11 @@ async function seedDoc(): Promise<{ documentId: string; versionId: string; threa
   const documentId = uuidv7();
   const versionId = uuidv7();
   const threadId = uuidv7();
-  await db.insert(users).values({ id: READER, email: 'reader@x.test', displayName: 'Reader' });
-  await db.insert(documents).values({ id: documentId, title: 'Doc', uploaderId: OWNER });
-  await db.insert(versions).values({ id: versionId, documentId, versionNumber: 1, storageKey: 'k', sizeBytes: 0 });
-  await db.insert(threads).values({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
-  await db.insert(comments).values({ id: uuidv7(), threadId, authorId: READER, body: 'first' });
+  await seedUserRow({ database: db, id: READER, email: 'reader@x.test', displayName: 'Reader' });
+  await seedDocumentRow({ database: db, id: documentId, title: 'Doc', uploaderId: OWNER });
+  await seedVersionRow({ database: db, id: versionId, documentId, versionNumber: 1, storageKey: 'k', sizeBytes: 0 });
+  await seedThreadRow({ database: db, id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
+  await seedCommentRow({ database: db, id: uuidv7(), threadId, authorId: READER, body: 'first' });
   return { documentId, versionId, threadId };
 }
 
@@ -144,7 +145,7 @@ describe('Primer-Agent header', () => {
         expect(res.status).toBe(201);
         const { comment } = (await res.json()) as { comment: CommentDTO };
 
-        const [stored] = await db.select({ via: comments.via }).from(comments).where(eq(comments.id, comment.id));
+        const [stored] = await readComments({ database: db, id: comment.id });
         expect(stored.via?.agent?.label).toBe('Researcher<script>');
 
         await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());

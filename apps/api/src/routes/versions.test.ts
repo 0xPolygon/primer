@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readVersions, seedCollaboratorRow, seedDocumentRow, seedUserRow, seedUserRows, seedVersionRow, setDocumentDeletedAt } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -10,23 +10,24 @@ import { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { documents, versions, users, documentCollaborators } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function seedDocAndVersion(uploaderId: string = 'mock-user-1') {
   const documentId = uuidv7();
   const versionId = uuidv7();
-  await db.insert(documents).values({
+  await seedDocumentRow({ database: db,
     id: documentId,
     title: 'Seed',
     description: null,
     uploaderId,
   });
-  await db.insert(versions).values({
+  await seedVersionRow({ database: db,
     id: versionId,
     documentId,
     versionNumber: 1,
@@ -91,7 +92,7 @@ describe('PATCH /api/versions/:vid', () => {
   it('returns 403 when caller is not the parent doc uploader', async () => {
     await withApp(async (app) => {
       const otherUserId = 'other-user-vn';
-      await db.insert(users).values({ id: otherUserId, email: 'ovn@p.t', displayName: 'OtherVN' }).onConflictDoNothing();
+      await seedUserRow({ database: db, onConflict: 'ignore', id: otherUserId, email: 'ovn@p.t', displayName: 'OtherVN' });
       const { versionId } = await seedDocAndVersion(otherUserId);
 
       const res = await app.request(`/api/versions/${versionId}`, {
@@ -106,7 +107,7 @@ describe('PATCH /api/versions/:vid', () => {
   it('returns 404 when parent doc is soft-deleted', async () => {
     await withApp(async (app) => {
       const { documentId, versionId } = await seedDocAndVersion();
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
 
       const res = await app.request(`/api/versions/${versionId}`, {
         method: 'PATCH',
@@ -139,10 +140,10 @@ async function withMultiUserApp<T>(fn: (app: ReturnType<typeof createApp>) => Pr
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
     }));
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
       { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-    ]).onConflictDoNothing();
+    ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -161,8 +162,8 @@ describe('PATCH /api/versions/:versionId under visibility + collab', () => {
   it('editor collab can edit version note', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -181,8 +182,8 @@ describe('PATCH /api/versions/:versionId under visibility + collab', () => {
   it('responder collab cannot edit version note', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -201,8 +202,8 @@ describe('PATCH /api/versions/:versionId under visibility + collab', () => {
   it('commenter collab cannot edit version note', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      const [v] = await db.select({ id: versions.id }).from(versions).where(eq(versions.documentId, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      const [v] = await readVersions({ database: db, documentId: upload.documentId });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',

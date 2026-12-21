@@ -2,14 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { deleteApiTokens, readApiTokens, readUsers, seedUserRows } from '@primer/db/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import type { CreateTokenResponse } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
@@ -17,6 +15,8 @@ import { asUserJson } from '../test/harness.ts';
 import { getTestDatabase } from '../testing/database.ts';
 import { composeResolvers, makeBearerResolver } from './bearer.ts';
 import { mockMultiResolver } from './resolver.ts';
+
+const db = getTestDatabase();
 
 /**
  * Credential-management routes refuse bearer auth: a token — even an admin's
@@ -68,10 +68,8 @@ function bearerJson(token: string): Record<string, string> {
 }
 
 beforeEach(async () => {
-  await db.delete(apiTokens);
-  await db
-    .insert(users)
-    .values([
+  await deleteApiTokens({ database: db });
+  await seedUserRows({ database: db, rows: [
       {
         id: SERVICE_ACCOUNT_ID,
         email: 'claude-service@polygon.technology',
@@ -79,8 +77,7 @@ beforeEach(async () => {
         isServiceAccount: true,
       },
       { id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID },
-    ])
-    .onConflictDoNothing();
+    ], onConflict: 'ignore' });
 });
 
 describe('session-only routes', () => {
@@ -109,9 +106,9 @@ describe('session-only routes', () => {
       }
 
       // Nothing was minted, created or revoked by the rejected calls.
-      const rows = await db.select().from(apiTokens);
+      const rows = await readApiTokens({ database: db });
       expect(rows.map((r) => r.revokedAt)).toEqual([null]);
-      const accounts = await db.select().from(users).where(eq(users.isServiceAccount, true));
+      const accounts = await readUsers({ database: db, isServiceAccount: true });
       expect(accounts.map((a) => a.id)).toEqual([SERVICE_ACCOUNT_ID]);
     });
   });

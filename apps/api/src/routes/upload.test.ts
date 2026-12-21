@@ -2,19 +2,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readDocuments, readVersions } from '@primer/db/testing';
 import { describe, it, expect } from 'vitest';
 
 import type { UploadResponse } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
-import { db } from '../db/client.ts';
-import { documents, versions } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { STORAGE_POLYFILL_JS } from '../upload/storagePolyfill.ts';
+
+const db = getTestDatabase();
 
 async function withTmpStorage<T>(
   fn: (storage: FilesystemStorage, root: string) => Promise<T>
@@ -49,14 +50,14 @@ describe('POST /api/upload — happy path', () => {
       const body = (await res.json()) as UploadResponse;
       expect(body.url).toBe(`/d/${body.documentId}`);
 
-      const docRows = await db.select().from(documents).where(eq(documents.id, body.documentId));
+      const docRows = await readDocuments({ database: db, id: body.documentId });
       expect(docRows).toHaveLength(1);
       expect(docRows[0]).toMatchObject({
         title: 'My Report',
         uploaderId: 'mock-user-1',
       });
 
-      const versionRows = await db.select().from(versions).where(eq(versions.id, body.versionId));
+      const versionRows = await readVersions({ database: db, id: body.versionId });
       expect(versionRows).toHaveLength(1);
       expect(versionRows[0]).toMatchObject({
         documentId: body.documentId,
@@ -161,10 +162,10 @@ describe('POST /api/upload — markdown', () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as UploadResponse;
 
-      const docRows = await db.select().from(documents).where(eq(documents.id, body.documentId));
+      const docRows = await readDocuments({ database: db, id: body.documentId });
       expect(docRows[0].title).toBe('My Title');
 
-      const versionRows = await db.select().from(versions).where(eq(versions.id, body.versionId));
+      const versionRows = await readVersions({ database: db, id: body.versionId });
       const stream = await storage.get(versionRows[0].storageKey);
       const reader = stream.getReader();
       let combined = '';

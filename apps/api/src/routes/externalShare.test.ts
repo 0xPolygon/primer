@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readExternalViews, seedExternalRecipientRow, seedExternalShareRow, setShareRevokedAt } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 // apps/api/src/routes/externalShare.test.ts
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -10,17 +10,16 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import type {NotifyExternalOtpArgs, NotifyExternalFirstViewArgs} from '../notifications/notifier.ts';
 
 import { createApp } from '../app.ts';
-import { db } from '../db/client.ts';
-import {
-  externalShares, externalRecipients, externalViews,
-} from '../db/schema.ts';
 import { generateShareToken } from '../external/tokens.ts';
 import { _resetRateLimiterForTests } from '../lib/rateLimiter.ts';
 import { NoopNotifier   } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { CSRF_HEADERS } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { ARTIFACT_CSP } from './versionContent.ts';
+
+const db = getTestDatabase();
 
 class CaptureNotifier extends NoopNotifier {
   override readonly emailEnabled = true;
@@ -54,12 +53,12 @@ async function fixture(opts: { publish?: boolean } = {}): Promise<Fixture> {
   const { documentId, versionId } = (await up.json()) as { documentId: string; versionId: string };
   const shareToken = generateShareToken();
   const shareId = uuidv7();
-  await db.insert(externalShares).values({
+  await seedExternalShareRow({ database: db,
     id: shareId, documentId, shareToken, createdBy: 'mock-user-1',
     publishedVersionId: opts.publish === false ? null : versionId,
   });
   const recipientId = uuidv7();
-  await db.insert(externalRecipients).values({
+  await seedExternalRecipientRow({ database: db,
     id: recipientId, shareId, email: 'client@example.com', addedBy: 'mock-user-1',
     expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
   });
@@ -180,7 +179,7 @@ describe('external share public routes', () => {
       expect(content.headers.get('cache-control')).toBe('private, no-store');
       expect(await content.text()).toContain('<h1>External Deck</h1>');
 
-      const views = await db.select().from(externalViews).where(eq(externalViews.recipientId, f.recipientId));
+      const views = await readExternalViews({ database: db, recipientId: f.recipientId });
       expect(views.length).toBe(1);
       expect(views[0].versionId).toBe(f.versionId);
       expect(f.notifier.firstViews.length).toBe(1);
@@ -188,7 +187,7 @@ describe('external share public routes', () => {
 
       // Second view: another audit row, but no second first-view notification.
       await f.app.request(`/api/share/${f.shareToken}/content`, { headers: { cookie } });
-      expect((await db.select().from(externalViews).where(eq(externalViews.recipientId, f.recipientId))).length).toBe(2);
+      expect((await readExternalViews({ database: db, recipientId: f.recipientId })).length).toBe(2);
       expect(f.notifier.firstViews.length).toBe(1);
     } finally { await rm(f.root, { recursive: true, force: true }); }
   });
@@ -228,8 +227,7 @@ describe('external share public routes', () => {
     const f = await fixture();
     try {
       const cookie = await authenticate(f);
-      await db.update(externalShares).set({ revokedAt: new Date() })
-        .where(eq(externalShares.shareToken, f.shareToken));
+      await setShareRevokedAt({ database: db, shareToken: f.shareToken, revokedAt: new Date() });
       const res = await f.app.request(`/api/share/${f.shareToken}/content`, { headers: { cookie } });
       expect(res.status).toBe(302);
     } finally { await rm(f.root, { recursive: true, force: true }); }

@@ -3,11 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { seedSessionRow, seedUserRow } from '@primer/db/testing';
 import { afterEach, beforeEach, expect } from 'vitest';
 
 import { createApp } from '../../app.ts';
-import { db } from '../../db/client.ts';
-import { sessions, users } from '../../db/schema.ts';
 import { NoopNotifier } from '../../notifications/notifier.ts';
 import { FilesystemStorage } from '../../storage/filesystem.ts';
 import { testAppDeps } from '../../test/appDeps.ts';
@@ -15,6 +14,8 @@ import { getTestDatabase } from '../../testing/database.ts';
 import { composeResolvers, makeBearerResolver } from '../bearer.ts';
 import { makeOktaResolver } from '../resolver.ts';
 import { makeOAuthBearerResolver } from './bearer.ts';
+
+const db = getTestDatabase();
 
 export const ISSUER = 'http://localhost:5173';
 export const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
@@ -45,9 +46,9 @@ export async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
 export async function seedSession(): Promise<{ userId: string; sid: string; email: string }> {
   const userId = `u-${randomBytes(4).toString('hex')}`;
   const email = `${userId}@x.test`;
-  await db.insert(users).values({ id: userId, email, displayName: userId });
+  await seedUserRow({ database: db, id: userId, email, displayName: userId });
   const sid = `s-${randomBytes(16).toString('hex')}`;
-  await db.insert(sessions).values({ id: sid, userId, expiresAt: new Date(Date.now() + 24 * 3600 * 1000) });
+  await seedSessionRow({ database: db, id: sid, userId, expiresAt: new Date(Date.now() + 24 * 3600 * 1000) });
   return { userId, sid, email };
 }
 

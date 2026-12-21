@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readDocumentFolders, seedCollaboratorRow, seedUserRows, setDocumentDeletedAt, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -12,12 +12,13 @@ import type { Notifier } from '../notifications/notifier.ts';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { users, documents, documentCollaborators, documentFolders } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
 import { testAppDeps } from '../test/appDeps.ts';
 import { asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { uploadFixture } from './upload.testlib.ts';
+
+const db = getTestDatabase();
 
 class NullNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -35,13 +36,10 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
       notifier: new NullNotifier(),
       userResolver: mockMultiResolver,
     }));
-    await db
-      .insert(users)
-      .values([
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -69,7 +67,7 @@ describe('PUT /api/documents/:docId/folder', () => {
       });
       expect(res.status).toBe(204);
 
-      const rows = await db.select().from(documentFolders).where(eq(documentFolders.userId, 'mock-user-1'));
+      const rows = await readDocumentFolders({ database: db, userId: 'mock-user-1' });
       expect(rows).toHaveLength(1);
       expect(rows[0].folderId).toBe(folderId);
       expect(rows[0].documentId).toBe(upload.documentId);
@@ -92,7 +90,7 @@ describe('PUT /api/documents/:docId/folder', () => {
         body: JSON.stringify({ folderId: second }),
       });
       expect(res.status).toBe(204);
-      const rows = await db.select().from(documentFolders).where(eq(documentFolders.userId, 'mock-user-1'));
+      const rows = await readDocumentFolders({ database: db, userId: 'mock-user-1' });
       expect(rows).toHaveLength(1);
       expect(rows[0].folderId).toBe(second);
     });
@@ -113,7 +111,7 @@ describe('PUT /api/documents/:docId/folder', () => {
         body: JSON.stringify({ folderId: null }),
       });
       expect(res.status).toBe(204);
-      const rows = await db.select().from(documentFolders).where(eq(documentFolders.userId, 'mock-user-1'));
+      const rows = await readDocumentFolders({ database: db, userId: 'mock-user-1' });
       expect(rows).toHaveLength(0);
     });
   });
@@ -134,7 +132,7 @@ describe('PUT /api/documents/:docId/folder', () => {
   it('404 when caller cannot read the doc (private, not owner, not collaborator)', async () => {
     await withApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
       const folderId = await makeFolder(app, 'mock-user-2', 'Research');
       const res = await app.request(`/api/documents/${upload.documentId}/folder`, {
         method: 'PUT',
@@ -148,17 +146,16 @@ describe('PUT /api/documents/:docId/folder', () => {
   it('works for a collaborator on a private doc', async () => {
     await withApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
-      const [{ id: collabId }] = await db
-        .insert(documentCollaborators)
-        .values({
-          id: uuidv7(),
-          documentId: upload.documentId,
-          userId: 'mock-user-2',
-          role: 'commenter',
-          grantedBy: 'mock-user-1',
-        })
-        .returning({ id: documentCollaborators.id });
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
+      const collabId = uuidv7();
+      await seedCollaboratorRow({
+        database: db,
+        id: collabId,
+        documentId: upload.documentId,
+        userId: 'mock-user-2',
+        role: 'commenter',
+        grantedBy: 'mock-user-1',
+      });
       expect(collabId).toBeTruthy();
       const folderId = await makeFolder(app, 'mock-user-2', 'Research');
       const res = await app.request(`/api/documents/${upload.documentId}/folder`, {
@@ -180,16 +177,10 @@ describe('PUT /api/documents/:docId/folder', () => {
         body: JSON.stringify({ folderId }),
       });
       // soft-delete
-      await db
-        .update(documents)
-        .set({ deletedAt: new Date() })
-        .where(eq(documents.id, upload.documentId));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: new Date() });
       // restore
-      await db
-        .update(documents)
-        .set({ deletedAt: null })
-        .where(eq(documents.id, upload.documentId));
-      const rows = await db.select().from(documentFolders).where(eq(documentFolders.userId, 'mock-user-1'));
+      await setDocumentDeletedAt({ database: db, documentId: upload.documentId, deletedAt: null });
+      const rows = await readDocumentFolders({ database: db, userId: 'mock-user-1' });
       expect(rows).toHaveLength(1);
       expect(rows[0].folderId).toBe(folderId);
     });
