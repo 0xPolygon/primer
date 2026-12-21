@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { ReturnTo } from './reads.js';
+
 /**
  * The sign-in state the server keeps in a short-lived cookie between
  * `/auth/login` and `/auth/callback`. The server writes it and reads it back,
@@ -11,7 +13,7 @@ export const AuthStateCookie = z.object({
   state: z.string(),
   nonce: z.string(),
   codeVerifier: z.string(),
-  returnTo: z.string()
+  returnTo: z.string().pipe(ReturnTo)
 });
 
 export type AuthStateCookie = z.infer<typeof AuthStateCookie>;

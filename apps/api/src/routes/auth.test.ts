@@ -249,6 +249,7 @@ describe('GET /auth/login return_to', () => {
         ['?return_to=%2F%2Fevil.example%2Fx', '/'],
         ['?return_to=https%3A%2F%2Fevil.example%2F', '/'],
         ['?return_to=d%2Fabc', '/'],
+        ['?return_to=%2F%5Cevil.example', '/'],
       ];
       for (const [query, returnTo] of cases) {
         const res = await app.request(`/auth/login${query}`, { redirect: 'manual' });
