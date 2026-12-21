@@ -8,7 +8,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 // image's write and read paths reach GCS. Nothing here imports the app: the
 // API token is seeded straight into the image's database (the only way in
 // without an Okta login), and the object is read back from the emulator
-// directly so a filesystem fallback could not pass.
+// directly so a filesystem fallback could not pass. The key holds exactly the
+// two scopes the test uses, documents:write to upload and documents:read to
+// read the content back, because a key with no scopes is refused.
 //
 // The SMOKE_* overrides exist for the local simulation, where the test runner
 // reaches Postgres and the emulator on different hosts than the container does.
@@ -32,8 +34,8 @@ describe.skipIf(!gcsMode)('container storage (GCS emulator)', () => {
     token = `primer_pat_${random}`;
     await sql`insert into users (id, email, display_name) values (${userId}, ${`${userId}@smoke.invalid`}, 'GCS smoke')`;
     await sql`
-      insert into api_tokens (id, user_id, name, token_hash, token_prefix)
-      values (${randomUUID()}, ${userId}, 'gcs smoke', ${createHash('sha256').update(token).digest('hex')}, ${random.slice(0, 8)})
+      insert into api_tokens (id, user_id, name, token_hash, token_prefix, scopes)
+      values (${randomUUID()}, ${userId}, 'gcs smoke', ${createHash('sha256').update(token).digest('hex')}, ${random.slice(0, 8)}, array['documents:read', 'documents:write'])
     `;
   });
 
