@@ -36,7 +36,9 @@ migrations the way we meant it to?
    `VOLATILE`, which change because time passes or a key was used; each entry says why. If
    they are not equal, the run stops with "the reads are not stable" before the upgrade.
 6. It stops the old version and starts this branch's image on the same database. The image's
-   start command runs the migrations, exactly as a deploy does; nothing in the test runs SQL.
+   start command runs the migrations, exactly as a deploy does; the test runs no SQL against
+   Primer's data, and the one statement it does run (through `docker exec`) only creates the
+   empty database for the last step.
 7. It answers the same reads again, as the same people with the sessions they made on the old
    version (see "Credential probes"). The differences between the last old answers and the new
    ones must equal the table: a difference that no row lists fails the run, and so does a row
