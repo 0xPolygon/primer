@@ -16,6 +16,7 @@
     "db:purge": "tsx src/jobs/purge-cli.ts",
     "provision": "tsx src/jobs/provision-cli.ts",
     "test:image": "vitest run --config vitest.image.config.ts",
+    "test:upgrade": "tsc -p image-tests/upgrade/tsconfig.json && vitest run --config vitest.upgrade.config.ts",
     "test:browser": "vitest run --config vitest.browser.config.ts"
   },
   "dependencies": {
