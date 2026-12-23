@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import { sql } from 'drizzle-orm';
+import { deleteOAuthAccessTokens, deleteOAuthAuthorizationCodes, deleteOAuthClients, deleteOAuthRefreshTokens, deleteUsersByIdPrefix, readOAuthAccessTokens, readOAuthAuthorizationCodes, readOAuthGrants, readOAuthRefreshTokens, seedOAuthAuthorizationCodeRow, seedUserRow } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -9,35 +9,31 @@ import { expandConsent } from '@polygonlabs/primer-api-types';
 
 import type {OAuthClientRow} from './clients.ts';
 
-import { db } from '../../db/client.ts';
-import {
-  oauthAccessTokens,
-  oauthAuthorizationCodes,
-  oauthClients,
-  oauthRefreshTokens,
-  users,
-} from '../../db/schema.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { createClient  } from './clients.ts';
 import { createGrant, narrowGrant } from './grants.ts';
 import { registerOAuthTokenRoute } from './token.ts';
 import { hashHex } from './tokens.ts';
 
+const db = getTestDatabase();
+
 const REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 
 function makeApp(): Hono {
   const app = new Hono();
-  registerOAuthTokenRoute(app, { issuer: 'http://localhost:5173' });
+  registerOAuthTokenRoute(app, { issuer: 'http://localhost:5173', db: getTestDatabase() });
   return app;
 }
 
 async function seedUser(): Promise<string> {
   const id = `u-${Math.random().toString(36).slice(2, 8)}`;
-  await db.insert(users).values({ id, email: `${id}@x.test`, displayName: id });
+  await seedUserRow({ database: db, id, email: `${id}@x.test`, displayName: id });
   return id;
 }
 
 async function seedClient(): Promise<OAuthClientRow> {
   return createClient({
+    clients: getTestDatabase().oauth.clients,
     clientName: 'Claude',
     redirectUris: [REDIRECT_URI],
     grantTypes: ['authorization_code', 'refresh_token'],
@@ -57,8 +53,8 @@ async function seedAuthCode(
 ): Promise<{ code: string }> {
   const code = randomBytes(32).toString('base64url');
   const scopes = expandConsent('primer')!;
-  const grant = await createGrant({ userId, clientId, label: 'Claude', scopes, resourcePath: '/mcp' });
-  await db.insert(oauthAuthorizationCodes).values({
+  const grant = await createGrant({ grants: getTestDatabase().oauth.grants, userId, clientId, label: 'Claude', scopes, resourcePath: '/mcp' });
+  await seedOAuthAuthorizationCodeRow({ database: db,
     id: uuidv7(),
     codeHash: hashHex(code),
     userId,
@@ -74,11 +70,11 @@ async function seedAuthCode(
 }
 
 beforeEach(async () => {
-  await db.delete(oauthAccessTokens);
-  await db.delete(oauthRefreshTokens);
-  await db.delete(oauthAuthorizationCodes);
-  await db.delete(oauthClients);
-  await db.execute(sql`DELETE FROM users WHERE id LIKE 'u-%' OR id LIKE 'mcp-%'`);
+  await deleteOAuthAccessTokens({ database: db });
+  await deleteOAuthRefreshTokens({ database: db });
+  await deleteOAuthAuthorizationCodes({ database: db });
+  await deleteOAuthClients({ database: db });
+  await deleteUsersByIdPrefix({ database: db, prefixes: ['u-', 'mcp-'] });
 });
 
 describe('POST /oauth/token — grant_type=authorization_code', () => {
@@ -108,10 +104,8 @@ describe('POST /oauth/token — grant_type=authorization_code', () => {
     expect(json.expires_in).toBe(3600);
     expect(json.scope).toBe('read write share');
 
-    const consumed = (await db.execute(sql`
-      SELECT consumed_at FROM oauth_authorization_codes WHERE code_hash = ${hashHex(code)}
-    `)) as unknown as { consumed_at: Date | null }[];
-    expect(consumed[0].consumed_at).not.toBeNull();
+    const consumed = await readOAuthAuthorizationCodes({ database: db, codeHash: hashHex(code) });
+    expect(consumed[0].consumedAt).not.toBeNull();
   });
 
   it('returns invalid_grant for a consumed code', async () => {
@@ -248,10 +242,8 @@ describe('POST /oauth/token — grant_type=refresh_token', () => {
 
   it('reports the fine scopes a narrowed grant kept on a refresh', async () => {
     const { client, userId, refresh } = await issueInitialTokens();
-    const [{ id }] = (await db.execute(
-      sql`SELECT id FROM oauth_consents WHERE user_id = ${userId} AND client_id = ${client.clientId}`,
-    )) as unknown as { id: string }[];
-    expect(await narrowGrant(userId, id, ['documents:read'])).toBe('ok');
+    const [{ id }] = await readOAuthGrants({ database: db, userId, clientId: client.clientId });
+    expect(await narrowGrant({ grants: getTestDatabase().oauth.grants, userId, grantId: id, scopes: ['documents:read'] })).toBe('ok');
     const res = await makeApp().request('/oauth/token', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -287,8 +279,14 @@ describe('POST /oauth/token — grant_type=refresh_token', () => {
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: token, client_id: client.clientId }).toString(),
       });
-    const count = async (table: 'oauth_consents' | 'oauth_access_tokens' | 'oauth_refresh_tokens') =>
-      ((await db.execute(sql`SELECT COUNT(*)::int AS n FROM ${sql.identifier(table)} WHERE user_id = ${userId}`)) as unknown as { n: number }[])[0].n;
+    const count = async (table: 'oauth_consents' | 'oauth_access_tokens' | 'oauth_refresh_tokens') => {
+      const rows = {
+        oauth_consents: readOAuthGrants,
+        oauth_access_tokens: readOAuthAccessTokens,
+        oauth_refresh_tokens: readOAuthRefreshTokens,
+      }[table];
+      return (await rows({ database: db, userId })).length;
+    };
     // First refresh — rotates the presented token.
     const first = await refreshWith(refresh);
     expect(first.status).toBe(200);

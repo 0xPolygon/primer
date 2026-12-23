@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq, sql as drizzleSql } from 'drizzle-orm';
+import { readCollaborators, seedCollaboratorRow, seedUserRow, seedUserRows, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -12,12 +12,14 @@ import type { Notifier, NotifyCommentArgs, NotifyCollaboratorAddedArgs } from '.
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { documents, documentCollaborators, users } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { uploadFixture } from './upload.testlib.ts';
+
+const db = getTestDatabase();
 
 class SpyNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -35,19 +37,16 @@ async function withMultiUserApp<T>(
   const root = await mkdtemp(join(tmpdir(), 'primer-collabroutes-'));
   try {
     const notifier = new SpyNotifier();
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier,
       userResolver: mockMultiResolver,
-    });
-    await db
-      .insert(users)
-      .values([
+    }));
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
         { id: 'mock-user-3', email: 'three@p.t', displayName: 'User Three' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     return await fn(app, notifier);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -82,7 +81,7 @@ describe('GET /api/documents/:docId/collaborators', () => {
   it('stranger on private doc: 404', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
       const res = await app.request(
         `/api/documents/${upload.documentId}/collaborators`,
         { headers: asUser('mock-user-2') },
@@ -94,7 +93,7 @@ describe('GET /api/documents/:docId/collaborators', () => {
   it('returns rows with displayName joined', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(),
         documentId: upload.documentId,
         userId: 'mock-user-2',
@@ -203,7 +202,7 @@ describe('POST /api/documents/:docId/collaborators', () => {
   it('commenter allowed under private visibility', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
       const res = await app.request(
         `/api/documents/${upload.documentId}/collaborators`,
         {
@@ -237,7 +236,7 @@ describe('POST /api/documents/:docId/collaborators', () => {
   it('owner adds responder under private: 201', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
       const res = await app.request(
         `/api/documents/${upload.documentId}/collaborators`,
         {
@@ -343,8 +342,8 @@ describe('PATCH /api/documents/:docId/collaborators/:userId', () => {
   it('owner changes role: 200', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, upload.documentId));
-      await db.insert(documentCollaborators).values({
+      await setDocumentVisibility({ database: db, documentId: upload.documentId, visibility: 'private' });
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2',
         role: 'commenter', grantedBy: 'mock-user-1',
       });
@@ -365,7 +364,7 @@ describe('PATCH /api/documents/:docId/collaborators/:userId', () => {
   it('non-owner: 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2',
         role: 'editor', grantedBy: 'mock-user-1',
       });
@@ -384,7 +383,7 @@ describe('PATCH /api/documents/:docId/collaborators/:userId', () => {
   it('invalid_role_for_visibility (400) when changing to commenter under org', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2',
         role: 'editor', grantedBy: 'mock-user-1',
       });
@@ -405,7 +404,7 @@ describe('PATCH /api/documents/:docId/collaborators/:userId', () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
       // A commenter row left over from a private→org visibility flip.
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2',
         role: 'commenter', grantedBy: 'mock-user-1',
       });
@@ -425,7 +424,7 @@ describe('PATCH /api/documents/:docId/collaborators/:userId', () => {
   it('PATCH responder to commenter under org: 400 invalid_role_for_visibility', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2',
         role: 'responder', grantedBy: 'mock-user-1',
       });
@@ -462,7 +461,7 @@ describe('DELETE /api/documents/:docId/collaborators/:userId', () => {
   it('owner removes: 204', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2',
         role: 'editor', grantedBy: 'mock-user-1',
       });
@@ -471,9 +470,7 @@ describe('DELETE /api/documents/:docId/collaborators/:userId', () => {
         { method: 'DELETE', headers: asUser('mock-user-1') },
       );
       expect(res.status).toBe(204);
-      const rows = await db.select().from(documentCollaborators).where(
-        drizzleSql`document_id = ${upload.documentId} AND user_id = 'mock-user-2'`,
-      );
+      const rows = await readCollaborators({ database: db, documentId: upload.documentId, userId: 'mock-user-2' });
       expect(rows).toHaveLength(0);
     });
   });
@@ -481,7 +478,7 @@ describe('DELETE /api/documents/:docId/collaborators/:userId', () => {
   it('non-owner: 403', async () => {
     await withMultiUserApp(async (app) => {
       const upload = await uploadFixture(app);
-      await db.insert(documentCollaborators).values({
+      await seedCollaboratorRow({ database: db,
         id: uuidv7(), documentId: upload.documentId, userId: 'mock-user-2',
         role: 'editor', grantedBy: 'mock-user-1',
       });
@@ -508,7 +505,7 @@ describe('DELETE /api/documents/:docId/collaborators/:userId', () => {
 describe('adding a collaborator by email', () => {
   it('needs users:read to find the person by email', async () => {
     await withCredentialApp(async (app) => {
-      await db.insert(users).values({ id: 'collab-by-email', email: 'pat@polygon.technology', displayName: 'Pat' });
+      await seedUserRow({ database: db, id: 'collab-by-email', email: 'pat@polygon.technology', displayName: 'Pat' });
       const { documentId } = await uploadFixture(app);
       const manageOnly = await seedKey('mock-user-1', 'padd', ['collaborators:manage']);
 

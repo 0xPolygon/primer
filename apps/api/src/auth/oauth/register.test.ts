@@ -1,19 +1,21 @@
+import { deleteOAuthClients } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import { db } from '../../db/client.ts';
-import { oauthClients } from '../../db/schema.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { registerOAuthRegistrationRoute } from './register.ts';
 import { withHostedPlatform } from './testlib.ts';
 
+const db = getTestDatabase();
+
 async function makeApp(): Promise<Hono> {
   const app = new Hono();
-  registerOAuthRegistrationRoute(app);
+  registerOAuthRegistrationRoute(app, { db: getTestDatabase() });
   return app;
 }
 
 beforeEach(async () => {
-  await db.delete(oauthClients);
+  await deleteOAuthClients({ database: db });
 });
 
 describe('POST /oauth/register', () => {

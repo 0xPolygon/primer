@@ -9,8 +9,6 @@ import { UploadForm } from '@polygonlabs/primer-api-types';
 import type { AppVariables, AppDeps } from '../app.ts';
 
 import { insufficientScope, tokenScopes } from '../auth/scopes.ts';
-import { documents, versions } from '../db/schema.ts';
-import { transactionWithRecord } from '../lib/events.ts';
 import { resolveCreateVisibility } from '../lib/permissions.ts';
 import { validate } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
@@ -100,23 +98,16 @@ export function registerUploadRoute(
     await deps.storage.put(storageKey, transformedBytes);
 
     try {
-      await transactionWithRecord(user, async (tx, record) => {
-        await tx.insert(documents).values({
-          id: documentId,
-          title: validated.title,
-          description: validated.description,
-          uploaderId: user.id,
-          visibility,
-        });
-        await tx.insert(versions).values({
-          id: versionId,
-          documentId,
-          versionNumber: 1,
-          storageKey,
-          sizeBytes: transformedBytes.byteLength,
-          versionNote: null,
-        });
-        record({ documentId, versionId, type: 'document-created', payload: { title: validated.title, visibility } });
+      await deps.db.documents.createWithFirstVersion({
+        documentId,
+        versionId,
+        title: validated.title,
+        description: validated.description,
+        uploaderId: user.id,
+        visibility,
+        storageKey,
+        sizeBytes: transformedBytes.byteLength,
+        author: user,
       });
     } catch (err) {
       logger.warn({ err, storageKey }, 'db insert failed; attempting compensating delete');

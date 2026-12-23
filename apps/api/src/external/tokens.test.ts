@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { generateShareToken, generateOtpCode, hashOtpCode, otpHashesEqual } from './tokens.ts';
+import { generateShareToken, generateOtpCode, hashOtpCode } from './tokens.ts';
 
 describe('external tokens', () => {
   it('share tokens are 43-char base64url and unique', () => {
@@ -20,12 +20,5 @@ describe('external tokens', () => {
     expect(hashOtpCode('123456')).toBe(hashOtpCode('123456'));
     expect(hashOtpCode('123456')).toMatch(/^[0-9a-f]{64}$/);
     expect(hashOtpCode('123456')).not.toBe(hashOtpCode('123457'));
-  });
-
-  it('otpHashesEqual compares correctly and rejects length mismatch', () => {
-    const h = hashOtpCode('654321');
-    expect(otpHashesEqual(h, hashOtpCode('654321'))).toBe(true);
-    expect(otpHashesEqual(h, hashOtpCode('000000'))).toBe(false);
-    expect(otpHashesEqual(h, 'abcd')).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+
+import { seedUserRows, setUserProfile } from '@primer/db/testing';
 import { describe, it, expect } from 'vitest';
 
 import type {EventRowDTO, EventsListResponse, PrimerEventType, UploadResponse} from '@polygonlabs/primer-api-types';
@@ -15,11 +16,12 @@ import {
 import type {App} from './credentials.ts';
 
 import { ROUTE_SCOPES } from '../auth/scopes.ts';
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
 import { TOOL_NAMES } from '../mcp/tools.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp  } from './credentials.ts';
 import { asUser, asUserJson } from './harness.ts';
+
+const db = getTestDatabase();
 
 /**
  * D7: every write a token can make leaves a record of which authorization
@@ -272,10 +274,10 @@ function requiredWrites(): string[] {
 }
 
 async function seedPeople(): Promise<void> {
-  await db.insert(users).values([
+  await seedUserRows({ database: db, rows: [
     { id: OWNER, email: 'prov-owner@x.test', displayName: 'Owner' },
     { id: PEER, email: 'prov-peer@x.test', displayName: 'Peer' },
-  ]);
+  ] });
 }
 
 describe('write record coverage (D7)', () => {
@@ -365,10 +367,10 @@ describe('write record coverage (D7)', () => {
     await seedPeople();
     const ACTOR = 'prov-actor';
     const COMMENTER = 'prov-commenter';
-    await db.insert(users).values([
+    await seedUserRows({ database: db, rows: [
       { id: ACTOR, email: 'prov-actor@x.test', displayName: 'Actor' },
       { id: COMMENTER, email: 'prov-commenter@x.test', displayName: 'Commenter' },
-    ]);
+    ] });
     await withCredentialApp(async (app) => {
       const owner = asUserJson(OWNER);
       const res = await ok(app.request('/api/upload', { method: 'POST', headers: noJson(owner), body: form('Plan') }));
@@ -383,7 +385,7 @@ describe('write record coverage (D7)', () => {
       await json(app, owner, 'POST', `/api/documents/${d}/collaborators`, { userId: PEER, role: 'commenter' });
       await json(app, owner, 'PATCH', `/api/documents/${d}/collaborators/${PEER}`, { role: 'responder' });
       // The peer's row changes afterwards: the record keeps what was true then.
-      await db.update(users).set({ email: 'renamed@x.test', displayName: 'Renamed' }).where(eq(users.id, PEER));
+      await setUserProfile({ database: db, userId: PEER, email: 'renamed@x.test', displayName: 'Renamed' });
       await json(app, owner, 'DELETE', `/api/documents/${d}/collaborators/${PEER}`);
       await json(app, owner, 'POST', `/api/documents/${d}/external-share`, {});
       const added = await json(app, owner, 'POST', `/api/documents/${d}/external-share/recipients`, { email: 'guest@outside.test' });

@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 
 import type { ApiTokenScope } from '@polygonlabs/primer-api-types';
 
-import { bundleOf, canonicalScopes, isApiTokenScope } from '@polygonlabs/primer-api-types';
+import { bundleOf } from '@polygonlabs/primer-api-types';
 
 import type { AppVariables } from '../app.ts';
 
@@ -121,15 +121,6 @@ const COMPILED = ROUTE_SCOPES.map((r) => ({ ...r, re: compile(r.path) }));
 export function findScopedRoute(method: string, path: string): ScopedRoute | undefined {
   const m = method === 'HEAD' ? 'GET' : method;
   return COMPILED.find((r) => r.method === m && r.re.test(path));
-}
-
-/**
- * The fine scopes a stored credential holds, in canonical order. Unknown
- * names are dropped; an empty result means the credential is refused (the
- * resolvers return null), never read as access.
- */
-export function parseStoredScopes(raw: unknown): ApiTokenScope[] {
-  return Array.isArray(raw) ? canonicalScopes(raw.filter(isApiTokenScope)) : [];
 }
 
 /** The request's bearer scopes, or null for a browser session (or mock auth). */

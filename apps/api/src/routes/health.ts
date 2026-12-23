@@ -1,26 +1,21 @@
 import type { Hono } from 'hono';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 
-import { sql } from '../db/client.ts';
 import { logger } from '../logger.ts';
 
 const READY_TIMEOUT_MS = 2_000;
 
 export type DatabaseCheck = () => Promise<void>;
 
-async function checkDatabase(): Promise<void> {
-  await sql`select 1`;
-}
-
 // /api/health is cheap liveness: the process is up. /api/ready is readiness:
 // it can reach the database. On Railway, health alone kept reporting ok after
 // the DB password was rotated and every real request was failing.
 export function registerHealthRoutes(
   app: Hono<{ Variables: AppVariables }>,
-  deps: { checkDatabase?: DatabaseCheck } = {},
+  deps: AppDeps,
 ): void {
-  const check = deps.checkDatabase ?? checkDatabase;
+  const check = deps.checkDatabase ?? (() => deps.db.ping());
 
   app.get('/api/health', (c) => c.json({ ok: true }));
 

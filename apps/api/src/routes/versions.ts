@@ -1,23 +1,15 @@
 import type { Hono } from 'hono';
 import type { z } from 'zod';
 
-import { and, eq, sql } from 'drizzle-orm';
-
 import type { VersionSummaryDTO } from '@polygonlabs/primer-api-types';
 
 import { VersionPatchRequest } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
-import { db } from '../db/client.ts';
-import { documents, versions } from '../db/schema.ts';
-import { transactionWithRecord } from '../lib/events.ts';
-import {
-  canRead, canEdit, effectiveRole, loadCollaboratorRole
-
-} from '../lib/permissions.ts';
+import { canRead, canEdit, effectiveRole } from '../lib/permissions.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 
 // What a refused note edit receives: the literals the route has always sent.
@@ -35,7 +27,7 @@ function noteRefusal(error: z.ZodError): Refusal {
   return issue.code === 'invalid_type' ? NOTE_NOT_STRING : NOTE_TOO_LONG;
 }
 
-export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>, deps: AppDeps): void {
   app.patch('/api/versions/:versionId', async (c) => {
     const versionId = c.req.param('versionId');
     const user = c.get('user');
@@ -44,22 +36,11 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): v
     if (!parsed.ok) return parsed.response;
     const { versionNote } = parsed.data;
 
-    const [row] = await db
-      .select({
-        versionId: versions.id,
-        versionNumber: versions.versionNumber,
-        documentId: versions.documentId,
-        uploaderId: documents.uploaderId,
-        visibility: documents.visibility,
-        docDeletedAt: documents.deletedAt,
-      })
-      .from(versions)
-      .innerJoin(documents, eq(documents.id, versions.documentId))
-      .where(eq(versions.id, versionId));
+    const row = await deps.db.versions.findWithDocument({ versionId });
     if (!row) return c.json({ error: 'not_found' }, 404);
-    if (row.docDeletedAt !== null) return c.json({ error: 'not_found' }, 404);
+    if (row.documentDeletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(row.documentId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: row.documentId, userId: user.id });
     const eff = effectiveRole(
       { uploaderId: row.uploaderId, visibility: row.visibility as Visibility },
       user.id,
@@ -68,25 +49,17 @@ export function registerVersionRoutes(app: Hono<{ Variables: AppVariables }>): v
     if (!canRead(row.visibility as Visibility, eff)) return c.json({ error: 'not_found' }, 404);
     if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
 
-    await transactionWithRecord(user, async (tx, record) => {
-      const changed = await tx
-        .update(versions)
-        .set({ versionNote })
-        .where(and(eq(versions.id, versionId), sql`${versions.versionNote} IS DISTINCT FROM ${versionNote}`))
-        .returning({ id: versions.id });
-      if (changed.length > 0) record({ documentId: row.documentId, versionId, type: 'version-note-updated', payload: { versionNumber: row.versionNumber, note: versionNote } });
+    await deps.db.versions.updateNote({
+      versionId,
+      documentId: row.documentId,
+      versionNumber: row.versionNumber,
+      versionNote,
+      author: user,
     });
 
-    const [updated] = await db
-      .select({
-        id: versions.id,
-        versionNumber: versions.versionNumber,
-        versionNote: versions.versionNote,
-        sizeBytes: versions.sizeBytes,
-        createdAt: versions.createdAt,
-      })
-      .from(versions)
-      .where(eq(versions.id, versionId));
+    const updated = await deps.db.versions.findSummary({ versionId });
+    // Updated a moment ago; a row gone since is a server error, as it always was.
+    if (!updated) throw new Error(`version ${versionId} vanished after its update`);
 
     const dto: VersionSummaryDTO = {
       id: updated.id,

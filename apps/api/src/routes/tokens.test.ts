@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { deleteApiTokens, readApiTokens, seedApiTokenRow, seedUserRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach } from 'vitest';
 
@@ -14,20 +14,22 @@ import { createApp } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { generateToken } from '../auth/tokens.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-tokens-test-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
-    });
+      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -44,11 +46,11 @@ async function withBearerOnlyApp<T>(
 ): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-tokens-bearer-test-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: makeBearerResolver(),
-    });
+      userResolver: makeBearerResolver({ db: getTestDatabase() }),
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -58,7 +60,7 @@ async function withBearerOnlyApp<T>(
 async function seedUser(
   id: string = `tokens-user-${Math.random().toString(36).slice(2, 8)}`
 ): Promise<string> {
-  await db.insert(users).values({
+  await seedUserRow({ database: db,
     id,
     email: `${id}@polygon.technology`,
     displayName: id,
@@ -80,7 +82,7 @@ async function seedToken(
 ): Promise<{ id: string; token: string; tokenPrefix: string }> {
   const id = uuidv7();
   const minted = generateToken();
-  await db.insert(apiTokens).values({
+  await seedApiTokenRow({ database: db,
     id,
     userId: opts.userId,
     name: opts.name ?? 'test token',
@@ -97,7 +99,7 @@ async function seedToken(
 
 beforeEach(async () => {
   // Clear api_tokens between tests for clean state.
-  await db.delete(apiTokens);
+  await deleteApiTokens({ database: db });
 });
 
 describe('GET /api/tokens', () => {
@@ -210,7 +212,7 @@ describe('DELETE /api/tokens/:id', () => {
     });
 
     // DB row has revoked_at set.
-    const rows = await db.select().from(apiTokens).where(eq(apiTokens.id, t.id));
+    const rows = await readApiTokens({ database: db, id: t.id });
     expect(rows).toHaveLength(1);
     expect(rows[0].revokedAt).not.toBeNull();
   });
@@ -228,7 +230,7 @@ describe('DELETE /api/tokens/:id', () => {
       expect(res.status).toBe(404);
 
       // And the row is untouched.
-      const rows = await db.select().from(apiTokens).where(eq(apiTokens.id, theirs.id));
+      const rows = await readApiTokens({ database: db, id: theirs.id });
       expect(rows).toHaveLength(1);
       expect(rows[0].revokedAt).toBeNull();
     });
@@ -257,7 +259,7 @@ describe('DELETE /api/tokens/:id', () => {
       });
       expect(first.status).toBe(200);
 
-      const rowsAfterFirst = await db.select().from(apiTokens).where(eq(apiTokens.id, t.id));
+      const rowsAfterFirst = await readApiTokens({ database: db, id: t.id });
       const firstRevokedAt = rowsAfterFirst[0].revokedAt;
       expect(firstRevokedAt).not.toBeNull();
 
@@ -270,7 +272,7 @@ describe('DELETE /api/tokens/:id', () => {
       expect(body.ok).toBe(true);
 
       // Still belongs to the caller, still revoked.
-      const rowsAfterSecond = await db.select().from(apiTokens).where(eq(apiTokens.id, t.id));
+      const rowsAfterSecond = await readApiTokens({ database: db, id: t.id });
       expect(rowsAfterSecond).toHaveLength(1);
       expect(rowsAfterSecond[0].userId).toBe(userId);
       expect(rowsAfterSecond[0].revokedAt).not.toBeNull();
@@ -287,7 +289,7 @@ describe('POST /api/tokens', () => {
       const none = await post({ name: 'a' });
       expect(none.status).toBe(400);
       expect(((await none.json()) as { error: string }).error).toBe('scopes_required');
-      expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, userId))).toHaveLength(0);
+      expect(await readApiTokens({ database: db, userId: userId })).toHaveLength(0);
 
       const defaulted = ((await (await post({ name: 'd', scopes: ['read'] })).json()) as CreateTokenResponse).summary;
       const days = (Date.parse(defaulted.expiresAt!) - Date.now()) / 86_400_000;
@@ -306,9 +308,7 @@ describe('POST /api/tokens', () => {
 
   it("gives a service account's own key no expiry unless one is asked for", async () => {
     const accountId = 'idp-sub-flagged-key';
-    await db
-      .insert(users)
-      .values({ id: accountId, email: `${accountId}@polygon.technology`, displayName: accountId, isServiceAccount: true });
+    await seedUserRow({ database: db, id: accountId, email: `${accountId}@polygon.technology`, displayName: accountId, isServiceAccount: true });
     await withApp(async (app) => {
       const post = (body: unknown) =>
         app.request('/api/tokens', { method: 'POST', headers: asUserJson(accountId), body: JSON.stringify(body) });
@@ -492,7 +492,7 @@ describe('POST /api/tokens: request bodies', () => {
         const res = await app.request('/api/tokens', { method: 'POST', headers: asUserJson(userId), body });
         expect({ body, status: res.status, json: await res.json() }).toEqual({ body, status: 400, json: expected });
       }
-      expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, userId))).toHaveLength(0);
+      expect(await readApiTokens({ database: db, userId: userId })).toHaveLength(0);
     });
   });
 

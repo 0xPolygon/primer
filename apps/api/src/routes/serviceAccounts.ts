@@ -1,6 +1,6 @@
+import type { Database } from '@primer/db';
 import type { Hono, MiddlewareHandler } from 'hono';
 
-import { eq, sql } from 'drizzle-orm';
 import { validate as isUuid } from 'uuid';
 
 import type {
@@ -16,8 +16,6 @@ import type { Refusal } from '../lib/validate.ts';
 
 import { isAdmin } from '../auth/admin.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 import {
   CREATE_TOKEN_MALFORMED,
@@ -90,20 +88,15 @@ export function parseServiceAccountName(raw: unknown): { name: string; slug: str
   return { name, slug };
 }
 
-const serviceAccountColumns = {
-  id: users.id,
-  name: users.displayName,
-  email: users.email,
-  createdAt: users.createdAt,
-};
-
-async function listServiceAccounts(): Promise<ServiceAccountSummary[]> {
-  const rows = await db
-    .select(serviceAccountColumns)
-    .from(users)
-    .where(eq(users.isServiceAccount, true))
-    .orderBy(sql`lower(${users.displayName})`, users.id);
-  const tokens = await listTokensForUsers(rows.map((r) => r.id));
+async function listServiceAccounts({
+  users,
+  apiTokens,
+}: {
+  users: Database['users'];
+  apiTokens: Database['apiTokens'];
+}): Promise<ServiceAccountSummary[]> {
+  const rows = await users.listServiceAccounts();
+  const tokens = await listTokensForUsers({ apiTokens, userIds: rows.map((r) => r.id) });
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -112,15 +105,6 @@ async function listServiceAccounts(): Promise<ServiceAccountSummary[]> {
     canMintKeys: cannotSignIn({ id: r.id, isServiceAccount: true }),
     tokens: tokens.get(r.id) ?? [],
   }));
-}
-
-async function findUser(id: string): Promise<{ id: string; isServiceAccount: boolean } | undefined> {
-  const [row] = await db
-    .select({ id: users.id, isServiceAccount: users.isServiceAccount })
-    .from(users)
-    .where(eq(users.id, id))
-    .limit(1);
-  return row;
 }
 
 /**
@@ -144,7 +128,7 @@ async function findUser(id: string): Promise<{ id: string; isServiceAccount: boo
  */
 export function registerServiceAccountRoutes(
   app: Hono<{ Variables: AppVariables }>,
-  opts: { adminEmails: string[] },
+  opts: { adminEmails: string[]; db: Database },
 ): void {
   const adminOnly: MiddlewareHandler<{ Variables: AppVariables }> = async (c, next) => {
     if (!isAdmin(c.get('user'), opts.adminEmails)) {
@@ -154,7 +138,7 @@ export function registerServiceAccountRoutes(
   };
 
   app.get('/api/service-accounts', sessionOnly, adminOnly, async (c) => {
-    const body: ServiceAccountsListResponse = { serviceAccounts: await listServiceAccounts() };
+    const body: ServiceAccountsListResponse = { serviceAccounts: await listServiceAccounts({ users: opts.db.users, apiTokens: opts.db.apiTokens }) };
     return c.json(body, 200);
   });
 
@@ -174,18 +158,12 @@ export function registerServiceAccountRoutes(
     const id = `${SERVICE_ACCOUNT_ID_PREFIX}${parsed.slug}`;
     // ON CONFLICT DO NOTHING makes the existence check and the insert one
     // atomic step, so two admins creating the same name can't race.
-    const inserted = await db
-      .insert(users)
-      .values({
-        id,
-        email: `${id}@${SERVICE_ACCOUNT_EMAIL_DOMAIN}`,
-        displayName: parsed.name,
-        isServiceAccount: true,
-      })
-      .onConflictDoNothing({ target: users.id })
-      .returning(serviceAccountColumns);
-    const row = inserted[0];
-    if (!row) {
+    const row = await opts.db.users.createServiceAccount({
+      id,
+      email: `${id}@${SERVICE_ACCOUNT_EMAIL_DOMAIN}`,
+      displayName: parsed.name,
+    });
+    if (row === null) {
       return c.json({ error: 'service_account_exists' }, 409);
     }
 
@@ -205,8 +183,8 @@ export function registerServiceAccountRoutes(
   app.post('/api/service-accounts/:accountId/tokens', sessionOnly, adminOnly, async (c) => {
     const accountId = c.req.param('accountId');
     // A principal that can sign in answers 404 here, the same as a person or an unknown id.
-    const account = await findUser(accountId);
-    if (account === undefined || !cannotSignIn(account)) {
+    const account = await opts.db.users.findAccountFlag({ userId: accountId });
+    if (account === null || !cannotSignIn(account)) {
       return c.json({ error: 'not_found' }, 404);
     }
     const parsed = await validateJsonBody(c, {
@@ -217,7 +195,14 @@ export function registerServiceAccountRoutes(
     if (!parsed.ok) return parsed.response;
     const { scopes, expiresAt } = resolveCreateToken(parsed.data, { defaultExpiry: false });
 
-    const result = await mintTokenForUser(accountId, parsed.data.name, scopes, expiresAt);
+    const result = await mintTokenForUser({
+      users: opts.db.users,
+      apiTokens: opts.db.apiTokens,
+      userId: accountId,
+      name: parsed.data.name,
+      scopes,
+      expiresAt,
+    });
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
     }
@@ -234,11 +219,11 @@ export function registerServiceAccountRoutes(
     // The flag check keeps this route to service accounts: a principal that is not
     // flagged answers 404. Every flagged principal is reached, including one that
     // signs in and a person flagged by mistake, because revoking only reduces access.
-    if (!(await findUser(accountId))?.isServiceAccount) {
+    if (!(await opts.db.users.findAccountFlag({ userId: accountId }))?.isServiceAccount) {
       return c.json({ error: 'not_found' }, 404);
     }
     const tokenId = c.req.param('tokenId');
-    if (!isUuid(tokenId) || !(await revokeTokenForUser(accountId, tokenId))) {
+    if (!isUuid(tokenId) || !(await revokeTokenForUser({ apiTokens: opts.db.apiTokens, userId: accountId, tokenId }))) {
       return c.json({ error: 'not_found' }, 404);
     }
     return c.json({ ok: true }, 200);

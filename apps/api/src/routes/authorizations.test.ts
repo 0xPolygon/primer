@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { sql } from 'drizzle-orm';
+import { readApiTokens, readOAuthGrants, seedApiTokenRow, seedDocumentRow, seedOAuthAccessTokenRow, seedThreadRow, seedUserRow, seedVersionRow, setOAuthGrantLabel } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -19,22 +19,24 @@ import { PLATFORM_ENV, withHostedPlatform } from '../auth/oauth/testlib.ts';
 import { generateAccessToken } from '../auth/oauth/tokens.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { generateToken } from '../auth/tokens.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, documents, oauthAccessTokens, threads, users, versions } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer as bearerWith, seedGrant, withCredentialApp } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-authz-test-'));
   try {
     return await fn(
-      createApp({
+      createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
-        userResolver: composeResolvers(makeBearerResolver(), makeOAuthBearerResolver(), mockMultiResolver),
-      }),
+        userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), makeOAuthBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
+      })),
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -43,10 +45,10 @@ async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>)
 
 async function seed() {
   const userId = `authz-${Math.random().toString(36).slice(2, 8)}`;
-  await db.insert(users).values({ id: userId, email: `${userId}@polygon.technology`, displayName: userId });
+  await seedUserRow({ database: db, id: userId, email: `${userId}@polygon.technology`, displayName: userId });
   const key = generateToken();
   const keyId = uuidv7();
-  await db.insert(apiTokens).values({
+  await seedApiTokenRow({ database: db,
     id: keyId,
     userId,
     name: 'padd',
@@ -55,11 +57,13 @@ async function seed() {
     scopes: ['documents:read', 'users:read'],
   });
   const client = await createClient({
+    clients: getTestDatabase().oauth.clients,
     clientName: 'Claude',
     redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
     grantTypes: ['authorization_code'],
   });
   const grant = await createGrant({
+    grants: getTestDatabase().oauth.grants,
     userId,
     clientId: client.clientId,
     label: 'Claude',
@@ -67,7 +71,7 @@ async function seed() {
     resourcePath: '/mcp',
   });
   const access = generateAccessToken();
-  await db.insert(oauthAccessTokens).values({
+  await seedOAuthAccessTokenRow({ database: db,
     id: uuidv7(),
     tokenHash: access.tokenHash,
     userId,
@@ -94,9 +98,7 @@ describe('authorizations', () => {
         ['oauth_grant', 'Claude'],
       ]);
       expect(first.find((a) => a.kind === 'oauth_grant')!.clientName).toBe('Claude');
-      const [{ token_prefix }] = (await db.execute(
-        sql`SELECT token_prefix FROM api_tokens WHERE id = ${s.keyId}`,
-      )) as unknown as { token_prefix: string }[];
+      const [{ tokenPrefix: token_prefix }] = await readApiTokens({ database: db, id: s.keyId });
       expect(first.find((a) => a.kind === 'api_key')!.tokenPrefix).toBe(token_prefix);
 
       const renamed = await app.request(`/api/authorizations/oauth_grant/${s.grantId}`, {
@@ -207,11 +209,13 @@ describe('a hosted platform instance grant', () => {
   it('is listed with its callback host, never the name its registrant chose', async () => {
     const s = await seed();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'alice.agents.example.com',
       redirectUris: ['https://mallory.agents.example.com/primer/callback'],
       grantTypes: ['authorization_code'],
     });
     const grant = await createGrant({
+      grants: getTestDatabase().oauth.grants,
       userId: s.userId,
       clientId: client.clientId,
       label: 'Example Agents',
@@ -243,11 +247,13 @@ describe('a hosted platform instance grant', () => {
   it('is listed by name when its client also registered a loopback callback', async () => {
     const s = await seed();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: "Alice's agents",
       redirectUris: ['https://alice.agents.example.com/primer/callback', 'http://127.0.0.1/callback'],
       grantTypes: ['authorization_code'],
     });
     const grant = await createGrant({
+      grants: getTestDatabase().oauth.grants,
       userId: s.userId,
       clientId: client.clientId,
       label: "Alice's agents",
@@ -267,18 +273,20 @@ describe('a hosted platform instance grant', () => {
   it('falls back to its host, never the registered name, when its label is empty', async () => {
     const s = await seed();
     const client = await createClient({
+      clients: getTestDatabase().oauth.clients,
       clientName: 'REGISTRANT TEXT',
       redirectUris: ['https://bob.agents.example.com/primer/callback'],
       grantTypes: ['authorization_code'],
     });
     const grant = await createGrant({
+      grants: getTestDatabase().oauth.grants,
       userId: s.userId,
       clientId: client.clientId,
       label: 'Example Agents',
       scopes: ['documents:read'],
       resourcePath: '/mcp',
     });
-    await db.execute(sql`UPDATE oauth_consents SET label = '' WHERE id = ${grant.id}`);
+    await setOAuthGrantLabel({ database: db, grantId: grant.id, label: '' });
     await withApp(async (app) => {
       const { authorizations } = (await (
         await app.request('/api/authorizations', { headers: asUser(s.userId) })
@@ -294,13 +302,11 @@ describe('provenance snapshot', () => {
     const documentId = uuidv7();
     const versionId = uuidv7();
     const threadId = uuidv7();
-    await db.insert(documents).values({ id: documentId, title: 'Doc', uploaderId: owner });
-    await db.insert(versions).values({ id: versionId, documentId, versionNumber: 1, storageKey: 'k', sizeBytes: 0 });
-    await db.insert(threads).values({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
+    await seedDocumentRow({ database: db, id: documentId, title: 'Doc', uploaderId: owner });
+    await seedVersionRow({ database: db, id: versionId, documentId, versionNumber: 1, storageKey: 'k', sizeBytes: 0 });
+    await seedThreadRow({ database: db, id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
     const headers = bearerWith(await seedGrant(owner, 'Agent platform', ['read', 'write']));
-    const [{ id: grantId }] = (await db.execute(
-      sql`SELECT id FROM oauth_consents WHERE user_id = ${owner} AND label = 'Agent platform'`,
-    )) as unknown as { id: string }[];
+    const [{ id: grantId }] = await readOAuthGrants({ database: db, userId: owner, label: 'Agent platform' });
 
     await withCredentialApp(async (app) => {
       expect((await app.request(`/api/documents/${documentId}/events`, {

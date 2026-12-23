@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 
 import { MERMAID_VERSION } from '../companion/mermaidVersion.ts';
 
@@ -37,6 +37,7 @@ async function loadBundle(): Promise<string> {
 
 export function registerMermaidAssetRoute(
   app: Hono<{ Variables: AppVariables }>,
+  _deps: AppDeps,
 ): void {
   app.get(`/companion/${BUNDLE_FILENAME}`, async () => {
     const body = await loadBundle();

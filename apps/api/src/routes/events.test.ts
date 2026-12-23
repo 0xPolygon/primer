@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { seedCollaboratorRow, seedUserRows, seedVersionRow, setDocumentDeletedAt, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 // Tests for the structured document-events channel (issue #78):
 // batch write semantics (atomicity, order, strictly increasing ids),
@@ -24,13 +24,15 @@ import type { Notifier } from '../notifications/notifier.ts';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, documents, documentCollaborators, users, versions } from '../db/schema.ts';
 import { eventMatchesFilters, publishDocEvents } from '../lib/events.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer, seedKey, withCredentialApp } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { uploadFixture } from './upload.testlib.ts';
+
+const db = getTestDatabase();
 
 class NullNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -49,19 +51,16 @@ async function withApp<T>(
 ): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-events-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NullNotifier(),
       userResolver: mockMultiResolver,
-    });
-    await db
-      .insert(users)
-      .values([
+    }));
+    await seedUserRows({ database: db, rows: [
         { id: OWNER, email: 'one@p.t', displayName: 'User One' },
         { id: COLLAB, email: 'two@p.t', displayName: 'User Two' },
         { id: OUTSIDER, email: 'three@p.t', displayName: 'User Three' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -69,7 +68,7 @@ async function withApp<T>(
 }
 
 async function addCollaborator(docId: string, userId: string, role: CollaboratorRole = 'editor') {
-  await db.insert(documentCollaborators).values({
+  await seedCollaboratorRow({ database: db,
     id: uuidv7(),
     documentId: docId,
     userId,
@@ -282,7 +281,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
       expect(asCollab.status).toBe(201);
       expect(asCollab.body.events[0].authorId).toBe(COLLAB);
       // Private doc: stranger can't even see it → 404.
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
       expect((await postEvents(app, documentId, OUTSIDER, [ev()])).status).toBe(404);
       // Collaborator still writes on the private doc.
       expect((await postEvents(app, documentId, COLLAB, [ev()])).status).toBe(201);
@@ -301,7 +300,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
       expect(orgResponder.body.events[0].authorId).toBe(COLLAB);
       expect((await postEvents(app, documentId, OUTSIDER, [ev()])).status).toBe(403);
       // Private doc: same split.
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
       const privateResponder = await postEvents(app, documentId, COLLAB, [ev()]);
       expect(privateResponder.status).toBe(201);
       expect(privateResponder.body.events[0].authorId).toBe(COLLAB);
@@ -314,11 +313,11 @@ describe('POST /api/documents/:id/events — batch write', () => {
     // stops at /api/share/* and never resolves on /api/documents routes.
     const root = await mkdtemp(join(tmpdir(), 'primer-events-unauth-'));
     try {
-      const app = createApp({
+      const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NullNotifier(),
         userResolver: async () => null, // no internal principal
-      });
+      }));
       const someDoc = uuidv7();
       const headerVariants: Record<string, string>[] = [
         { 'content-type': 'application/json', 'x-primer-csrf': '1' },
@@ -345,7 +344,7 @@ describe('POST /api/documents/:id/events — batch write', () => {
     await withApp(async (app) => {
       const { documentId } = await uploadFixture(app);
       expect((await postEvents(app, uuidv7(), OWNER, [ev()])).status).toBe(404);
-      await db.update(documents).set({ deletedAt: new Date() }).where(eq(documents.id, documentId));
+      await setDocumentDeletedAt({ database: db, documentId: documentId, deletedAt: new Date() });
       expect((await postEvents(app, documentId, OWNER, [ev()])).status).toBe(404);
     });
   });
@@ -389,7 +388,7 @@ describe('GET /api/documents/:id/events — audience scoping', () => {
   it('commenter and responder both read collaborators- and artifact-audience rows, never another user\'s author rows', async () => {
     await withApp(async (app) => {
       const { documentId } = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
       // Pages render from this data, so a commenter must keep reading it even
       // though it can no longer write events.
       await addCollaborator(documentId, COLLAB, 'commenter');
@@ -409,7 +408,7 @@ describe('GET /api/documents/:id/events — audience scoping', () => {
   it('strangers on private docs get 404 at every read surface', async () => {
     await withApp(async (app) => {
       const { documentId } = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
       const list = await app.request(`/api/documents/${documentId}/events`, {
         headers: asUser(OUTSIDER),
       });
@@ -551,7 +550,7 @@ describe('GET /api/documents/:id/events — filters, since, pagination, versionI
     await withApp(async (app) => {
       const upload = await uploadFixture(app);
       const v2 = uuidv7();
-      await db.insert(versions).values({
+      await seedVersionRow({ database: db,
         id: v2,
         documentId: upload.documentId,
         versionNumber: 2,
@@ -661,7 +660,7 @@ describe('GET /api/documents/:id/events/stream — access is re-checked while th
   it('a collaborator removed from a private doc stops receiving rows and their stream closes; others keep receiving', async () => {
     await withApp(async (app) => {
       const { documentId } = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
       await addCollaborator(documentId, COLLAB, 'commenter');
       await addCollaborator(documentId, OUTSIDER, 'commenter');
 
@@ -700,7 +699,7 @@ describe('GET /api/documents/:id/events/stream — access is re-checked while th
     try {
       await withApp(async (app) => {
         const { documentId } = await uploadFixture(app);
-        await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+        await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
         await addCollaborator(documentId, COLLAB, 'commenter');
         const res = await app.request(`/api/documents/${documentId}/events/stream`, { headers: asUser(COLLAB) });
         expect(res.status).toBe(200);
@@ -838,7 +837,7 @@ describe('GET /api/documents/:id/events/stream — SSE', () => {
   it('delivers a collaborators-audience row to a commenter\'s stream (commenters keep read)', async () => {
     await withApp(async (app) => {
       const { documentId } = await uploadFixture(app);
-      await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
+      await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
       await addCollaborator(documentId, COLLAB, 'commenter');
       await addCollaborator(documentId, OUTSIDER, 'responder');
       const res = await app.request(`/api/documents/${documentId}/events/stream`, {
@@ -973,7 +972,8 @@ describe('via on the events API', () => {
       const viaKey = await post(bearer(key.token));
       expect(viaKey.via).toEqual({ kind: 'api_key', authId: key.id, label: 'padd', agent: null });
 
-      await db.update(apiTokens).set({ name: 'renamed' }).where(eq(apiTokens.id, key.id));
+      // The rename must land, or the label check below passes without testing anything.
+      expect(await getTestDatabase().apiTokens.renameTokenForUser({ userId: OWNER, tokenId: key.id, name: 'renamed' })).toBe(true);
       const listed = await listAll(app, documentId, OWNER);
       expect(listed.events.find((e) => e.id === viaKey.id)?.via?.label).toBe('padd');
     });

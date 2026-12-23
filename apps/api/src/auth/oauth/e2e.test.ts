@@ -1,12 +1,14 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
-import { sql } from 'drizzle-orm';
+import { readOAuthGrants, seedOAuthClientIfMissing } from '@primer/db/testing';
 import { describe, it, expect } from 'vitest';
 
 import type {App} from './testlib.ts';
 
-import { db } from '../../db/client.ts';
+import { getTestDatabase } from '../../testing/database.ts';
 import { ISSUER, REDIRECT_URI, consent, register, seedSession, token, withApp  } from './testlib.ts';
+
+const db = getTestDatabase();
 
 async function authCodeFlow(
   app: App,
@@ -129,10 +131,10 @@ describe('OAuth end to end', () => {
       const next = (await refreshed.json()) as { scope: string; refresh_token: string };
       expect(next.scope).toBe('read');
 
-      const [before] = (await db.execute(sql`SELECT id FROM oauth_consents`)) as unknown as { id: string }[];
+      const [before] = await readOAuthGrants({ database: db });
       const wider = await authCodeFlow(app, { sid, clientId, scope: 'read write', ticked: ['read', 'write'] });
       expect(((await wider.json()) as { scope: string }).scope).toBe('read write');
-      const [after] = (await db.execute(sql`SELECT id FROM oauth_consents`)) as unknown as { id: string }[];
+      const [after] = await readOAuthGrants({ database: db });
       expect(after.id).not.toBe(before.id);
 
       const stale = await token(app, { grant_type: 'refresh_token', refresh_token: next.refresh_token, client_id: clientId });
@@ -189,10 +191,14 @@ describe('OAuth end to end', () => {
   it('stdio MCP server: fixed client, loopback callback on any port, consent every time', async () => {
     const { sid } = await seedSession();
     // Migration 0015 seeds it; other tests may have cleared the table.
-    await db.execute(sql`
-      INSERT INTO oauth_clients (id, client_id, client_name, redirect_uris, grant_types)
-      VALUES (gen_random_uuid(), 'primer-mcp', 'Primer MCP', '["http://127.0.0.1/callback"]', '["authorization_code","refresh_token"]')
-      ON CONFLICT (client_id) DO NOTHING`);
+    await seedOAuthClientIfMissing({
+      database: db,
+      id: randomUUID(),
+      clientId: 'primer-mcp',
+      clientName: 'Primer MCP',
+      redirectUris: ['http://127.0.0.1/callback'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+    });
     await withApp(async (app) => {
       const redirect = 'http://127.0.0.1:49321/callback';
       for (let i = 0; i < 2; i++) {

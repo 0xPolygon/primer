@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { seedCollaboratorRow, seedUserRows, setDocumentVisibility } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 // How an open event stream re-checks access: failures close the stream
 // instead of escaping as unhandled rejections (which would exit the API
@@ -21,12 +21,14 @@ import type * as EventsModule from '../lib/events.ts';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { documents, documentCollaborators, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { uploadFixture } from './upload.testlib.ts';
+
+const db = getTestDatabase();
 
 const gateControl = vi.hoisted(() => ({
   failFor: new Set<string>(),
@@ -40,11 +42,12 @@ vi.mock('../lib/events.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof EventsModule>();
   return {
     ...actual,
-    gateEventAccess: async (documentId: string, userId: string) => {
+    gateEventAccess: async (params: Parameters<typeof actual.gateEventAccess>[0]) => {
+      const { userId } = params;
       const n = (gateControl.calls.get(userId) ?? 0) + 1;
       gateControl.calls.set(userId, n);
       if (gateControl.failFor.has(userId)) throw new Error('simulated database failure');
-      const result = await actual.gateEventAccess(documentId, userId);
+      const result = await actual.gateEventAccess(params);
       const hold = gateControl.holds.get(userId)?.get(n) ?? 0;
       if (hold > 0) await new Promise((resolve) => setTimeout(resolve, hold));
       return result;
@@ -60,18 +63,15 @@ const READER = 'mock-user-2';
 async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-stream-recheck-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
-    });
-    await db
-      .insert(users)
-      .values([
+    }));
+    await seedUserRows({ database: db, rows: [
         { id: OWNER, email: 'one@p.t', displayName: 'User One' },
         { id: READER, email: 'two@p.t', displayName: 'User Two' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -80,8 +80,8 @@ async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
 
 async function privateDocWithReader(app: App): Promise<string> {
   const { documentId } = await uploadFixture(app);
-  await db.update(documents).set({ visibility: 'private' }).where(eq(documents.id, documentId));
-  await db.insert(documentCollaborators).values({
+  await setDocumentVisibility({ database: db, documentId: documentId, visibility: 'private' });
+  await seedCollaboratorRow({ database: db,
     id: uuidv7(),
     documentId,
     userId: READER,

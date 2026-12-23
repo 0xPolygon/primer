@@ -2,6 +2,9 @@ import { defineConfig } from 'eslint/config';
 
 import { recommended, typescript } from '@polygonlabs/apps-team-lint';
 
+const driverMessage =
+  'Only packages/db talks to the database driver; call a method of the @primer/db Database instead.';
+
 export default defineConfig([
   ...recommended({ globals: 'node' }),
   ...typescript({ tsconfigRootDir: import.meta.dirname }),
@@ -33,6 +36,29 @@ export default defineConfig([
           allowDefaultProject: ['vitest.config.ts']
         }
       }
+    }
+  },
+  {
+    // Only packages/db reaches the database driver or its internals; the
+    // package's testing entry point is the one subpath others may import.
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'drizzle-orm', message: driverMessage },
+            { name: 'drizzle-kit', message: driverMessage },
+            { name: 'postgres', message: driverMessage }
+          ],
+          patterns: [
+            { group: ['drizzle-orm/*', 'drizzle-kit/*', 'postgres/*'], message: driverMessage },
+            {
+              group: ['@primer/db/*', '!@primer/db/testing'],
+              message: driverMessage
+            }
+          ]
+        }
+      ]
     }
   }
 ]);

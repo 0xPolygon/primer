@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { seedUserRows } from '@primer/db/testing';
 // End-to-end acceptance test for the `responder` collaborator role (issue #124).
 //
 // Every step goes through the HTTP app the way a user would drive it: the
@@ -31,12 +32,14 @@ import type {
 import { createApp } from '../app.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { uploadFixture } from '../routes/upload.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { asUser, asUserJson } from './harness.ts';
+
+const db = getTestDatabase();
 
 type App = ReturnType<typeof createApp>;
 
@@ -48,20 +51,17 @@ const ORG_MEMBER = 'mock-user-4'; // an org member with no collaborator row
 async function withMultiUserApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-responder-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockMultiResolver,
-    });
-    await db
-      .insert(users)
-      .values([
+    }));
+    await seedUserRows({ database: db, rows: [
         { id: OWNER, email: 'one@p.t', displayName: 'User One' },
         { id: USER_B, email: 'two@p.t', displayName: 'User Two' },
         { id: USER_C, email: 'three@p.t', displayName: 'User Three' },
         { id: ORG_MEMBER, email: 'four@p.t', displayName: 'User Four' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -270,19 +270,16 @@ describe('responder role — acceptance', () => {
     // role, and a responder needs both the role and the scope.
     const root = await mkdtemp(join(tmpdir(), 'primer-responder-scopes-'));
     try {
-      const app = createApp({
+      const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
-        userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
-      });
-      await db
-        .insert(users)
-        .values([
+        userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
+      }));
+      await seedUserRows({ database: db, rows: [
           { id: OWNER, email: 'one@p.t', displayName: 'User One' },
           { id: USER_B, email: 'two@p.t', displayName: 'User Two' },
           { id: USER_C, email: 'three@p.t', displayName: 'User Three' },
-        ])
-        .onConflictDoNothing();
+        ], onConflict: 'ignore' });
 
       const mint = async (userId: string, scopes: ApiTokenScope[]): Promise<string> => {
         const res = await app.request('/api/tokens', {

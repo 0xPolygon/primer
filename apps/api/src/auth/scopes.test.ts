@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { deleteApiTokens, seedUserRows } from '@primer/db/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import type { ApiTokenScope, CreateTokenResponse } from '@polygonlabs/primer-api-types';
@@ -15,18 +16,20 @@ import {
 } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
 import { TOOL_NAMES, TOOL_SCOPES, toolsForScopes } from '../mcp/tools.ts';
 import { PUBLIC_PATHS } from '../middleware/auth.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { mintServiceAccountToken } from '../routes/serviceAccounts.testlib.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { bearer as bearerHeaders, seedKey } from '../test/credentials.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { composeResolvers, makeBearerResolver } from './bearer.ts';
 import { mockMultiResolver } from './resolver.ts';
-import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute, parseStoredScopes } from './scopes.ts';
+import { SESSION_ONLY, ROUTE_SCOPES, findScopedRoute } from './scopes.ts';
+
+const db = getTestDatabase();
 
 const ADMIN_ID = 'admin-user';
 const ADMIN_EMAIL = `${ADMIN_ID}@polygon.technology`;
@@ -38,14 +41,14 @@ type App = ReturnType<typeof createApp>;
 async function withApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-scopes-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
+      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
       // authBaseUrl doubles as the OAuth issuer, which gates /mcp registration.
       authBaseUrl: 'http://localhost:5173',
       adminEmails: [ADMIN_EMAIL],
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -96,10 +99,8 @@ async function mcpToolsList(app: App, token: string): Promise<string[]> {
 }
 
 beforeEach(async () => {
-  await db.delete(apiTokens);
-  await db
-    .insert(users)
-    .values([
+  await deleteApiTokens({ database: db });
+  await seedUserRows({ database: db, rows: [
       // The Claude service account, as migrations 0011 and 0015 seed it.
       {
         id: SERVICE_ACCOUNT_ID,
@@ -109,8 +110,7 @@ beforeEach(async () => {
       },
       { id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID },
       { id: HUMAN_ID, email: `${HUMAN_ID}@polygon.technology`, displayName: 'Human' },
-    ])
-    .onConflictDoNothing();
+    ], onConflict: 'ignore' });
 });
 
 describe('route scope table', () => {
@@ -204,19 +204,6 @@ describe('scope bundles', () => {
 
   it('give every MCP tool a scope decision', () => {
     for (const name of TOOL_NAMES) expect(TOOL_SCOPES[name]).not.toBeUndefined();
-  });
-});
-
-describe('parseStoredScopes', () => {
-  it('keeps recognised scopes in canonical order and drops the rest', () => {
-    expect(parseStoredScopes(['users:read', 'documents:read', 'users:read', 'decide'])).toEqual([
-      'documents:read',
-      'users:read',
-    ]);
-  });
-
-  it.each([[null], [[]], [['bogus']], ['documents:read']])('reads %j as nothing, which the resolvers refuse', (raw) => {
-    expect(parseStoredScopes(raw)).toEqual([]);
   });
 });
 

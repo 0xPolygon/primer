@@ -140,7 +140,7 @@ with the write but never used for access.
 | `pnpm db:reset` | Delete the local database and migrate it again from scratch |
 | `pnpm db:migrate` | Apply migrations to the development database |
 | `pnpm db:migrate:test` | Apply migrations to the test database (`primer_test`) |
-| `pnpm db:generate` | Create a migration from changes to `apps/api/src/db/schema.ts` (commit the SQL) |
+| `pnpm db:generate` | Create a migration from changes to `packages/db/src/schema.ts` (commit the SQL) |
 | `pnpm typecheck` | Run `tsc --noEmit` in every package |
 | `pnpm test` | Run the Vitest suites (see [Testing](#testing)) |
 | `pnpm build` | Build every package |
@@ -152,7 +152,7 @@ This is a pnpm workspace.
 
 | Path | What's there |
 |---|---|
-| [`apps/api`](apps/api) | The server (`@primer/api`): Hono on Node 24, Postgres through Drizzle, the REST API, the remote MCP endpoint, auth, and the companion script (`src/companion/v1.js`) that runs inside rendered documents. Migrations are in `apps/api/drizzle/`. |
+| [`apps/api`](apps/api) | The server (`@primer/api`): Hono on Node 24, Postgres through the `@primer/db` package, the REST API, the remote MCP endpoint, auth, and the companion script (`src/companion/v1.js`) that runs inside rendered documents. The schema and migrations are in [`packages/db`](packages/db) (`drizzle/`). |
 | [`apps/web`](apps/web) | The web app (`@primer/web`): React 19, React Router 7, TanStack Query, Tailwind 4, built with Vite. |
 | [`apps/mcp`](apps/mcp) | The stdio MCP server and login CLI, published to npm as [`@polygonlabs/primer-mcp`](https://www.npmjs.com/package/@polygonlabs/primer-mcp). |
 | [`packages/api-types`](packages/api-types) | The REST API's request and response types, published as `@polygonlabs/primer-api-types`. |

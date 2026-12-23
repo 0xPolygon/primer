@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readApiTokens, seedApiTokenRow, seedUserRow } from '@primer/db/testing';
 import { Hono } from 'hono';
 import { describe, it, expect, vi } from 'vitest';
 
@@ -11,10 +11,10 @@ import type { AppVariables } from '../app.ts';
 import type {UserResolver} from './resolver.ts';
 
 import { createApp } from '../app.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { makeBearerResolver, composeResolvers } from './bearer.ts';
 import {
   makeOktaResolver,
@@ -23,6 +23,8 @@ import {
 } from './resolver.ts';
 import { createSession } from './session.ts';
 import { generateToken, TOKEN_PREFIX } from './tokens.ts';
+
+const db = getTestDatabase();
 
 interface Captured {
   user: string | null;
@@ -49,7 +51,7 @@ function makeReq(headers?: Record<string, string>) {
 }
 
 async function seedUser(id = `bearer-user-${Math.random().toString(36).slice(2, 8)}`) {
-  await db.insert(users).values({
+  await seedUserRow({ database: db,
     id,
     email: `${id}@polygon.technology`,
     displayName: id,
@@ -59,20 +61,20 @@ async function seedUser(id = `bearer-user-${Math.random().toString(36).slice(2, 
 
 describe('makeBearerResolver', () => {
   it('returns null when no Authorization header is present', async () => {
-    const got = await makeReq().run(makeBearerResolver());
+    const got = await makeReq().run(makeBearerResolver({ db: getTestDatabase() }));
     expect(got.user).toBeNull();
     expect(got.authMethod).toBeUndefined();
   });
 
   it('returns null when the Authorization header is not a Bearer scheme', async () => {
-    const got = await makeReq({ authorization: 'Basic abc123' }).run(makeBearerResolver());
+    const got = await makeReq({ authorization: 'Basic abc123' }).run(makeBearerResolver({ db: getTestDatabase() }));
     expect(got.user).toBeNull();
     expect(got.authMethod).toBeUndefined();
   });
 
   it('returns null when the Bearer token does not start with TOKEN_PREFIX', async () => {
     const got = await makeReq({ authorization: 'Bearer not-a-primer-token' }).run(
-      makeBearerResolver()
+      makeBearerResolver({ db: getTestDatabase() })
     );
     expect(got.user).toBeNull();
     expect(got.authMethod).toBeUndefined();
@@ -80,7 +82,7 @@ describe('makeBearerResolver', () => {
 
   it('returns null when the token is well-formed but unknown to the DB', async () => {
     const fake = `${TOKEN_PREFIX}unknown-random-payload`;
-    const got = await makeReq({ authorization: `Bearer ${fake}` }).run(makeBearerResolver());
+    const got = await makeReq({ authorization: `Bearer ${fake}` }).run(makeBearerResolver({ db: getTestDatabase() }));
     expect(got.user).toBeNull();
     expect(got.authMethod).toBeUndefined();
   });
@@ -88,7 +90,7 @@ describe('makeBearerResolver', () => {
   it('resolves a valid token to its user and sets authMethod=bearer', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'test token',
@@ -97,7 +99,7 @@ describe('makeBearerResolver', () => {
       scopes: ['documents:read'],
     });
 
-    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
+    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver({ db: getTestDatabase() }));
     expect(got.user).toBe(userId);
     expect(got.authMethod).toBe('bearer');
   });
@@ -105,7 +107,7 @@ describe('makeBearerResolver', () => {
   it('returns null for a revoked token', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'revoked token',
@@ -115,7 +117,7 @@ describe('makeBearerResolver', () => {
       revokedAt: new Date(),
     });
 
-    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
+    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver({ db: getTestDatabase() }));
     expect(got.user).toBeNull();
     expect(got.authMethod).toBeUndefined();
   });
@@ -123,7 +125,7 @@ describe('makeBearerResolver', () => {
   it('returns null for an expired token', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'expired token',
@@ -133,7 +135,7 @@ describe('makeBearerResolver', () => {
       expiresAt: new Date(Date.now() - 60_000),
     });
 
-    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
+    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver({ db: getTestDatabase() }));
     expect(got.user).toBeNull();
     expect(got.authMethod).toBeUndefined();
   });
@@ -141,7 +143,7 @@ describe('makeBearerResolver', () => {
   it('treats a non-expired token (expires_at in the future) as valid', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'future-expiry token',
@@ -151,7 +153,7 @@ describe('makeBearerResolver', () => {
       expiresAt: new Date(Date.now() + 60 * 60_000),
     });
 
-    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
+    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver({ db: getTestDatabase() }));
     expect(got.user).toBe(userId);
     expect(got.authMethod).toBe('bearer');
   });
@@ -160,7 +162,7 @@ describe('makeBearerResolver', () => {
     const userId = await seedUser();
     const tokenId = randomUUID();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: tokenId,
       userId,
       name: 'touch-me token',
@@ -169,14 +171,14 @@ describe('makeBearerResolver', () => {
       scopes: ['documents:read'],
     });
 
-    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver());
+    const got = await makeReq({ authorization: `Bearer ${token}` }).run(makeBearerResolver({ db: getTestDatabase() }));
     expect(got.user).toBe(userId);
 
     // The update is fire-and-forget; poll until it lands rather than sleeping a
     // fixed duration that can flake on slow CI runners.
     await vi.waitFor(
       async () => {
-        const [r] = await db.select().from(apiTokens).where(eq(apiTokens.id, tokenId));
+        const [r] = await readApiTokens({ database: db, id: tokenId });
         expect(r.lastUsedAt).not.toBeNull();
         expect(r.lastUsedAt!.getTime()).toBeGreaterThan(Date.now() - 5_000);
       },
@@ -224,16 +226,16 @@ describe('composeResolvers', () => {
 
   it('invalid bearer header + valid cookie ⇒ cookie wins, authMethod=cookie', async () => {
     const userId = `compose-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: userId,
       email: `${userId}@polygon.technology`,
       displayName: userId,
     });
-    const { id: sid } = await createSession({ userId, userAgent: null });
+    const { id: sid } = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
 
     const resolver = composeResolvers(
-      makeBearerResolver(),
-      makeOktaResolver({ cookieName: 'primer_sid' })
+      makeBearerResolver({ db: getTestDatabase() }),
+      makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() })
     );
 
     const got = await makeReq({
@@ -248,7 +250,7 @@ describe('composeResolvers', () => {
   it('invalid bearer never falls back to the session', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'revoked',
@@ -257,14 +259,14 @@ describe('composeResolvers', () => {
       scopes: ['documents:read'],
       revokedAt: new Date(),
     });
-    const { id: sid } = await createSession({ userId, userAgent: null });
+    const { id: sid } = await createSession({ sessions: getTestDatabase().sessions, userId, userAgent: null });
     const root = await mkdtemp(join(tmpdir(), 'primer-bearer-'));
     try {
-      const app = createApp({
+      const app = createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
-        userResolver: composeResolvers(makeBearerResolver(), makeOktaResolver({ cookieName: 'primer_sid' })),
-      });
+        userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() })),
+      }));
       const cookie = `primer_sid=${sid}`;
       expect((await app.request('/api/me', { headers: { cookie } })).status).toBe(200);
       const res = await app.request('/api/me', { headers: { cookie, authorization: `Bearer ${token}` } });
@@ -277,13 +279,13 @@ describe('composeResolvers', () => {
   it('bearer wins over a valid cookie when the bearer is valid (composeResolvers order)', async () => {
     // Bearer-issuing user.
     const bearerUserId = `b-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: bearerUserId,
       email: `${bearerUserId}@polygon.technology`,
       displayName: bearerUserId,
     });
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId: bearerUserId,
       name: 'compose-bearer-wins',
@@ -294,16 +296,16 @@ describe('composeResolvers', () => {
 
     // Cookie-issuing user (different identity, never used).
     const cookieUserId = `c-${Math.random().toString(36).slice(2, 8)}`;
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: cookieUserId,
       email: `${cookieUserId}@polygon.technology`,
       displayName: cookieUserId,
     });
-    const { id: sid } = await createSession({ userId: cookieUserId, userAgent: null });
+    const { id: sid } = await createSession({ sessions: getTestDatabase().sessions, userId: cookieUserId, userAgent: null });
 
     const resolver = composeResolvers(
-      makeBearerResolver(),
-      makeOktaResolver({ cookieName: 'primer_sid' })
+      makeBearerResolver({ db: getTestDatabase() }),
+      makeOktaResolver({ cookieName: 'primer_sid', db: getTestDatabase() })
     );
 
     const got = await makeReq({
@@ -323,7 +325,7 @@ describe('makeBearerResolver Authorization parsing', () => {
   it('reads the token after "Bearer " with extra spaces removed, and needs the scheme exactly as Bearer', async () => {
     const userId = await seedUser();
     const { token, tokenHash, tokenPrefix } = generateToken();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id: randomUUID(),
       userId,
       name: 'test token',
@@ -332,12 +334,12 @@ describe('makeBearerResolver Authorization parsing', () => {
       scopes: ['documents:read'],
     });
 
-    const spaced = await makeReq({ authorization: `Bearer   ${token}` }).run(makeBearerResolver());
+    const spaced = await makeReq({ authorization: `Bearer   ${token}` }).run(makeBearerResolver({ db: getTestDatabase() }));
     expect(spaced.user).toBe(userId);
     expect(spaced.authMethod).toBe('bearer');
 
     for (const authorization of [`bearer ${token}`, `Bearer${token}`, 'Bearer ']) {
-      const got = await makeReq({ authorization }).run(makeBearerResolver());
+      const got = await makeReq({ authorization }).run(makeBearerResolver({ db: getTestDatabase() }));
       expect(got.user).toBeNull();
       expect(got.authMethod).toBeUndefined();
     }

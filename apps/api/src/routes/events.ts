@@ -36,6 +36,7 @@
 // current surface, not an eternal invariant) and retained forever: the
 // stream is the durable record. Keeping replay cheap is the consumers' job
 // (embed derived state in published versions; replay only the newer tail).
+import type { Database } from '@primer/db';
 import type { Hono } from 'hono';
 
 import { bodyLimit } from 'hono/body-limit';
@@ -66,12 +67,10 @@ import {
   decodePageToken,
   eventBatchRefusalMessage,
   eventMatchesFilters,
-  findForeignVersionIds,
   gateEventAccess as gate,
   identityMayReadEvent,
-  insertEventBatch,
   listEvents,
-  publishDocEvents,
+  rowToDTO,
   subscribeDocEvents,
   toValidatedEvents,
   validateVersionFilter
@@ -107,6 +106,7 @@ const BAD_LIMIT: Refusal = {
 };
 
 export interface EventRoutesDeps {
+  db: Database;
   /** Re-resolves an open stream's credentials on a recheck (auth/revocation.ts). */
   resolver: UserResolver;
 }
@@ -132,7 +132,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
   }), async (c) => {
     const documentId = c.req.param('documentId');
     const user = c.get('user');
-    const g = await gate(documentId, user.id);
+    const g = await gate({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
     if (g.status === 'not_found') return c.json({ error: 'not_found' }, 404);
     // Tighter write principal (issue #78 security requirement 2): reading is
     // not enough — only the owner, editors and responders may write. A
@@ -159,7 +159,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
     if (!parsed.ok) return parsed.response;
     const events = toValidatedEvents(parsed.data.events);
     const versionIds = events.flatMap((e) => (e.versionId === null ? [] : [e.versionId]));
-    const foreign = await findForeignVersionIds(documentId, versionIds);
+    const foreign = await deps.db.versions.findForeignIds({ documentId, versionIds });
     if (foreign.length > 0) {
       return c.json(
         { error: 'bad_request', message: `versionId does not belong to this document: ${foreign[0]}` },
@@ -167,11 +167,8 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
       );
     }
 
-    const rows = await insertEventBatch(documentId, user, events);
-    // After commit — the rows are visible, so a listener that re-reads sees
-    // at least what it is being pushed (at-least-once, duplicates legal).
-    publishDocEvents(documentId, rows);
-    const body: SendEventsResponse = { events: rows };
+    const rows = await deps.db.events.insertBatch({ documentId, author: user, events });
+    const body: SendEventsResponse = { events: rows.map(rowToDTO) };
     return c.json(body, 201);
   });
 
@@ -189,7 +186,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
   app.get('/api/documents/:documentId/events', async (c) => {
     const documentId = c.req.param('documentId');
     const user = c.get('user');
-    const g = await gate(documentId, user.id);
+    const g = await gate({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
     if (g.status === 'not_found') return c.json({ error: 'not_found' }, 404);
 
     const since = await validate(c, { schema: EventIdCursor.optional(), value: c.req.query('since'), refusal: BAD_SINCE });
@@ -205,7 +202,11 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
     const filters: EventFilters = {};
     if (namespace.data !== undefined) filters.namespace = namespace.data;
     if (type.data !== undefined) filters.type = type.data;
-    const versionFilter = await validateVersionFilter(documentId, c.req.query('versionId'));
+    const versionFilter = await validateVersionFilter({
+      versions: deps.db.versions,
+      documentId,
+      raw: c.req.query('versionId'),
+    });
     if (!versionFilter.ok) {
       return c.json({ error: 'bad_request', message: 'versionId must be a version of this document' }, 400);
     }
@@ -227,6 +228,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
     const limit = Math.min(rawLimit.data ?? DEFAULT_EVENTS_PAGE_SIZE, MAX_EVENTS_PAGE_SIZE);
 
     const page = await listEvents({
+      events: deps.db.events,
       documentId,
       identity: g.identity,
       filters,
@@ -250,7 +252,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
   app.get('/api/documents/:documentId/events/stream', async (c) => {
     const documentId = c.req.param('documentId');
     const user = c.get('user');
-    const g = await gate(documentId, user.id);
+    const g = await gate({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
     if (g.status === 'not_found') return c.json({ error: 'not_found' }, 404);
 
     const since = await validate(c, { schema: EventIdCursor.optional(), value: c.req.query('since'), refusal: BAD_SINCE });
@@ -353,7 +355,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
             await shutdown();
             return null;
           }
-          fresh = await gate(documentId, user.id);
+          fresh = await gate({ documents: deps.db.documents, collaborators: deps.db.collaborators, documentId, userId: user.id });
         } catch {
           await shutdown();
           return null;
@@ -467,6 +469,7 @@ export function registerEventRoutes(app: Hono<{ Variables: AppVariables }>, deps
         let afterId: number | null = resumeFrom;
         for (;;) {
           const page = await listEvents({
+            events: deps.db.events,
             documentId,
             identity: connectIdentity,
             filters,

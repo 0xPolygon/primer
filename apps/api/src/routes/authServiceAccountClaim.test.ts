@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { readSessions, readUsers, seedUserRow } from '@primer/db/testing';
 import { describe, it, expect } from 'vitest';
 
 import type { ServiceAccountClaimSetting } from '../auth/serviceAccountClaim.ts';
@@ -10,10 +10,12 @@ import type { ServiceAccountClaimSetting } from '../auth/serviceAccountClaim.ts'
 import { createApp } from '../app.ts';
 import { makeMockOktaAdapter } from '../auth/okta.ts';
 import { mockResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { sessions, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 const SETTING: ServiceAccountClaimSetting = { claim: 'groups', value: 'primer-service-accounts' };
 const SUB = 'okta-sub-svc';
@@ -28,7 +30,7 @@ async function signIn(input: {
 }): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'primer-auth-claim-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
       userResolver: mockResolver,
@@ -43,7 +45,7 @@ async function signIn(input: {
       authCookieName: 'primer_sid',
       authStateCookieName: 'primer_auth_state',
       ...(input.setting ? { serviceAccountClaim: input.setting } : {}),
-    });
+    }));
     const login = await app.request('/auth/login', { redirect: 'manual' });
     const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
     const res = await app.request('/auth/callback?code=fake-code&state=mock-state', {
@@ -57,22 +59,22 @@ async function signIn(input: {
 }
 
 async function flag(): Promise<boolean | undefined> {
-  const [row] = await db.select().from(users).where(eq(users.id, SUB));
+  const [row] = await readUsers({ database: db, id: SUB });
   return row?.isServiceAccount;
 }
 
 describe('/auth/callback service-account id space', () => {
   it('refuses a subject that starts with the service-account prefix: no session, row untouched', async () => {
     const ID = 'service-glean';
-    await db.insert(users).values({
+    await seedUserRow({ database: db,
       id: ID,
       email: 'service-glean@service-accounts.invalid',
       displayName: 'Glean',
       isServiceAccount: true,
     });
     await signIn({ setting: SETTING, rawClaim: undefined, sub: ID, expectedStatus: 403 });
-    expect(await db.select().from(sessions).where(eq(sessions.userId, ID))).to.have.lengthOf(0);
-    const [row] = await db.select().from(users).where(eq(users.id, ID));
+    expect(await readSessions({ database: db, userId: ID })).to.have.lengthOf(0);
+    const [row] = await readUsers({ database: db, id: ID });
     expect(row).to.have.property('email', 'service-glean@service-accounts.invalid');
   });
 });
@@ -84,11 +86,11 @@ describe('/auth/callback service-account claim', () => {
   });
 
   it('flags an existing unflagged user who signs in with the claim', async () => {
-    await db.insert(users).values({ id: SUB, email: 'svc@polygon.technology', displayName: 'Old name' });
+    await seedUserRow({ database: db, id: SUB, email: 'svc@polygon.technology', displayName: 'Old name' });
     expect(await flag()).to.equal(false);
     await signIn({ setting: SETTING, rawClaim: 'primer-service-accounts' });
     expect(await flag()).to.equal(true);
-    const [row] = await db.select().from(users).where(eq(users.id, SUB));
+    const [row] = await readUsers({ database: db, id: SUB });
     expect(row).to.have.property('displayName', 'Svc');
   });
 

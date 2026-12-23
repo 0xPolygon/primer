@@ -1,3 +1,4 @@
+import type { Database } from '@primer/db';
 import type { Env, Hono } from 'hono';
 
 import { registerOAuthAuthorizationRoutes } from './authorize.ts';
@@ -10,6 +11,7 @@ import { registerOAuthTokenRoute } from './token.ts';
 export interface OAuthRoutesDeps {
   issuer: string;
   sessionCookieName: string;
+  db: Database;
 }
 
 export function registerOAuthRoutes<E extends Env>(app: Hono<E>, deps: OAuthRoutesDeps): void {
@@ -22,8 +24,8 @@ export function registerOAuthRoutes<E extends Env>(app: Hono<E>, deps: OAuthRout
   app.use('/oauth/revoke', oauthRateLimitMiddleware({ capacity: 20, refillPerSecond: 1 / 3 }));
 
   registerOAuthMetadataRoutes(app, { issuer: deps.issuer });
-  registerOAuthRegistrationRoute(app);
-  registerOAuthAuthorizationRoutes(app, { issuer: deps.issuer, sessionCookieName: deps.sessionCookieName });
-  registerOAuthTokenRoute(app, { issuer: deps.issuer });
-  registerOAuthRevocationRoute(app);
+  registerOAuthRegistrationRoute(app, { db: deps.db });
+  registerOAuthAuthorizationRoutes(app, { issuer: deps.issuer, sessionCookieName: deps.sessionCookieName, db: deps.db });
+  registerOAuthTokenRoute(app, { issuer: deps.issuer, db: deps.db });
+  registerOAuthRevocationRoute(app, { db: deps.db });
 }

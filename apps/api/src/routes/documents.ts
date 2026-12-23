@@ -1,7 +1,6 @@
 import type { Hono } from 'hono';
 import type { z } from 'zod';
 
-import { and, eq, desc, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type {
@@ -9,7 +8,6 @@ import type {
   DocumentDetail,
   AddVersionResponse,
   DocumentSummary,
-  PrimerEventPayloads,
 } from '@polygonlabs/primer-api-types';
 
 import { AddVersionForm, DocumentPatchRequest, VersionNote } from '@polygonlabs/primer-api-types';
@@ -19,13 +17,7 @@ import type {Visibility} from '../lib/permissions.ts';
 import type { Refusal } from '../lib/validate.ts';
 
 import { hasScope, insufficientScope } from '../auth/scopes.ts';
-import { db } from '../db/client.ts';
-import { documents, versions, users } from '../db/schema.ts';
-import { transactionWithRecord } from '../lib/events.ts';
-import {
-  canRead, canEdit, canManage, effectiveRole, loadCollaboratorRole
-
-} from '../lib/permissions.ts';
+import { canRead, canEdit, canManage, effectiveRole } from '../lib/permissions.ts';
 import { validate, validateJsonBody } from '../lib/validate.ts';
 import { logger } from '../logger.ts';
 import { transformHtml } from '../upload/htmlPipeline.ts';
@@ -64,58 +56,30 @@ export function registerDocumentRoutes(
   app.get('/api/documents/:docId', async (c) => {
     const docId = c.req.param('docId');
 
-    const docRows = await db
-      .select({
-        id: documents.id,
-        title: documents.title,
-        description: documents.description,
-        uploaderId: documents.uploaderId,
-        visibility: documents.visibility,
-        createdAt: documents.createdAt,
-        deletedAt: documents.deletedAt,
-        uploaderDisplayName: users.displayName,
-      })
-      .from(documents)
-      .innerJoin(users, eq(users.id, documents.uploaderId))
-      .where(eq(documents.id, docId))
-      .limit(1);
+    const doc = await deps.db.documents.findDetailWithUploader({ documentId: docId });
 
-    if (docRows.length === 0) {
+    if (!doc) {
       return c.json({ error: 'not_found' }, 404);
     }
 
-    if (docRows[0].deletedAt !== null) {
+    if (doc.deletedAt !== null) {
       return c.json({ error: 'not_found' }, 404);
     }
 
     const user = c.get('user');
-    const collabRole = await loadCollaboratorRole(docId, user.id);
-    const eff = effectiveRole(docRows[0], user.id, collabRole);
-    if (!canRead(docRows[0].visibility as Visibility, eff)) {
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
+    const eff = effectiveRole(doc, user.id, collabRole);
+    if (!canRead(doc.visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
     }
 
-    const versionRows = await db
-      .select()
-      .from(versions)
-      .where(eq(versions.documentId, docId))
-      .orderBy(desc(versions.versionNumber))
-      .limit(1);
+    const v = await deps.db.versions.findLatest({ documentId: docId });
 
-    if (versionRows.length === 0) {
+    if (!v) {
       return c.json({ error: 'not_found' }, 404);
     }
 
-    const doc = docRows[0];
-    const v = versionRows[0];
-
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const [ext] = (await db.execute(sql`
-      SELECT EXISTS(
-        SELECT 1 FROM external_shares
-        WHERE document_id = ${docId} AND revoked_at IS NULL
-      ) AS "externallyShared"
-    `)) as unknown as Array<{ externallyShared: boolean }>;
+    const externallyShared = await deps.db.externalShares.hasActiveShare({ documentId: docId });
 
     const body: DocumentDetailResponse = {
       document: {
@@ -124,9 +88,9 @@ export function registerDocumentRoutes(
         description: doc.description,
         uploaderId: doc.uploaderId,
         uploaderDisplayName: doc.uploaderDisplayName,
-        visibility: doc.visibility as 'org' | 'private',
+        visibility: doc.visibility,
         createdAt: doc.createdAt.toISOString(),
-        externallyShared: Boolean(ext?.externallyShared),
+        externallyShared,
       } satisfies DocumentDetail,
       latestVersion: {
         id: v.id,
@@ -138,11 +102,7 @@ export function registerDocumentRoutes(
       myRole: eff,
     };
     try {
-      await db.execute(sql`
-        INSERT INTO document_views (user_id, document_id)
-        VALUES (${user.id}, ${docId})
-        ON CONFLICT (user_id, document_id) DO UPDATE SET viewed_at = excluded.viewed_at
-      `);
+      await deps.db.documents.recordView({ userId: user.id, documentId: docId });
     } catch (err) {
       logger.warn({ err, docId, userId: user.id }, 'failed to upsert document_views');
     }
@@ -173,14 +133,11 @@ export function registerDocumentRoutes(
       return insufficientScope(c, 'documents:publish');
     }
 
-    const [existing] = await db
-      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt })
-      .from(documents)
-      .where(eq(documents.id, docId));
+    const existing = await deps.db.documents.findAccessFields({ documentId: docId });
     if (!existing) return c.json({ error: 'not_found' }, 404);
     if (existing.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existing, user.id, collabRole);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -194,30 +151,7 @@ export function registerDocumentRoutes(
       if (!canEdit(eff)) return c.json({ error: 'forbidden' }, 403);
     }
 
-    await transactionWithRecord(user, async (tx, record) => {
-      // The values before, read under the row lock, so the record says what changed.
-      const [before] = await tx
-        .select({ title: documents.title, description: documents.description, visibility: documents.visibility })
-        .from(documents)
-        .where(eq(documents.id, docId))
-        .for('update');
-      await tx.update(documents).set(updates).where(eq(documents.id, docId));
-      const changed: PrimerEventPayloads['document-updated'] = {};
-      if (updates.title !== undefined && updates.title !== before.title) {
-        changed.title = { from: before.title, to: updates.title };
-      }
-      if (updates.description !== undefined && updates.description !== before.description) {
-        changed.description = { from: before.description, to: updates.description };
-      }
-      if (changed.title || changed.description) record({ documentId: docId, type: 'document-updated', payload: changed });
-      if (updates.visibility !== undefined && updates.visibility !== before.visibility) {
-        record({
-          documentId: docId,
-          type: 'visibility-changed',
-          payload: { from: before.visibility as Visibility, to: updates.visibility },
-        });
-      }
-    });
+    await deps.db.documents.updateMetadata({ documentId: docId, changes: updates, author: user });
     // A publish-only credential learns the outcome, never the document's metadata.
     if (!hasScope(c, 'documents:read') && !hasScope(c, 'documents:write')) {
       // The scope checks above let a credential without documents:write through only to change visibility.
@@ -225,22 +159,11 @@ export function registerDocumentRoutes(
       return c.json({ id: docId, visibility: updates.visibility }, 200);
     }
 
-    const [updated] = await db
-      .select({
-        id: documents.id,
-        title: documents.title,
-        description: documents.description,
-        uploaderId: documents.uploaderId,
-        visibility: documents.visibility,
-        createdAt: documents.createdAt,
-      })
-      .from(documents)
-      .where(eq(documents.id, docId));
+    const updated = await deps.db.documents.findById({ documentId: docId });
+    // Updated a moment ago; a row gone since is a server error, as it always was.
+    if (!updated) throw new Error(`document ${docId} vanished after its update`);
 
-    const [uploader] = await db
-      .select({ displayName: users.displayName })
-      .from(users)
-      .where(eq(users.id, updated.uploaderId));
+    const uploaderDisplayName = await deps.db.users.findDisplayName({ userId: updated.uploaderId });
 
     return c.json(
       {
@@ -248,8 +171,8 @@ export function registerDocumentRoutes(
         title: updated.title,
         description: updated.description,
         uploaderId: updated.uploaderId,
-        uploaderDisplayName: uploader?.displayName ?? '',
-        visibility: updated.visibility as 'org' | 'private',
+        uploaderDisplayName: uploaderDisplayName ?? '',
+        visibility: updated.visibility,
         createdAt: updated.createdAt.toISOString(),
       },
       200
@@ -260,13 +183,10 @@ export function registerDocumentRoutes(
     const docId = c.req.param('docId');
     const user = c.get('user');
 
-    const [existing] = await db
-      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt })
-      .from(documents)
-      .where(eq(documents.id, docId));
+    const existing = await deps.db.documents.findAccessFields({ documentId: docId });
     if (!existing) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existing, user.id, collabRole);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -275,22 +195,7 @@ export function registerDocumentRoutes(
 
     let deletedAt = existing.deletedAt;
     if (deletedAt === null) {
-      // Only the delete that flips the row records it; a concurrent one
-      // finds it already deleted and returns that time.
-      deletedAt = await transactionWithRecord(user, async (tx, record) => {
-        const now = new Date();
-        const [row] = await tx
-          .update(documents)
-          .set({ deletedAt: now })
-          .where(and(eq(documents.id, docId), isNull(documents.deletedAt)))
-          .returning({ title: documents.title });
-        if (row) {
-          record({ documentId: docId, type: 'document-deleted', payload: { title: row.title } });
-          return now;
-        }
-        const [current] = await tx.select({ deletedAt: documents.deletedAt }).from(documents).where(eq(documents.id, docId));
-        return current?.deletedAt ?? now;
-      });
+      deletedAt = await deps.db.documents.softDelete({ documentId: docId, at: new Date(), author: user });
     }
 
     return c.json({ id: docId, deletedAt: deletedAt.toISOString() }, 200);
@@ -300,21 +205,10 @@ export function registerDocumentRoutes(
     const docId = c.req.param('docId');
     const user = c.get('user');
 
-    const [existing] = await db
-      .select({
-        id: documents.id,
-        title: documents.title,
-        description: documents.description,
-        uploaderId: documents.uploaderId,
-        visibility: documents.visibility,
-        createdAt: documents.createdAt,
-        deletedAt: documents.deletedAt,
-      })
-      .from(documents)
-      .where(eq(documents.id, docId));
+    const existing = await deps.db.documents.findById({ documentId: docId });
     if (!existing) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existing, user.id, collabRole);
     if (!canRead(existing.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -324,30 +218,18 @@ export function registerDocumentRoutes(
     // Restoring brings back any unrevoked external share, so that needs
     // documents:share_external too. Checked under the row lock, so the share
     // state read is the one the restore acts on.
-    const outcome = await transactionWithRecord(user, async (tx, record) => {
-      // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-      const [locked] = (await tx.execute(sql`
-        SELECT deleted_at AS "deletedAt",
-               EXISTS(SELECT 1 FROM external_shares WHERE document_id = ${docId} AND revoked_at IS NULL) AS "shared"
-        FROM documents WHERE id = ${docId} FOR UPDATE
-      `)) as unknown as { deletedAt: Date | string | null; shared: boolean }[];
-      if (!locked || locked.deletedAt === null) return 'ok' as const;
-      const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-      if (Date.now() - new Date(locked.deletedAt).getTime() > THIRTY_DAYS_MS) return 'expired' as const;
-      if (locked.shared && !hasScope(c, 'documents:share_external')) return 'needs_share_external' as const;
-      await tx.update(documents).set({ deletedAt: null }).where(eq(documents.id, docId));
-      record({ documentId: docId, type: 'document-restored', payload: { title: existing.title } });
-      return 'ok' as const;
+    const outcome = await deps.db.documents.restore({
+      documentId: docId,
+      title: existing.title,
+      mayRestoreShared: hasScope(c, 'documents:share_external'),
+      author: user,
     });
     if (outcome === 'expired') {
       return c.json({ error: 'restore_window_expired', message: 'Restore window has expired.' }, 409);
     }
     if (outcome === 'needs_share_external') return insufficientScope(c, 'documents:share_external');
 
-    const [uploader] = await db
-      .select({ displayName: users.displayName })
-      .from(users)
-      .where(eq(users.id, existing.uploaderId));
+    const uploaderDisplayName = await deps.db.users.findDisplayName({ userId: existing.uploaderId });
 
     return c.json(
       {
@@ -355,8 +237,8 @@ export function registerDocumentRoutes(
         title: existing.title,
         description: existing.description,
         uploaderId: existing.uploaderId,
-        uploaderDisplayName: uploader?.displayName ?? '',
-        visibility: existing.visibility as 'org' | 'private',
+        uploaderDisplayName: uploaderDisplayName ?? '',
+        visibility: existing.visibility,
         createdAt: existing.createdAt.toISOString(),
       } satisfies DocumentSummary,
       200
@@ -367,30 +249,17 @@ export function registerDocumentRoutes(
     const docId = c.req.param('docId');
     const user = c.get('user');
 
-    const [existingDoc] = await db
-      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt })
-      .from(documents)
-      .where(eq(documents.id, docId));
+    const existingDoc = await deps.db.documents.findAccessFields({ documentId: docId });
     if (!existingDoc) return c.json({ error: 'not_found' }, 404);
     if (existingDoc.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existingDoc, user.id, collabRole);
     if (!canRead(existingDoc.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
     }
 
-    const rows = await db
-      .select({
-        id: versions.id,
-        versionNumber: versions.versionNumber,
-        versionNote: versions.versionNote,
-        sizeBytes: versions.sizeBytes,
-        createdAt: versions.createdAt,
-      })
-      .from(versions)
-      .where(eq(versions.documentId, docId))
-      .orderBy(sql`${versions.versionNumber} DESC`);
+    const rows = await deps.db.versions.listForDocument({ documentId: docId });
 
     return c.json(
       {
@@ -410,14 +279,11 @@ export function registerDocumentRoutes(
     const docId = c.req.param('docId');
     const user = c.get('user');
 
-    const [existingDoc] = await db
-      .select({ uploaderId: documents.uploaderId, visibility: documents.visibility, deletedAt: documents.deletedAt })
-      .from(documents)
-      .where(eq(documents.id, docId));
+    const existingDoc = await deps.db.documents.findAccessFields({ documentId: docId });
     if (!existingDoc) return c.json({ error: 'not_found' }, 404);
     if (existingDoc.deletedAt !== null) return c.json({ error: 'not_found' }, 404);
 
-    const collabRole = await loadCollaboratorRole(docId, user.id);
+    const collabRole = await deps.db.collaborators.loadCollaboratorRole({ documentId: docId, userId: user.id });
     const eff = effectiveRole(existingDoc, user.id, collabRole);
     if (!canRead(existingDoc.visibility as Visibility, eff)) {
       return c.json({ error: 'not_found' }, 404);
@@ -493,27 +359,19 @@ export function registerDocumentRoutes(
     const storageKey = `v1/${versionId}.html`;
     const transformedBytes = new TextEncoder().encode(transformed.html);
 
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const [maxRow] = (await db.execute(sql`
-      SELECT COALESCE(MAX(version_number), 0)::int AS max_n
-      FROM versions
-      WHERE document_id = ${docId}
-    `)) as unknown as { max_n: number }[];
-    const nextNumber = (maxRow?.max_n ?? 0) + 1;
+    const nextNumber = (await deps.db.versions.maxNumber({ documentId: docId })) + 1;
 
     await deps.storage.put(storageKey, transformedBytes);
 
     try {
-      await transactionWithRecord(user, async (tx, record) => {
-        await tx.insert(versions).values({
-          id: versionId,
-          documentId: docId,
-          versionNumber: nextNumber,
-          storageKey,
-          sizeBytes: transformedBytes.byteLength,
-          versionNote,
-        });
-        record({ documentId: docId, versionId, type: 'version-added', payload: { versionNumber: nextNumber } });
+      await deps.db.versions.add({
+        versionId,
+        documentId: docId,
+        versionNumber: nextNumber,
+        storageKey,
+        sizeBytes: transformedBytes.byteLength,
+        versionNote,
+        author: user,
       });
     } catch (err) {
       try { await deps.storage.delete(storageKey); } catch {}

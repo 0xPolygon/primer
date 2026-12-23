@@ -1,19 +1,6 @@
-import { eq } from 'drizzle-orm';
+import type { Database } from '@primer/db';
 
 import { isFullAccess } from '@polygonlabs/primer-api-types';
-
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
-
-/** True when `userId` is flagged `users.is_service_account`. */
-export async function isFlaggedServiceAccount(userId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ isServiceAccount: users.isServiceAccount })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  return row?.isServiceAccount === true;
-}
 
 /**
  * The no-full-access rule for service accounts (D11). A principal flagged
@@ -21,19 +8,16 @@ export async function isFlaggedServiceAccount(userId: string): Promise<boolean> 
  * five bundles, or fine scopes adding up to it. Every place a new credential is
  * created for a principal asks here, so the rule is found through the flag and
  * not through the route a credential was made on. People are not affected.
- *
- * `exec` lets a caller already inside a transaction read through it.
  */
-export async function refusesFullAccess(
-  userId: string,
-  scopes: readonly string[],
-  exec: Pick<typeof db, 'select'> = db,
-): Promise<boolean> {
+export async function refusesFullAccess({
+  users,
+  userId,
+  scopes,
+}: {
+  users: Database['users'];
+  userId: string;
+  scopes: readonly string[];
+}): Promise<boolean> {
   if (!isFullAccess(scopes)) return false;
-  const [row] = await exec
-    .select({ isServiceAccount: users.isServiceAccount })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  return row?.isServiceAccount === true;
+  return users.isServiceAccount({ userId });
 }

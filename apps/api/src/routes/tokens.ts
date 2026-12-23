@@ -4,9 +4,8 @@ import type { ApiTokensListResponse } from '@polygonlabs/primer-api-types';
 
 import { CreateTokenRequest } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 
-import { isFlaggedServiceAccount } from '../auth/serviceAccountRule.ts';
 import { sessionOnly } from '../auth/sessionOnly.ts';
 import { validateJsonBody } from '../lib/validate.ts';
 import {
@@ -18,10 +17,10 @@ import {
   revokeTokenForUser,
 } from './tokenSummary.ts';
 
-export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>, deps: AppDeps): void {
   app.get('/api/tokens', async (c) => {
     const user = c.get('user');
-    const body: ApiTokensListResponse = { tokens: await listTokensForUser(user.id) };
+    const body: ApiTokensListResponse = { tokens: await listTokensForUser({ apiTokens: deps.db.apiTokens, userId: user.id }) };
     return c.json(body, 200);
   });
 
@@ -39,10 +38,17 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     // A person's key defaults to 90 days. A service account's own key has no expiry
     // unless one is given, like a key an admin makes for one (D5, D11).
     const { scopes, expiresAt } = resolveCreateToken(parsed.data, {
-      defaultExpiry: !(await isFlaggedServiceAccount(user.id)),
+      defaultExpiry: !(await deps.db.users.isServiceAccount({ userId: user.id })),
     });
 
-    const result = await mintTokenForUser(user.id, parsed.data.name, scopes, expiresAt);
+    const result = await mintTokenForUser({
+      users: deps.db.users,
+      apiTokens: deps.db.apiTokens,
+      userId: user.id,
+      name: parsed.data.name,
+      scopes,
+      expiresAt,
+    });
     if (result === 'token_limit') {
       return c.json({ error: 'token_limit' }, 400);
     }
@@ -61,7 +67,7 @@ export function registerTokenRoutes(app: Hono<{ Variables: AppVariables }>): voi
     if (auth && !(auth.kind === 'api_key' && auth.id === id)) {
       return c.json({ error: 'not_found' }, 404);
     }
-    const found = await revokeTokenForUser(user.id, id);
+    const found = await revokeTokenForUser({ apiTokens: deps.db.apiTokens, userId: user.id, tokenId: id });
     if (!found) {
       return c.json({ error: 'not_found' }, 404);
     }

@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+
+import { readDocuments, seedCommentRow, seedDocumentRow, seedThreadRow, seedUserRow, seedVersionRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
@@ -8,9 +9,10 @@ import { DEFAULT_CONSENT, FULL_ACCESS, expandBundles  } from '@polygonlabs/prime
 
 import type {App} from './credentials.ts';
 
-import { db } from '../db/client.ts';
-import { comments, documents, threads, users, versions } from '../db/schema.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { bearer, seedGrant, seedKey, withCredentialApp  } from './credentials.ts';
+
+const db = getTestDatabase();
 
 /**
  * The spec's cutover: each existing credential type, as migration 0015 leaves
@@ -58,11 +60,11 @@ async function seedDoc(ownerId: string, visibility: 'org' | 'private'): Promise<
   const versionId = uuidv7();
   const threadId = uuidv7();
   const commentId = uuidv7();
-  await db.insert(documents).values({ id: documentId, title: 'Doc', uploaderId: ownerId, visibility });
-  await db.insert(versions).values({ id: versionId, documentId, versionNumber: 1, storageKey: `k/${versionId}`, sizeBytes: 0 });
-  await db.insert(threads).values({ id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
+  await seedDocumentRow({ database: db, id: documentId, title: 'Doc', uploaderId: ownerId, visibility });
+  await seedVersionRow({ database: db, id: versionId, documentId, versionNumber: 1, storageKey: `k/${versionId}`, sizeBytes: 0 });
+  await seedThreadRow({ database: db, id: threadId, versionId, anchor: { type: 'text-range', selectorText: 'x' } });
   // Written through the principal's browser session before the cutover (via NULL).
-  await db.insert(comments).values({ id: commentId, threadId, authorId: ownerId, body: 'mine' });
+  await seedCommentRow({ database: db, id: commentId, threadId, authorId: ownerId, body: 'mine' });
   return { documentId, commentId };
 }
 
@@ -76,7 +78,7 @@ async function upload(ctx: Ctx, visibility?: 'org'): Promise<Outcome> {
   if (res.status === 403) return 'denied';
   expect(res.status).toBe(200);
   const { documentId } = (await res.json()) as UploadResponse;
-  const [row] = await db.select({ visibility: documents.visibility }).from(documents).where(eq(documents.id, documentId));
+  const [row] = await readDocuments({ database: db, id: documentId });
   return row.visibility;
 }
 
@@ -120,7 +122,7 @@ const ROWS: Row[] = [
     run: async (ctx) => {
       const { documentId } = await seedDoc(ctx.userId, 'private');
       const email = `${ctx.userId}-peer@x.test`;
-      await db.insert(users).values({ id: `${ctx.userId}-peer`, email, displayName: 'Peer' });
+      await seedUserRow({ database: db, id: `${ctx.userId}-peer`, email, displayName: 'Peer' });
       const lookup = await req(ctx, 'GET', `/api/users/lookup?email=${encodeURIComponent(email)}`);
       if (lookup.status !== 200) return outcome('lookup', lookup);
       const { id } = (await lookup.json()) as { id: string };
@@ -213,7 +215,7 @@ describe('capabilities at cutover', () => {
       const actual: Record<string, Record<Cred, Outcome>> = {};
       for (const cred of CREDS) {
         const userId = `cap-${cred}`;
-        await db.insert(users).values({ id: userId, email: `${userId}@x.test`, displayName: cred });
+        await seedUserRow({ database: db, id: userId, email: `${userId}@x.test`, displayName: cred });
         const { token, keyId } = await seedCredential(cred, userId);
         const ctx: Ctx = { app, userId, headers: bearer(token), keyId };
         for (const row of ROWS) {

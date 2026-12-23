@@ -1,3 +1,4 @@
+import type { Database, EventRow as StoredEventRow } from '@primer/db';
 import type { z } from 'zod';
 
 // Core logic for structured document events (issue #78), shared by the REST
@@ -17,15 +18,9 @@ import type { z } from 'zod';
 // the owner sets through the collaborators API (`routes/collaborators.ts`);
 // Primer never reads a role, grant or permission out of a payload, so no page
 // can widen its own or anyone's access by submitting one.
-import { sql } from 'drizzle-orm';
-
-import type { Provenance,
-  EventAudience,
+import type { EventAudience,
   EventInput,
-  EventRowDTO,
-  PrimerEventPayloads,
-  PrimerEventType,
-  RecordPerson } from '@polygonlabs/primer-api-types';
+  EventRowDTO } from '@polygonlabs/primer-api-types';
 
 import {
   EventIdCursor,
@@ -37,17 +32,9 @@ import {
   SendEventsRequest,
 } from '@polygonlabs/primer-api-types';
 
-import type { AuthUser } from '../app.ts';
 import type {EffectiveRole, Visibility} from './permissions.ts';
 
-import { db } from '../db/client.ts';
-import {
-  canRead,
-  effectiveRole,
-  loadCollaboratorRole
-
-
-} from './permissions.ts';
+import { canRead, effectiveRole } from './permissions.ts';
 import { viaDTO } from './provenance.ts';
 
 export const DEFAULT_EVENTS_PAGE_SIZE = 100;
@@ -109,18 +96,15 @@ export interface EventDocContext {
   visibility: Visibility;
 }
 
-export async function loadEventDocContext(documentId: string): Promise<EventDocContext | null> {
+export async function loadEventDocContext({
+  documents,
+  documentId,
+}: {
+  documents: Database['documents'];
+  documentId: string;
+}): Promise<EventDocContext | null> {
   if (!UUID_RE.test(documentId)) return null;
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const [row] = (await db.execute(sql`
-    SELECT d.id, d.uploader_id AS "uploaderId", d.visibility, d.deleted_at AS "deletedAt"
-    FROM documents d WHERE d.id = ${documentId} LIMIT 1
-  `)) as unknown as {
-    id: string;
-    uploaderId: string;
-    visibility: Visibility;
-    deletedAt: Date | null;
-  }[];
+  const row = await documents.findById({ documentId });
   if (!row || row.deletedAt !== null) return null;
   return { id: row.id, uploaderId: row.uploaderId, visibility: row.visibility };
 }
@@ -138,10 +122,20 @@ export type EventAccessGate =
 /** Read gate: not_found (per existing route conventions) when the document
  *  doesn't exist, is deleted, or the caller can't see it at all. Returns the
  *  caller's read identity for per-row audience scoping. */
-export async function gateEventAccess(documentId: string, userId: string): Promise<EventAccessGate> {
-  const doc = await loadEventDocContext(documentId);
+export async function gateEventAccess({
+  documents,
+  collaborators,
+  documentId,
+  userId,
+}: {
+  documents: Database['documents'];
+  collaborators: Database['collaborators'];
+  documentId: string;
+  userId: string;
+}): Promise<EventAccessGate> {
+  const doc = await loadEventDocContext({ documents, documentId });
   if (!doc) return { status: 'not_found' };
-  const collabRole = await loadCollaboratorRole(documentId, userId);
+  const collabRole = await collaborators.loadCollaboratorRole({ documentId, userId });
   const eff = effectiveRole(
     { uploaderId: doc.uploaderId, visibility: doc.visibility },
     userId,
@@ -163,13 +157,18 @@ export async function gateEventAccess(documentId: string, userId: string): Promi
 /** Validates the optional versionId provenance filter: must be a version of
  *  THIS document, else bad_request. A version-filtered read is a provenance
  *  lens, never a complete partition of the stream. */
-export async function validateVersionFilter(
-  documentId: string,
-  raw: string | undefined,
-): Promise<{ ok: true; versionId?: string } | { ok: false }> {
+export async function validateVersionFilter({
+  versions,
+  documentId,
+  raw,
+}: {
+  versions: Database['versions'];
+  documentId: string;
+  raw: string | undefined;
+}): Promise<{ ok: true; versionId?: string } | { ok: false }> {
   if (raw === undefined) return { ok: true };
   if (!UUID_RE.test(raw)) return { ok: false };
-  const foreign = await findForeignVersionIds(documentId, [raw]);
+  const foreign = await versions.findForeignIds({ documentId, versionIds: [raw] });
   if (foreign.length > 0) return { ok: false };
   return { ok: true, versionId: raw };
 }
@@ -275,42 +274,7 @@ export function validateEventBatch(raw: unknown): BatchValidation {
   return { ok: true, events: toValidatedEvents(parsed.data.events) };
 }
 
-/** Every distinct versionId declared by the batch must belong to the
- *  document (issue #78 security requirement 5). Returns the ids that do
- *  NOT — a non-empty result rejects the whole batch as bad_request. */
-export async function findForeignVersionIds(
-  documentId: string,
-  versionIds: string[],
-): Promise<string[]> {
-  const distinct = [...new Set(versionIds)];
-  if (distinct.length === 0) return [];
-  const idList = sql.join(
-    distinct.map((id) => sql`${id}::uuid`),
-    sql`, `,
-  );
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const rows = (await db.execute(sql`
-    SELECT id FROM versions
-    WHERE document_id = ${documentId} AND id IN (${idList})
-  `)) as unknown as { id: string }[];
-  const found = new Set(rows.map((r) => r.id));
-  return distinct.filter((id) => !found.has(id));
-}
-
-// ───────────────────────── Insert (atomic batch) ─────────────────────────
-
-interface EventDbRow {
-  id: number | string; // bigserial arrives as string from postgres-js
-  documentId: string;
-  versionId: string | null;
-  authorId: string;
-  audience: EventAudience;
-  namespace: string;
-  type: string;
-  payload: unknown;
-  createdAt: Date | string;
-  via: Provenance | null;
-}
+// ───────────────────────── Stored event rows ─────────────────────────
 
 /** An event row the way the server holds it. The audience column is validated
  *  on write, so the server's own rows carry the closed `EventAudience`; the
@@ -319,119 +283,26 @@ interface EventDbRow {
  *  type reaches the access check. */
 export type EventRow = Omit<EventRowDTO, 'audience'> & { audience: EventAudience };
 
-function rowToDTO(r: EventDbRow): EventRow {
+/** The wire shape of a stored event: `createdAt` in ISO text, `versionId`
+ *  only when the writer declared it, and `via` without its principal. The
+ *  routes, the MCP tool and the after-commit publish all map through this one
+ *  function, so every surface answers with the same shape. */
+export function rowToDTO(r: StoredEventRow): EventRow {
   const dto: EventRow = {
-    id: Number(r.id),
+    id: r.id,
     documentId: r.documentId,
     authorId: r.authorId,
     audience: r.audience,
     namespace: r.namespace,
     type: r.type,
     payload: r.payload,
-    createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : new Date(r.createdAt).toISOString(),
+    createdAt: r.createdAt.toISOString(),
     via: viaDTO(r.via),
   };
   // Emitted only when the writer declared it (matches the wire contract's
   // optional field — consumers key on id, never on this).
   if (r.versionId !== null) dto.versionId = r.versionId;
   return dto;
-}
-
-const SELECT_COLUMNS = sql`
-  id, document_id AS "documentId", version_id AS "versionId",
-  author_id AS "authorId", audience, namespace, type, payload,
-  created_at AS "createdAt", via
-`;
-
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-async function insertRows(
-  tx: Tx,
-  documentId: string,
-  author: AuthUser,
-  batch: Pick<ValidatedEvent, 'namespace' | 'type' | 'audience' | 'payloadJson' | 'versionId'>[],
-): Promise<EventRow[]> {
-  const viaJson = JSON.stringify(author.via);
-  const rows: EventRow[] = [];
-  for (const ev of batch) {
-    // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-    const [row] = (await tx.execute(sql`
-      INSERT INTO events (document_id, version_id, author_id, audience, namespace, type, payload, via)
-      VALUES (${documentId}, ${ev.versionId}, ${author.id}, ${ev.audience},
-              ${ev.namespace}, ${ev.type}, ${ev.payloadJson}::jsonb, ${viaJson}::jsonb)
-      RETURNING ${SELECT_COLUMNS}
-    `)) as unknown as EventDbRow[];
-    rows.push(rowToDTO(row));
-  }
-  return rows;
-}
-
-/** Inserts a validated batch in ONE transaction, in array order. Sequential
- *  inserts inside the transaction guarantee strictly increasing (not
- *  necessarily contiguous) ids in array order, and commit makes all rows
- *  visible together — the atomicity that lets a consumer split an oversized
- *  logical write across several events without losing all-or-nothing. */
-export async function insertEventBatch(
-  documentId: string,
-  author: AuthUser,
-  batch: ValidatedEvent[],
-): Promise<EventRow[]> {
-  return db.transaction((tx) => insertRows(tx, documentId, author, batch));
-}
-
-// ───────────────────────── The write record (D7) ─────────────────────────
-// A change to who can see or do something, and every other write whose
-// record no returned column carries, is recorded as one event in the
-// server-only `primer` namespace, carrying `via`. Audience `author`: the
-// acting principal and the document owner read it.
-
-export interface ChangeRecord<T extends PrimerEventType = PrimerEventType> {
-  documentId: string;
-  /** The version the change concerns, when there is one. */
-  versionId?: string;
-  type: T;
-  payload: PrimerEventPayloads[T];
-}
-
-/** A person as a record names them. */
-export function recordPerson(u: { id: string; email: string; displayName: string }): RecordPerson {
-  return { id: u.id, email: u.email, name: u.displayName };
-}
-
-export type RecordChange = <T extends PrimerEventType>(record: ChangeRecord<T>) => void;
-
-/** Runs `fn` in a transaction and writes the records it adds in that same
- *  transaction, so a change never commits without its record. Open streams
- *  get the rows after commit. */
-export async function transactionWithRecord<T>(
-  author: AuthUser,
-  fn: (tx: Tx, record: RecordChange) => Promise<T>,
-): Promise<T> {
-  let records: ChangeRecord[] = [];
-  let written: EventRow[] = [];
-  const value = await db.transaction(async (tx) => {
-    records = [];
-    written = [];
-    const result = await fn(tx, (r) => {
-      records.push(r as ChangeRecord);
-    });
-    for (const r of records) {
-      written.push(
-        ...(await insertRows(tx, r.documentId, author, [
-          {
-            namespace: PRIMER_EVENT_NAMESPACE,
-            type: r.type,
-            audience: 'author',
-            payloadJson: JSON.stringify(r.payload),
-            versionId: r.versionId ?? null,
-          },
-        ])),
-      );
-    }
-    return result;
-  });
-  for (const row of written) publishDocEvents(row.documentId, [row]);
-  return value;
 }
 
 // ───────────────────────── Filters ─────────────────────────
@@ -524,6 +395,7 @@ export function decodePageToken(token: string): number | null {
 // ───────────────────────── List query ─────────────────────────
 
 export interface ListEventsArgs {
+  events: Database['events'];
   documentId: string;
   identity: EventReadIdentity;
   filters: EventFilters;
@@ -545,49 +417,16 @@ export interface ListEventsPage {
  *  plus an opaque next-page token when more remain. */
 export async function listEvents(args: ListEventsArgs): Promise<ListEventsPage> {
   const { documentId, identity, filters, afterId, versionId, limit } = args;
-
-  const conditions = [sql`document_id = ${documentId}`];
-  if (afterId !== null) conditions.push(sql`id > ${afterId}`);
-  if (versionId !== undefined) conditions.push(sql`version_id = ${versionId}`);
-  if (filters.namespace !== undefined) {
-    if (filters.namespace.endsWith('/*')) {
-      // Subtree form. The namespace regex admits only [a-z0-9-/], so the
-      // prefix can never contain LIKE metacharacters — no escaping needed.
-      const prefix = filters.namespace.slice(0, -2);
-      conditions.push(sql`(namespace = ${prefix} OR namespace LIKE ${`${prefix}/%`})`);
-    } else {
-      conditions.push(sql`namespace = ${filters.namespace}`);
-    }
-  } else {
-    conditions.push(
-      sql`NOT (namespace = ${PRIMER_EVENT_NAMESPACE} OR namespace LIKE ${`${PRIMER_EVENT_NAMESPACE}/%`})`,
-    );
-  }
-  if (filters.type !== undefined) conditions.push(sql`type = ${filters.type}`);
-
-  // Audience scope: exactly the rows this identity may read (issue #78
-  // security requirement 4). Mirrors identityMayReadEvent above.
-  const tierReadable = identity.isOwner || identity.isCollaborator;
-  conditions.push(sql`(
-    (audience = 'author' AND (author_id = ${identity.userId} OR ${identity.isOwner}))
-    OR (audience IN ('collaborators', 'artifact') AND ${tierReadable})
-  )`);
-
-  const where = sql.join(conditions, sql` AND `);
-  // Fetch one extra row to learn whether another page exists.
-  // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-  const rows = (await db.execute(sql`
-    SELECT ${SELECT_COLUMNS}
-    FROM events
-    WHERE ${where}
-    ORDER BY id ASC
-    LIMIT ${limit + 1}
-  `)) as unknown as EventDbRow[];
-
-  const page = rows.slice(0, limit).map(rowToDTO);
-  const hasMore = rows.length > limit;
+  const { rows: page, hasMore } = await args.events.listPage({
+    documentId,
+    identity,
+    filters,
+    afterId,
+    versionId,
+    limit,
+  });
   return {
-    rows: page,
+    rows: page.map(rowToDTO),
     nextPageToken: hasMore && page.length > 0 ? encodePageToken(page[page.length - 1].id) : null,
   };
 }

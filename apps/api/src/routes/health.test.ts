@@ -10,6 +10,7 @@ import type { UserResolver } from '../auth/resolver.ts';
 import { createApp  } from '../app.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 
 // No session: proves both probes are reachable unauthenticated (kubelet and
 // the load balancer send no credentials).
@@ -22,12 +23,12 @@ async function withApp(
   const root = await mkdtemp(join(tmpdir(), 'primer-health-'));
   try {
     await fn(
-      createApp({
+      createApp(testAppDeps({
         storage: new FilesystemStorage(root),
         notifier: new NoopNotifier(),
         userResolver: anonymous,
         ...overrides,
-      }),
+      })),
     );
   } finally {
     await rm(root, { recursive: true, force: true });

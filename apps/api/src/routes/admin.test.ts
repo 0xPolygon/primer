@@ -2,21 +2,24 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { seedCommentRow, seedDocumentRow, seedDocumentViewRow, seedThreadRow, seedUserRow, seedVersionRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect } from 'vitest';
 
 import type { AdminStatsResponse } from '@polygonlabs/primer-api-types';
 
 import { createApp } from '../app.ts';
-import { db } from '../db/client.ts';
-import { documents, versions, threads, comments, documentViews, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-admin-test-'));
   try {
-    const app = createApp({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() });
+    const app = createApp(testAppDeps({ storage: new FilesystemStorage(root), notifier: new NoopNotifier() }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -54,20 +57,20 @@ describe('GET /api/admin/stats', () => {
       const threadId = uuidv7();
       const commentId = uuidv7();
 
-      await db.insert(users).values({ id: userId, email: 'a@p.t', displayName: 'A' });
-      await db.insert(documents).values({ id: docId, title: 'A', uploaderId: userId });
-      await db.insert(versions).values({
+      await seedUserRow({ database: db, id: userId, email: 'a@p.t', displayName: 'A' });
+      await seedDocumentRow({ database: db, id: docId, title: 'A', uploaderId: userId });
+      await seedVersionRow({ database: db,
         id: versionId, documentId: docId, versionNumber: 1,
         storageKey: `v1/${versionId}.html`, sizeBytes: 0, versionNote: null,
       });
-      await db.insert(threads).values({
+      await seedThreadRow({ database: db,
         id: threadId, versionId,
         anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
       });
-      await db.insert(comments).values({
+      await seedCommentRow({ database: db,
         id: commentId, threadId, authorId: userId, body: 'hi',
       });
-      await db.insert(documentViews).values({ userId, documentId: docId });
+      await seedDocumentViewRow({ database: db, userId, documentId: docId });
 
       const after = await snapshot(app);
       expect(after.users.total - before.users.total).toBe(1);
@@ -92,19 +95,19 @@ describe('GET /api/admin/stats', () => {
       const tombstonedCommentId = uuidv7();
       const now = new Date();
 
-      await db.insert(users).values({ id: userId, email: 'b@p.t', displayName: 'B' });
-      await db.insert(documents).values({ id: aliveDocId, title: 'Alive', uploaderId: userId });
-      await db.insert(documents).values({ id: deletedDocId, title: 'Gone', uploaderId: userId, deletedAt: now });
-      await db.insert(versions).values({
+      await seedUserRow({ database: db, id: userId, email: 'b@p.t', displayName: 'B' });
+      await seedDocumentRow({ database: db, id: aliveDocId, title: 'Alive', uploaderId: userId });
+      await seedDocumentRow({ database: db, id: deletedDocId, title: 'Gone', uploaderId: userId, deletedAt: now });
+      await seedVersionRow({ database: db,
         id: versionId, documentId: aliveDocId, versionNumber: 1,
         storageKey: `v1/${versionId}.html`, sizeBytes: 0, versionNote: null,
       });
-      await db.insert(threads).values({
+      await seedThreadRow({ database: db,
         id: threadId, versionId,
         anchor: { type: 'text-range', selectorText: 'x', prefix: '', suffix: '', containerPath: 'body' },
       });
-      await db.insert(comments).values({ id: aliveCommentId, threadId, authorId: userId, body: 'kept' });
-      await db.insert(comments).values({ id: tombstonedCommentId, threadId, authorId: userId, body: 'gone', deletedAt: now });
+      await seedCommentRow({ database: db, id: aliveCommentId, threadId, authorId: userId, body: 'kept' });
+      await seedCommentRow({ database: db, id: tombstonedCommentId, threadId, authorId: userId, body: 'gone', deletedAt: now });
 
       const after = await snapshot(app);
       expect(after.documents.total - before.documents.total).toBe(1);
@@ -117,50 +120,50 @@ describe('GET /api/admin/stats', () => {
       const before = await snapshot(app);
 
       const userId = `admin-test-user-${uuidv7()}`;
-      await db.insert(users).values({ id: userId, email: 'c@p.t', displayName: 'C' });
+      await seedUserRow({ database: db, id: userId, email: 'c@p.t', displayName: 'C' });
 
       const oldDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000); // 10 days ago
       const oldDocId = uuidv7();
       const newDocId = uuidv7();
-      await db.insert(documents).values({ id: oldDocId, title: 'Old', uploaderId: userId, createdAt: oldDate });
-      await db.insert(documents).values({ id: newDocId, title: 'New', uploaderId: userId });
+      await seedDocumentRow({ database: db, id: oldDocId, title: 'Old', uploaderId: userId, createdAt: oldDate });
+      await seedDocumentRow({ database: db, id: newDocId, title: 'New', uploaderId: userId });
 
       const oldVersionId = uuidv7();
       const newVersionId = uuidv7();
-      await db.insert(versions).values({
+      await seedVersionRow({ database: db,
         id: oldVersionId, documentId: newDocId, versionNumber: 1,
         storageKey: `v1/${oldVersionId}.html`, sizeBytes: 0, versionNote: null,
         createdAt: oldDate,
       });
-      await db.insert(versions).values({
+      await seedVersionRow({ database: db,
         id: newVersionId, documentId: newDocId, versionNumber: 2,
         storageKey: `v1/${newVersionId}.html`, sizeBytes: 0, versionNote: null,
       });
 
       const oldThreadId = uuidv7();
       const newThreadId = uuidv7();
-      await db.insert(threads).values({
+      await seedThreadRow({ database: db,
         id: oldThreadId, versionId: newVersionId,
         anchor: { type: 'text-range', selectorText: 'a', prefix: '', suffix: '', containerPath: 'body' },
         createdAt: oldDate,
       });
-      await db.insert(threads).values({
+      await seedThreadRow({ database: db,
         id: newThreadId, versionId: newVersionId,
         anchor: { type: 'text-range', selectorText: 'b', prefix: '', suffix: '', containerPath: 'body' },
       });
 
-      await db.insert(comments).values({
+      await seedCommentRow({ database: db,
         id: uuidv7(), threadId: newThreadId, authorId: userId, body: 'old', createdAt: oldDate,
       });
-      await db.insert(comments).values({
+      await seedCommentRow({ database: db,
         id: uuidv7(), threadId: newThreadId, authorId: userId, body: 'new',
       });
 
-      await db.insert(documentViews).values({
+      await seedDocumentViewRow({ database: db,
         userId, documentId: oldDocId, viewedAt: oldDate,
       });
       // Same (userId, newDocId) pair as primary key — only one row per pair, so this is the "new" view.
-      await db.insert(documentViews).values({ userId, documentId: newDocId });
+      await seedDocumentViewRow({ database: db, userId, documentId: newDocId });
 
       const after = await snapshot(app);
 

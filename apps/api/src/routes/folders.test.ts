@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { seedUserRows } from '@primer/db/testing';
 import { describe, it, expect } from 'vitest';
 
 import { FolderDTO } from '@polygonlabs/primer-api-types';
@@ -10,10 +11,12 @@ import type { Notifier } from '../notifications/notifier.ts';
 
 import { createApp } from '../app.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUser, asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
+
+const db = getTestDatabase();
 
 class NullNotifier implements Notifier {
   readonly emailEnabled = false;
@@ -26,18 +29,15 @@ class NullNotifier implements Notifier {
 async function withApp<T>(fn: (app: ReturnType<typeof createApp>) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-folders-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NullNotifier(),
       userResolver: mockMultiResolver,
-    });
-    await db
-      .insert(users)
-      .values([
+    }));
+    await seedUserRows({ database: db, rows: [
         { id: 'mock-user-1', email: 'one@p.t', displayName: 'User One' },
         { id: 'mock-user-2', email: 'two@p.t', displayName: 'User Two' },
-      ])
-      .onConflictDoNothing();
+      ], onConflict: 'ignore' });
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });

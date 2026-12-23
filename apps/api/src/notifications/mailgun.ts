@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm';
+import type { Database } from '@primer/db';
 
 import type { CollaboratorRole } from '@polygonlabs/primer-api-types';
 
@@ -10,8 +10,6 @@ import type {
   NotifyExternalFirstViewArgs,
 } from './notifier.ts';
 
-import { db } from '../db/client.ts';
-import { users } from '../db/schema.ts';
 import { logger } from '../logger.ts';
 
 export interface MailgunConfig {
@@ -20,21 +18,8 @@ export interface MailgunConfig {
   fromAddress: string; // e.g. primer@dashboard.polygon.technology
   appBaseUrl: string; // e.g. https://primer.polygon.tools
   apiBaseUrl?: string; // defaults to https://api.mailgun.net
+  db: Database; // the recipients' names, emails and service-account flags
 }
-
-interface UserRow {
-  id: string;
-  displayName: string;
-  email: string;
-  isServiceAccount: boolean;
-}
-
-const userRowColumns = {
-  id: users.id,
-  displayName: users.displayName,
-  email: users.email,
-  isServiceAccount: users.isServiceAccount,
-};
 
 const SUBJECT_TITLE_LIMIT = 50;
 const BODY_EXCERPT_LIMIT = 280;
@@ -208,10 +193,7 @@ export class MailgunNotifier implements Notifier {
     recipientIds.delete(args.actorUserId);
     if (recipientIds.size === 0) return;
 
-    const rows = (await db
-      .select(userRowColumns)
-      .from(users)
-      .where(inArray(users.id, [...recipientIds, args.actorUserId]))) as UserRow[];
+    const rows = await this.cfg.db.users.findContacts({ userIds: [...recipientIds, args.actorUserId] });
     const actor = rows.find((u) => u.id === args.actorUserId);
     const actorName = actor?.displayName ?? 'Someone';
 
@@ -239,10 +221,7 @@ export class MailgunNotifier implements Notifier {
   async notifyCollaboratorAdded(args: NotifyCollaboratorAddedArgs): Promise<void> {
     if (args.addedUserId === args.addedByUserId) return;
 
-    const rows = (await db
-      .select(userRowColumns)
-      .from(users)
-      .where(inArray(users.id, [args.addedUserId, args.addedByUserId]))) as UserRow[];
+    const rows = await this.cfg.db.users.findContacts({ userIds: [args.addedUserId, args.addedByUserId] });
     const recipient = rows.find((u) => u.id === args.addedUserId);
     if (!recipient) {
       logger.warn({ addedUserId: args.addedUserId }, 'collab: added user not in users table, skipping');
@@ -286,10 +265,7 @@ export class MailgunNotifier implements Notifier {
   }
 
   async notifyExternalFirstView(args: NotifyExternalFirstViewArgs): Promise<void> {
-    const rows = (await db
-      .select(userRowColumns)
-      .from(users)
-      .where(inArray(users.id, [args.sharerUserId]))) as UserRow[];
+    const rows = await this.cfg.db.users.findContacts({ userIds: [args.sharerUserId] });
     const sharer = rows[0];
     if (!sharer) {
       logger.warn({ sharerUserId: args.sharerUserId }, 'first-view: sharer not found, skipping');

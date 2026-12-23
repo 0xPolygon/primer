@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { eq } from 'drizzle-orm';
+import { deleteApiTokens, readApiTokens, readUsers, seedApiTokenRow, seedUserRow } from '@primer/db/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { describe, it, expect, beforeEach } from 'vitest';
 
@@ -19,17 +19,19 @@ import { parseAdminEmails } from '../auth/admin.ts';
 import { composeResolvers, makeBearerResolver } from '../auth/bearer.ts';
 import { mockMultiResolver } from '../auth/resolver.ts';
 import { generateToken } from '../auth/tokens.ts';
-import { db } from '../db/client.ts';
-import { apiTokens, users } from '../db/schema.ts';
 import { NoopNotifier } from '../notifications/notifier.ts';
 import { FilesystemStorage } from '../storage/filesystem.ts';
+import { testAppDeps } from '../test/appDeps.ts';
 import { asUserJson } from '../test/harness.ts';
+import { getTestDatabase } from '../testing/database.ts';
 import { createServiceAccount, mintServiceAccountToken } from './serviceAccounts.testlib.ts';
 import {
   MAX_SERVICE_ACCOUNT_NAME_LENGTH,
   parseServiceAccountName,
   serviceAccountSlug,
 } from './serviceAccounts.ts';
+
+const db = getTestDatabase();
 
 // mockMultiResolver synthesizes emails as `${id}@polygon.technology`.
 const ADMIN_ID = 'admin-user';
@@ -41,12 +43,12 @@ type App = ReturnType<typeof createApp>;
 async function withApp<T>(fn: (app: App) => Promise<T>, adminEmails: string[] = [ADMIN_EMAIL]): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-service-accounts-test-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: composeResolvers(makeBearerResolver(), mockMultiResolver),
+      userResolver: composeResolvers(makeBearerResolver({ db: getTestDatabase() }), mockMultiResolver),
       adminEmails,
-    });
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -57,11 +59,11 @@ async function withApp<T>(fn: (app: App) => Promise<T>, adminEmails: string[] = 
 async function withBearerOnlyApp<T>(fn: (app: App) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'primer-service-accounts-bearer-test-'));
   try {
-    const app = createApp({
+    const app = createApp(testAppDeps({
       storage: new FilesystemStorage(root),
       notifier: new NoopNotifier(),
-      userResolver: makeBearerResolver(),
-    });
+      userResolver: makeBearerResolver({ db: getTestDatabase() }),
+    }));
     return await fn(app);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -82,12 +84,9 @@ async function listAccounts(app: App): Promise<ServiceAccountsListResponse['serv
 }
 
 beforeEach(async () => {
-  await db.delete(apiTokens);
+  await deleteApiTokens({ database: db });
   // The admin needs a users row so personal-token mints satisfy the FK.
-  await db
-    .insert(users)
-    .values({ id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID })
-    .onConflictDoNothing();
+  await seedUserRow({ database: db, onConflict: 'ignore', id: ADMIN_ID, email: ADMIN_EMAIL, displayName: ADMIN_ID });
 });
 
 describe('serviceAccountSlug / parseServiceAccountName', () => {
@@ -186,7 +185,7 @@ describe('POST /api/service-accounts', () => {
       });
       expect(Number.isNaN(Date.parse(serviceAccount.createdAt))).toBe(false);
 
-      const [row] = await db.select().from(users).where(eq(users.id, 'service-glean'));
+      const [row] = await readUsers({ database: db, id: 'service-glean' });
       expect(row).toMatchObject({ displayName: 'Glean', isServiceAccount: true });
     });
   });
@@ -273,7 +272,7 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
       });
       expect(refused.status).toBe(400);
       expect(((await refused.json()) as { error: string }).error).toBe('invalid_scopes');
-      expect(await db.select().from(apiTokens)).toHaveLength(0);
+      expect(await readApiTokens({ database: db })).toHaveLength(0);
 
       const res = await app.request(`/api/service-accounts/${glean.id}/tokens`, {
         method: 'POST',
@@ -286,7 +285,7 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
       expect(body.summary.expiresAt).toBeNull();
       plaintext = body.token;
 
-      const rows = await db.select().from(apiTokens).where(eq(apiTokens.id, body.summary.id));
+      const rows = await readApiTokens({ database: db, id: body.summary.id });
       expect(rows.map((r) => r.userId)).toEqual([glean.id]);
 
       const personal = await app.request('/api/tokens', { headers: asUserJson(ADMIN_ID) });
@@ -328,7 +327,7 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
         expect({ body, status: res.status }).toEqual({ body, status: 400 });
         expect(((await res.json()) as { error: string }).error).toBe(error);
       }
-      expect(await db.select().from(apiTokens)).toHaveLength(0);
+      expect(await readApiTokens({ database: db })).toHaveLength(0);
     });
   });
 
@@ -342,7 +341,7 @@ describe('POST /api/service-accounts/:accountId/tokens', () => {
         });
         expect({ accountId, status: res.status }).toEqual({ accountId, status: 404 });
       }
-      expect(await db.select().from(apiTokens)).toHaveLength(0);
+      expect(await readApiTokens({ database: db })).toHaveLength(0);
     });
   });
 });
@@ -352,12 +351,10 @@ describe('a principal flagged by the sign-in claim', () => {
   const CLAIMED_ID = 'idp-sub-claimed';
 
   async function seedClaimedPrincipalWithKey(): Promise<string> {
-    await db
-      .insert(users)
-      .values({ id: CLAIMED_ID, email: 'claimed@example.com', displayName: 'Claimed', isServiceAccount: true });
+    await seedUserRow({ database: db, id: CLAIMED_ID, email: 'claimed@example.com', displayName: 'Claimed', isServiceAccount: true });
     const key = generateToken();
     const id = uuidv7();
-    await db.insert(apiTokens).values({
+    await seedApiTokenRow({ database: db,
       id,
       userId: CLAIMED_ID,
       name: 'old key',
@@ -378,7 +375,7 @@ describe('a principal flagged by the sign-in claim', () => {
       });
       expect(res.status).toBe(404);
     });
-    expect(await db.select().from(apiTokens).where(eq(apiTokens.name, 'minted-by-admin'))).toHaveLength(0);
+    expect(await readApiTokens({ database: db, name: 'minted-by-admin' })).toHaveLength(0);
   });
 
   it('is listed as one whose keys an admin cannot mint, unlike an admin-created account', async () => {
@@ -405,16 +402,14 @@ describe('a principal flagged by the sign-in claim', () => {
       });
       expect(res.status).toBe(200);
     });
-    const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, keyId));
+    const [row] = await readApiTokens({ database: db, id: keyId });
     expect(row?.revokedAt).not.toBeNull();
   });
 });
 
 describe('a service- row whose flag was cleared by hand', () => {
   it('is refused a key by the admin mint route, so no unflagged row can hold one', async () => {
-    await db
-      .insert(users)
-      .values({ id: 'service-unflagged', email: 'unflagged@example.com', displayName: 'Unflagged', isServiceAccount: false });
+    await seedUserRow({ database: db, id: 'service-unflagged', email: 'unflagged@example.com', displayName: 'Unflagged', isServiceAccount: false });
     await withApp(async (app) => {
       const res = await app.request('/api/service-accounts/service-unflagged/tokens', {
         method: 'POST',
@@ -423,7 +418,7 @@ describe('a service- row whose flag was cleared by hand', () => {
       });
       expect(res.status).toBe(404);
     });
-    expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, 'service-unflagged'))).toHaveLength(0);
+    expect(await readApiTokens({ database: db, userId: 'service-unflagged' })).toHaveLength(0);
   });
 });
 
@@ -475,7 +470,7 @@ describe('DELETE /api/service-accounts/:accountId/tokens/:tokenId', () => {
         expect({ path, status: res.status }).toEqual({ path, status: 404 });
       }
 
-      const live = await db.select().from(apiTokens);
+      const live = await readApiTokens({ database: db });
       expect(live.map((t) => t.revokedAt)).toEqual([null, null]);
     });
   });
@@ -550,7 +545,7 @@ describe('service account request bodies', () => {
         });
         expect({ body, status: res.status, json: await res.json() }).toEqual({ body, status: 400, json: expected });
       }
-      expect(await db.select().from(apiTokens)).toHaveLength(0);
+      expect(await readApiTokens({ database: db })).toHaveLength(0);
     });
   });
 

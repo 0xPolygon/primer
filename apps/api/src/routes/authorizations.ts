@@ -1,19 +1,17 @@
 import type { Hono } from 'hono';
 
-import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { ApiTokenScope, AuthorizationsListResponse, AuthorizationSummary } from '@polygonlabs/primer-api-types';
 
 import { AuthorizationKind, UpdateAuthorizationRequest } from '@polygonlabs/primer-api-types';
 
-import type { AppVariables } from '../app.ts';
+import type { AppDeps, AppVariables } from '../app.ts';
 import type {GrantRow} from '../auth/oauth/grants.ts';
 import type { Refusal } from '../lib/validate.ts';
 
 import { REDIRECT_URI_ALLOWLIST } from '../auth/oauth/clients.ts';
-import { grantLabel, listGrants, narrowGrant, renameGrant, revokeGrant  } from '../auth/oauth/grants.ts';
-import { db } from '../db/client.ts';
+import { grantLabel, narrowGrant, renameGrant, revokeGrant  } from '../auth/oauth/grants.ts';
 import { sanitizeLabel } from '../lib/actors.ts';
 import { validate, validateJsonBody } from '../lib/validate.ts';
 import { fineScopes, listTokensForUser, revokeTokenForUser } from './tokenSummary.ts';
@@ -70,10 +68,10 @@ function platformHost(g: GrantRow): string | undefined {
  * (auth/scopes.ts): a bearer logs itself out through DELETE /api/tokens/:id
  * or /oauth/revoke.
  */
-export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables }>): void {
+export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables }>, deps: AppDeps): void {
   app.get('/api/authorizations', async (c) => {
     const userId = c.get('user').id;
-    const [keys, grants] = await Promise.all([listTokensForUser(userId), listGrants(userId)]);
+    const [keys, grants] = await Promise.all([listTokensForUser({ apiTokens: deps.db.apiTokens, userId }), deps.db.oauth.grants.listGrants({ userId })]);
     const authorizations: AuthorizationSummary[] = [
       ...keys
         .filter((k) => k.revokedAt === null)
@@ -125,20 +123,15 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
     const userId = c.get('user').id;
 
     if (scopes) {
-      const narrowed = await narrowGrant(userId, id, scopes);
+      const narrowed = await narrowGrant({ grants: deps.db.oauth.grants, userId, grantId: id, scopes });
       if (narrowed === 'not_found') return c.json({ error: 'not_found' }, 404);
       if (narrowed === 'wider') return c.json({ error: 'scopes_not_narrower' }, 400);
     }
     if (label !== undefined) {
       const found =
         kind === 'oauth_grant'
-          ? await renameGrant(userId, id, label)
-          // eslint-disable-next-line polygon/no-double-type-assertion -- database query results are untyped until the typed data layer lands
-          : ((await db.execute(sql`
-              UPDATE api_tokens SET name = ${label}
-              WHERE id = ${id} AND user_id = ${userId} AND revoked_at IS NULL
-              RETURNING id
-            `)) as unknown as unknown[]).length > 0;
+          ? await renameGrant({ grants: deps.db.oauth.grants, userId, grantId: id, label })
+          : await deps.db.apiTokens.renameTokenForUser({ userId, tokenId: id, name: label });
       if (!found) return c.json({ error: 'not_found' }, 404);
     }
     return c.json({ ok: true }, 200);
@@ -149,7 +142,7 @@ export function registerAuthorizationRoutes(app: Hono<{ Variables: AppVariables 
     if (!params.ok) return params.response;
     const { kind, id } = params.data;
     const userId = c.get('user').id;
-    const found = kind === 'oauth_grant' ? await revokeGrant(userId, id) : await revokeTokenForUser(userId, id);
+    const found = kind === 'oauth_grant' ? await revokeGrant({ grants: deps.db.oauth.grants, userId, grantId: id }) : await revokeTokenForUser({ apiTokens: deps.db.apiTokens, userId, tokenId: id });
     return found ? c.json({ ok: true }, 200) : c.json({ error: 'not_found' }, 404);
   });
 }
